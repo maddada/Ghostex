@@ -89,6 +89,11 @@ After a sync always:
   through Ghostty's own `renderer/shadertoy.zig` pipeline (uniform prefix,
   glslang, SPIRV-Cross) and returns the MSL for Ghostex terminal shaders. The
   result is freed with `ghostty_string_free`.
+- **0009-translate-c-windows-cross-libc** — when lib-vt is cross-compiled for
+  Windows MSVC on another OS (the winvm cross-build on Linux), translate-c runs
+  get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
+  `zig build --libc` gives the compile steps, so the wuffs translation finds
+  the Windows SDK headers. Builds on Windows are unchanged.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 

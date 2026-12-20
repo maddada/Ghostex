@@ -869,7 +869,8 @@ fn infer_agent_id_from_process_executable(
             "pi" => "pi",
             "qodercli" => "qoder",
             "zcode" | "zcode-cli" => "zcode",
-            "rovodev" => "rovodev",
+            // `rovo run` ends up as the Rovo binary itself: its launchers exec `atlassian_cli_rovodev`.
+            "atlassian_cli_rovodev" | "rovo" | "rovodev" => "rovodev",
             _ => return None,
         }
         .to_string(),

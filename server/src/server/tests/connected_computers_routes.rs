@@ -134,7 +134,7 @@ async fn an_agent_reaches_a_connected_computer_and_its_switch_cuts_both_ways() {
     assert!(body["message"]
         .as_str()
         .unwrap()
-        .contains("Settings > Remote"));
+        .contains("Settings > Devices"));
 
     // The other computer gives this one a token of its own; this one never holds its full token.
     let token_for_local = grant(&remote, "S6l", true, false).await.expect("a token");

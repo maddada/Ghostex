@@ -1460,4 +1460,16 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0102_session_chat_queue_paused",
         sql: include_str!("migrations/0102_session_chat_queue_paused.sql"),
     },
+    Migration {
+        id: "0103_role_handoffs_and_cleanup",
+        sql: include_str!("migrations/0103_role_handoffs_and_cleanup.sql"),
+    },
+    Migration {
+        id: "0104_project_extra_folders",
+        sql: include_str!("migrations/0104_project_extra_folders.sql"),
+    },
+    Migration {
+        id: "0105_lead_links_report_marker",
+        sql: include_str!("migrations/0105_lead_links_report_marker.sql"),
+    },
 ];

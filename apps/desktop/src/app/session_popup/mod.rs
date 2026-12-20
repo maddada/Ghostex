@@ -462,7 +462,23 @@ impl GhostexGpuiApp {
             self.session_popup_join(id, key, cx);
             return;
         }
-        self.open_session_popup_window(vec![key], None, false, cx);
+        self.open_session_popup_window(vec![key], None, false, false, cx);
+    }
+
+    /// Opens `key` in a popup of its own at `frame`, floating in front of the app's modals (the
+    /// Docs window's Ask); one already in a popup comes forward there.
+    pub(crate) fn open_session_popup_floating(
+        &mut self,
+        key: SessionKey,
+        frame: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.session_popups.containing(&key).map(|popup| popup.id) {
+            self.session_popup_select(id, &key, cx);
+            self.session_popup_activate(id, cx);
+            return;
+        }
+        self.open_session_popup_window(vec![key], Some(frame), true, true, cx);
     }
 
     /// `key` becomes the last tab of popup `id`, selected, and that popup comes forward.
@@ -533,6 +549,7 @@ impl GhostexGpuiApp {
         keys: Vec<SessionKey>,
         frame: Option<Bounds<Pixels>>,
         own_window: bool,
+        floating: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(lead) = keys.first().map(SessionKey::to_sidebar_session_id) else {
@@ -561,6 +578,7 @@ impl GhostexGpuiApp {
                 )
             });
         let title = self.session_popup_title(&keys[0]);
+        let placed_frame = bounds;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             display_id,
@@ -577,6 +595,9 @@ impl GhostexGpuiApp {
             }),
             #[cfg(target_os = "linux")]
             window_decorations: Some(gpui::WindowDecorations::Client),
+            // Fixed when it maps, so tiling window managers float it; the limit is lifted once it
+            // is on screen (`release_fixed_size` below).
+            is_resizable: !(floating && cfg!(target_os = "linux")),
             // The header holds draggable tabs, so the app, not AppKit, decides which drags there
             // move the window (`window_drag_region`).
             #[cfg(target_os = "macos")]
@@ -588,6 +609,15 @@ impl GhostexGpuiApp {
             icon: crate::gpui_platform_window_icon(),
             focus: crate::app::window_activation::may_take_keyboard(cx),
             show: true,
+            // A floating popup (the Docs window's Ask) opens in front of the app's modals instead
+            // of tiled behind them. On Linux it has no parent, so it carries the DIALOG type every
+            // tiling window manager floats (gpui_linux x11/window.rs); with a parent it only got
+            // the transient hint, and sway tiled it.
+            kind: if floating {
+                crate::app::window::popup_frame::child_window_kind()
+            } else {
+                gpui::WindowKind::Normal
+            },
             ..Default::default()
         };
         let app = cx.entity();
@@ -619,7 +649,8 @@ impl GhostexGpuiApp {
             let observed = app.clone();
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
-                window.set_window_title(&title);
+                // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
                 let root = cx.new(|cx| SessionPopupRoot::new(observed, id, window, cx));
                 // The window's own close button puts its sessions back in their panes.
                 let window_id = window.window_handle().window_id();
@@ -654,6 +685,28 @@ impl GhostexGpuiApp {
                 .flatten();
             if pinned && let Some(native) = native {
                 platform::set_window_stays_on_top(native, true);
+            }
+            if floating
+                && cfg!(target_os = "linux")
+                && let Some(native) = native
+            {
+                let scale = handle
+                    .update(cx, |_, window, _| window.scale_factor())
+                    .unwrap_or(1.0);
+                let device = |value: f32| (value * scale).round() as u32;
+                let min = (device(MIN_WIDTH), device(MIN_HEIGHT));
+                // After the window manager has mapped it: lifted sooner, it reads the window as
+                // resizable and tiles it.
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(600))
+                        .await;
+                    platform::release_fixed_size(native, min);
+                    // Window managers centre a new floating window on its parent; put it where it
+                    // was asked to go.
+                    platform::set_window_frame(native, placed_frame, scale);
+                })
+                .detach();
             }
             app.update(cx, |app, cx| {
                 let mut popup = SessionPopupWindow {
@@ -919,10 +972,13 @@ impl GhostexGpuiApp {
     }
 
     /// A session's title: its tab's, falling back to "Session".
+    /// The title a popup's window, tabs, cards and Move-to rows show, masked while Broadcast mode
+    /// is on (every caller only draws it).
     pub(crate) fn session_popup_title(&self, key: &SessionKey) -> String {
         self.session_popup_shell_session(key)
             .map(|session_id| self.agents_workspace_tab_display_title(session_id))
             .filter(|title| !title.trim().is_empty())
+            .map(crate::app::screenshot_mode::masked_string)
             .unwrap_or_else(|| "Session".to_string())
     }
 
@@ -973,7 +1029,7 @@ impl GhostexGpuiApp {
                 .collect::<Vec<_>>();
             if !keys.is_empty() {
                 // Each saved popup opens as its own window, not as tabs of the first.
-                self.open_session_popup_window(keys, None, true, cx);
+                self.open_session_popup_window(keys, None, true, false, cx);
             }
         }
     }

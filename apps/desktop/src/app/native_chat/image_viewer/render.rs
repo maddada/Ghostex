@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, svg,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::Value;
 
 /**
@@ -127,7 +127,7 @@ impl ImageViewerWindow {
             .hover(|style| style.bg(p.input))
             .focus_visible(|style| style.bg(p.input))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 svg()
@@ -458,7 +458,8 @@ impl Render for ImageViewerWindow {
                         .text_color(crate::app::helpers::titlebar_popup_menu_foreground()),
                 )
                 .managed_tooltip_with_placement(ManagedTooltipPlacement::BelowLeft, |window, cx| {
-                    Tooltip::new(IMAGE_VIEWER_CLOSE_TOOLTIP).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(IMAGE_VIEWER_CLOSE_TOOLTIP)
+                        .build(window, cx)
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.chat.update(cx, |chat, cx| chat.close_image_viewer(cx));

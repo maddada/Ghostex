@@ -280,16 +280,27 @@ fn resolve_claude_config_json_path(
     })
 }
 
+/// The folder Claude Code reads its own `settings.json` from for this session's account.
+pub(crate) fn resolve_claude_config_dir(
+    profile: &AcpLaunchProfile,
+    acp_envs: &[(String, String)],
+) -> Option<PathBuf> {
+    let config_json = resolve_claude_config_json_path(profile, acp_envs)?;
+    let dir = config_json.parent()?;
+    // The default login keeps `.claude.json` beside `.claude`, every other account inside it.
+    let home = crate::accounts::launch::home().ok()?;
+    Some(
+        if config_json == ghostex_paths::agent_homes::claude_json_path(&home) {
+            dir.join(".claude")
+        } else {
+            dir.to_path_buf()
+        },
+    )
+}
+
 fn read_claude_in_chrome_default_enabled(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
-    let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    data.get("claudeInChromeDefaultEnabled")
-        .and_then(Value::as_bool)
-        == Some(true)
+    crate::accounts::claude_json_cache::read_claude_json_summary(path)
+        .is_some_and(|summary| summary.claude_in_chrome_default_enabled)
 }
 
 /// Whether the installed `claude` CLI accepts `--prompt-suggestions`; one older than it would

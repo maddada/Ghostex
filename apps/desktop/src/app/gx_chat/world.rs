@@ -5,6 +5,7 @@
 //! (`apps/gpui-web/src/app/gx_chat/worker.rs`). Everything here is the same code in both.
 
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -83,6 +84,12 @@ pub(super) struct Sink {
     pub(super) paused: bool,
     /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
     pub(super) focused: bool,
+    /// Whether the retained core holds an unrecorded sent message (`Retained::holds_unrecorded_send`,
+    /// GitHub #1050), mirrored lock-free for warm-pool eviction guards.
+    pub(super) holds_unrecorded_send: Arc<AtomicBool>,
+    /// Whether the retained core's composed transcript passes `MAX_RETAINED_MESSAGES`, mirrored
+    /// lock-free for warm-pool oversize eviction.
+    pub(super) oversized: Arc<AtomicBool>,
 }
 
 /// Everything a runner hands the host.
@@ -134,6 +141,10 @@ pub(super) enum HostCommand {
     /// A session's computer changed (`computers.rs`); the turn's computer pass hands it on.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Computers,
+    /// Settings changed (Broadcast mode turned on or off, or its private values changed): compare
+    /// every chat's settings now instead of on the next two-second pass.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Settings,
     /// Synchronously flushes every debounced non-durable storage write to disk (app quit path).
     #[cfg(not(ghostex_web))]
     FlushStorage {
@@ -157,6 +168,7 @@ impl HostCommand {
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
             Self::Computers => "computers",
+            Self::Settings => "settings",
             #[cfg(not(ghostex_web))]
             Self::FlushStorage { .. } => "flushStorage",
         }
@@ -232,6 +244,9 @@ pub(super) struct World {
     broadcasts: Vec<(String, Event)>,
     /// When the timer pass last compared the chats' settings with Settings.
     settings_checked_at: Option<Instant>,
+    /// The screen mask's private-values generation the chats were last handed
+    /// (gx-chat-core `screen_mask::known_values_generation`).
+    mask_generation: u64,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
@@ -401,7 +416,8 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             HostCommand::Endpoint { .. }
             | HostCommand::Inbound(_)
             | HostCommand::ReadAloud(_)
-            | HostCommand::Computers,
+            | HostCommand::Computers
+            | HostCommand::Settings,
         )
         | None => None,
         #[cfg(not(ghostex_web))]
@@ -429,11 +445,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 }
                 return;
             }
-            {
-                let retained = world.store.entry(&identity);
-                retained.listeners = 1;
-                retained.touched_at = Instant::now();
-            }
             // CDXC:SessionChat 2026-09-23 WHY:
             // A new view starts with no rows, and a RETAINED core remembers what the previous
             // view was sent: its next frame was a splice against rows the new view never had,
@@ -446,6 +457,13 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 sink,
                 sent: Default::default(),
             });
+            let listeners = views.len();
+            {
+                let retained = world.store.entry(&identity);
+                retained.listeners = listeners;
+                retained.touched_at = Instant::now();
+            }
+            sync_view_pool_flags(world, &key);
             // `replayDraftSaves`: a save a previous run could not deliver is still in the
             // outbox, and opening its chat is what registers the writer that drains it.
             world.draft_workers.entry(key.clone()).or_default();
@@ -464,11 +482,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 return;
             };
             views.retain(|view| view.sink.id != sink);
-            if views.is_empty() {
+            let remaining = views.len();
+            if remaining == 0 {
                 flush_pending_writes_for(world, Some(&key), now_millis());
                 world.views.remove(&key);
-                if let Some(retained) = world.store.get_mut(&key) {
-                    retained.listeners = 0;
+            }
+            if let Some(retained) = world.store.get_mut(&key) {
+                retained.listeners = remaining;
+                if remaining == 0 {
                     retained.touched_at = Instant::now();
                 }
             }
@@ -494,13 +515,39 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             if method == "resolve" && saves::settle_retry_write(world, &key, &arguments) {
                 return;
             }
-            let events = if method == "resolve" {
+            let mut events = if method == "resolve" {
                 refusals::note_rpc_refusal(&mut world.counters, &arguments);
                 saves::settle_draft_save(world, &key, &arguments);
                 events::resolved(&arguments).into_iter().collect()
             } else {
                 events::events_for(method, &arguments)
             };
+            if method == "start" {
+                let machine_id = world
+                    .store
+                    .get(&key)
+                    .map(|retained| transport::machine(&retained.identity));
+                let socket_connected =
+                    machine_id.is_some_and(|machine_id| world.transport.is_connected(machine_id));
+                let is_remote = machine_id
+                    .is_some_and(|machine_id| machine_id != super::identity::LOCAL_MACHINE_ID);
+                for event in &mut events {
+                    if let Event::Start(config) = event {
+                        // When the machine's chat socket is already up, avoid duplicating the
+                        // full 300-row transcript via HTTP + WS (`issue_light_seed` asks for 1 row
+                        // and falls back to the full seed if no WS snapshot arrives in time).
+                        if socket_connected {
+                            config.light_seed = true;
+                        }
+                        // Cut oversized tool outputs (>8 KB) to head+facts+tail on remote and web
+                        // links only; local desktop loopback keeps full outputs so gxserver avoids
+                        // filling `session_chat_tool_outputs::KEPT` for local reads.
+                        if cfg!(ghostex_web) || is_remote {
+                            config.cut_tool_outputs = true;
+                        }
+                    }
+                }
+            }
             if events.is_empty() {
                 refusals::note_unrouted(&mut world.counters, method);
             }
@@ -600,6 +647,10 @@ fn step(world: &mut World, command: Option<HostCommand>) {
         Some(HostCommand::Inbound(inbound)) => transport::receive(world, inbound),
         Some(HostCommand::ReadAloud(input)) => read_aloud::receive(world, input),
         Some(HostCommand::Computers) => {}
+        Some(HostCommand::Settings) => {
+            world.settings_checked_at = None;
+            settings_pass(world);
+        }
         #[cfg(not(ghostex_web))]
         Some(HostCommand::FlushStorage { reply }) => {
             flush_pending_writes_for(world, None, now_millis());
@@ -650,6 +701,9 @@ fn settings_moved(
         return None;
     }
     (settings.hide_account_emails != state.core.hide_account_emails
+        || settings
+            .screenshot_mode
+            .is_some_and(|on| on != state.core.screenshot_mode)
         || settings.title != state.core.title
         || settings
             .catch_up
@@ -771,11 +825,40 @@ fn settings_pass(world: &mut World) {
     read_aloud::settings_pass(world);
     // Read once for every chat: each read copies the whole settings object.
     let settings = boot::chat_settings();
+    // CDXC:ScreenshotMode 2026-12-16 WHY: new private values while Broadcast mode is on change what
+    // the chats mask (gx-chat-core `transcript::screen_mask::mask_key`), but no chat event carries
+    // them, so the chats are handed their settings again and project anew.
+    let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
+    let known_moved = std::mem::replace(&mut world.mask_generation, generation) != generation
+        && settings.screenshot_mode == Some(true);
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
-        if let Some(event) = settings_moved(world, &key, &settings) {
+        sync_view_pool_flags(world, &key);
+        let event = settings_moved(world, &key, &settings)
+            .or_else(|| known_moved.then(|| Event::SettingsChanged(Box::new(settings.clone()))));
+        if let Some(event) = event {
             drive(world, &key, vec![event]);
         }
+    }
+}
+
+/// Mirrors the chat's unrecorded-send and oversize-transcript flags onto its attached sinks so the
+/// desktop warm pool can evaluate eviction guards lock-free on the UI thread.
+fn sync_view_pool_flags(world: &World, key: &str) {
+    let Some(views) = world.views.get(key) else {
+        return;
+    };
+    let (holds, oversized) = world.store.get(key).map_or((false, false), |retained| {
+        (
+            retained.holds_unrecorded_send(),
+            retained.exceeds_message_limit(),
+        )
+    });
+    for view in views {
+        view.sink
+            .holds_unrecorded_send
+            .store(holds, Ordering::Release);
+        view.sink.oversized.store(oversized, Ordering::Release);
     }
 }
 
@@ -1087,6 +1170,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
         world.counters.settle_rounds_exhausted += 1;
     }
     saves::record_deliveries(world, key);
+    sync_view_pool_flags(world, key);
     publish(world, key, requests);
     world.driving = None;
 }

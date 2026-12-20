@@ -7,16 +7,18 @@
 //! service. The GPUI web build has its own file of this name, over the page's
 //! `packages/client-storage`.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ghostex_client_storage::RecordWrite;
 
 use crate::app::gx_store::{
-    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, write_record,
+    RecordRead, RecordStore, read_record_raw, remove_record, scan_record_raw, scan_record_raw_on,
+    write_record,
 };
 
-use super::storage::{Backend, RecordBounds};
+use super::storage::{Backend, BatchReadResult, BatchReadSpec, BatchScanSpec, RecordBounds};
 
 /// How often one store's refused or failed writes are written to the log while they keep coming.
 const FAILED_WRITE_LOG_INTERVAL: Duration = Duration::from_secs(60);
@@ -69,6 +71,173 @@ pub(super) fn scan(
     now_ms: i64,
 ) -> Result<Vec<(String, String)>, &'static str> {
     scan_record_raw(record_store(bounds), prefix, now_ms)
+}
+
+/// Reads multiple rows and prefix scans inside one shared read-connection lock and batched
+/// `WHERE key IN (...)` queries, isolating per-row decode/conversion errors and per-scan errors
+/// so one malformed row or failed scan never discards readable sibling values.
+pub(super) fn read_batch(
+    reads: &[BatchReadSpec],
+    scans: &[BatchScanSpec],
+    now_ms: i64,
+) -> Result<BatchReadResult, &'static str> {
+    crate::app::gx_store::with_read_connection(|connection| {
+        let mut values: Vec<Result<Option<String>, &'static str>> = vec![Ok(None); reads.len()];
+
+        let mut local_indices: Vec<usize> = Vec::new();
+        let mut record_indices: Vec<(usize, RecordBounds)> = Vec::new();
+        for (index, spec) in reads.iter().enumerate() {
+            match spec.backend {
+                Backend::Local => local_indices.push(index),
+                Backend::Records(bounds) => record_indices.push((index, bounds)),
+            }
+        }
+
+        if !local_indices.is_empty() {
+            let placeholders = in_placeholders(local_indices.len());
+            let sql = format!("SELECT key, value FROM preferences WHERE key IN ({placeholders})");
+            let mut by_key: HashMap<String, Result<String, &'static str>> =
+                HashMap::with_capacity(local_indices.len());
+            let mut query_ok = false;
+            if let Ok(mut statement) = connection.prepare_cached(&sql) {
+                let params: Vec<&dyn rusqlite::ToSql> = local_indices
+                    .iter()
+                    .map(|&idx| &reads[idx].name as &dyn rusqlite::ToSql)
+                    .collect();
+                if let Ok(rows) = statement.query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0), row.get::<_, String>(1)))
+                }) {
+                    query_ok = true;
+                    for row in rows {
+                        match row {
+                            Ok((Ok(key), Ok(value))) => {
+                                by_key.insert(key, Ok(value));
+                            }
+                            Ok((Ok(key), Err(_))) => {
+                                by_key.insert(key, Err("query"));
+                            }
+                            Ok((Err(_), _)) | Err(_) => {
+                                query_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if query_ok {
+                for &idx in &local_indices {
+                    if let Some(entry) = by_key.remove(&reads[idx].name) {
+                        values[idx] = entry.map(Some);
+                    }
+                }
+            } else {
+                // Fall back per key on the same connection so one corrupt row cannot taint others.
+                for &idx in &local_indices {
+                    values[idx] = connection
+                        .query_row(
+                            "SELECT value FROM preferences WHERE key=?1",
+                            [reads[idx].name.as_str()],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .map(Some)
+                        .or_else(|error| match error {
+                            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                            _ => Err("query"),
+                        });
+                }
+            }
+        }
+
+        if !record_indices.is_empty() {
+            let placeholders = in_placeholders(record_indices.len());
+            let sql = format!("SELECT key, value FROM records WHERE key IN ({placeholders})");
+            let mut by_key: HashMap<String, Result<String, &'static str>> =
+                HashMap::with_capacity(record_indices.len());
+            let mut query_ok = false;
+            if let Ok(mut statement) = connection.prepare_cached(&sql) {
+                let params: Vec<&dyn rusqlite::ToSql> = record_indices
+                    .iter()
+                    .map(|&(idx, _)| &reads[idx].name as &dyn rusqlite::ToSql)
+                    .collect();
+                if let Ok(rows) = statement.query_map(rusqlite::params_from_iter(params), |row| {
+                    Ok((row.get::<_, String>(0), row.get::<_, String>(1)))
+                }) {
+                    query_ok = true;
+                    for row in rows {
+                        match row {
+                            Ok((Ok(key), Ok(value))) => {
+                                by_key.insert(key, Ok(value));
+                            }
+                            Ok((Ok(key), Err(_))) => {
+                                by_key.insert(key, Err("read"));
+                            }
+                            Ok((Err(_), _)) | Err(_) => {
+                                query_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if query_ok {
+                for &(idx, bounds) in &record_indices {
+                    if let Some(entry) = by_key.remove(&reads[idx].name) {
+                        values[idx] = entry.map(|text| decode_record_raw(&text, bounds, now_ms));
+                    }
+                }
+            } else {
+                for &(idx, bounds) in &record_indices {
+                    values[idx] = connection
+                        .query_row(
+                            "SELECT value FROM records WHERE key=?1",
+                            [reads[idx].name.as_str()],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .map(|text| decode_record_raw(&text, bounds, now_ms))
+                        .or_else(|error| match error {
+                            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                            _ => Err("read"),
+                        });
+                }
+            }
+        }
+
+        let mut scan_results = Vec::with_capacity(scans.len());
+        for scan in scans {
+            scan_results.push(scan_record_raw_on(
+                connection,
+                record_store(scan.bounds),
+                &scan.prefix,
+                now_ms,
+            ));
+        }
+
+        Ok(BatchReadResult {
+            values,
+            scans: scan_results,
+        })
+    })
+}
+
+fn in_placeholders(count: usize) -> String {
+    let mut out = String::with_capacity(count * 3);
+    for i in 1..=count {
+        if i > 1 {
+            out.push(',');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(out, "?{i}");
+    }
+    out
+}
+
+/// Decodes one `records.value` JSON blob into its `raw` string using the exact same envelope
+/// decoder and `max_age_ms` rules (including numeric-string timestamps) as point reads.
+fn decode_record_raw(text: &str, bounds: RecordBounds, now_ms: i64) -> Option<String> {
+    match ghostex_client_storage::decode_record(text, record_store(bounds), now_ms) {
+        RecordRead::Payload(raw) => Some(raw),
+        RecordRead::Missing | RecordRead::Expired => None,
+    }
 }
 
 /// Writes one row, or removes it when `value` is `None`.

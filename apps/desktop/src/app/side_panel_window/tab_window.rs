@@ -465,7 +465,7 @@ impl GhostexGpuiApp {
                     self.main_window_display_id,
                 )
             });
-        let project_name = self.project_name.clone();
+        let project_name = crate::app::screenshot_mode::masked_string(self.project_name.clone());
         let title = format!("{project_name}: page");
         self.side_panel_windows.tabs.opening.insert(project.clone());
         let app = cx.entity();

@@ -16,6 +16,7 @@ they ask for one.
    ghostex guide settings    # every setting: key, type, allowed values, default, what it does
    ghostex guide hotkeys     # every shortcut and its default binding
    ghostex guide connectors  # connecting Slack, Google, GitHub and other apps: the best way for each
+   ghostex docs search <words>  # the public docs (ghostex.dev/docs); `ghostex docs open <page>#<part>` shows one in the Docs window
    ```
 
    The guide is printed by the installed `ghostex` binary, so it always matches
@@ -149,14 +150,14 @@ they ask for one.
    flag. When the user asks what a coordinator knows or will do, read the
    playbook it actually follows, `ghostex coordinator guide` (add
    `--project-id <id>` for another project), which ends with the user's own
-   playbook overrides (Settings > Coordinators > Coordinator playbook). If something the
+   playbook overrides (Settings > Coordinators > Customize coordinator). If something the
    guide promises is
    missing from the playbook, say so: a coordinator only learns it from there.
    Threads on another computer need that computer connected in Settings >
-   Remote > Remote machines with Agent access on (`ghostex computers` lists
+   Devices > Saved computers with Agent access on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
-   To check a connection, use the Remote icon in the left rail, or run
+   To check a connection, open Settings > Devices, or run
    `ghostex computers check [--json]` on the computer you want to check from.
    Read the result per direction. A phone's last contact and a saved Agent
    access switch are not live tests.
@@ -202,9 +203,9 @@ they ask for one.
 - Never edit `native-sidebar-settings.json`, the Ghostty config, or any other
   Ghostex file directly. If `ghostex settings set` says the desktop app is not
   running, tell the user to open Ghostex and offer to retry.
-- Use the app's own names: Agents, Code, Browser, Kanban, Automate, and Files
-  are the titlebar views; Quick Access is Cmd+Shift+P; Session Chat is the chat
-  view of a terminal session. Say "computer", not "Mac", unless the feature is
+- Use the app's own names: Code, Browser, Beads (once Kanban), Automate, Files
+  and Changes are views in the side panel; Quick Access is Cmd+Shift+P; Session Chat is the chat
+  view of an agent session. Say "computer", not "Mac", unless the feature is
   macOS-only.
 - Do not guess a setting key, value, or hotkey when `ghostex settings list` or
   `ghostex guide` can tell you. Values are validated: booleans, numbers within

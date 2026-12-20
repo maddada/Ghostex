@@ -1,7 +1,7 @@
 //! A remote machine's Ghostex version and its Update button: reads and drives that machine's `/api/appUpdate*` (server/src/app_update/) through the machine's tunnel.
 //!
 //! CDXC:RemoteMachines 2026-10-16 DECISION:
-//! User (#245): show each remote machine's Ghostex version, that an update is available, and an Update button with progress where the machines are listed (Settings > Remote and the sidebar's machine tabs), and reconnect cleanly when the machine's gxserver comes back. The install is that machine's own updater; this file only asks, follows the install through the restart (the tunnel drops while the new build replaces gxserver, so failed reads are waited out), and says how it ended.
+//! User (#245): show each remote machine's Ghostex version, that an update is available, and an Update button with progress where the machines are listed (Settings > Devices and the sidebar's machine tabs), and reconnect cleanly when the machine's gxserver comes back. The install is that machine's own updater; this file only asks, follows the install through the restart (the tunnel drops while the new build replaces gxserver, so failed reads are waited out), and says how it ended.
 //! SEE-ALSO: apps/desktop/src/app/os_integration/app_update_remote_control.rs (the far side), apps/desktop/src/app/window/settings_modal/tabs/remote/machines.rs, apps/desktop/src/app/native_sidebar/machines.rs.
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -102,7 +102,7 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
     let service_mismatch = remote_service_mismatch(status);
     let available = text(status, "availableVersion");
     let mut phase = text(status, "phase").unwrap_or("idle");
-    // A Linux server runs gxserver without the app; its package is updated from Settings > Remote's Update gxserver instead.
+    // A Linux server runs gxserver without the app; its package is updated from Settings > Devices's Update gxserver instead.
     if phase == "appNotRunning" && text(status, "platform") == Some("linux") {
         phase = "idle";
     }
@@ -260,7 +260,7 @@ impl GhostexGpuiApp {
     }
 
     /// Hands an open Settings window every saved machine's connection state (the wire slug, e.g.
-    /// `connected`), which Settings > Remote counts on its Remote machines tab.
+    /// `connected`), which Settings > Devices counts on its Remote machines tab.
     pub(crate) fn publish_remote_machine_connect_states(&mut self, cx: &mut gpui::Context<Self>) {
         let states: serde_json::Map<String, Value> = self
             .remote_machine_connect_states
@@ -287,12 +287,20 @@ impl GhostexGpuiApp {
                     .into_iter()
                     .map(|(machine_id, _)| machine_id)
                     .collect::<Vec<_>>(),
+                // The connected computers with Remote screen off that can turn it on from here:
+                // their dialog shows Turn on (remote_screen_state.rs), or Turning on while asked.
+                "remoteScreenOff": self.remote_screen_turn_on_machines(),
+                "remoteScreenTurningOn": self
+                    .remote_screen_turn_on_machines()
+                    .into_iter()
+                    .filter(|machine_id| self.remote_screen_turning_on(machine_id))
+                    .collect::<Vec<_>>(),
             }),
             cx,
         );
     }
 
-    /// Settings > Remote opened: every connected machine read once more if its answer is old.
+    /// Settings > Devices opened: every connected machine read once more if its answer is old.
     pub(crate) fn refresh_stale_remote_app_updates(&mut self, cx: &mut gpui::Context<Self>) {
         self.publish_remote_machine_connect_states(cx);
         let machine_ids: Vec<String> = self.remote_gxserver_connections.keys().cloned().collect();
@@ -680,10 +688,10 @@ pub(crate) struct RemoteUpdateNoticeButton {
     pub(crate) detail: Option<String>,
 }
 
-/// The card's button for `machine_id`, from the same answer Settings > Remote's Update button reads.
+/// The card's button for `machine_id`, from the same answer Settings > Devices's Update button reads.
 ///
 /// CDXC:RemoteMachines 2026-12-05 WHY: a card's Update sent `install` blindly, so on a computer
-/// with no update downloaded yet the refusal went only to Settings > Remote and the card looked
+/// with no update downloaded yet the refusal went only to Settings > Devices and the card looked
 /// unchanged. It installs only when that computer has an update; otherwise it checks first (the
 /// button then turns into Update), and the card shows the progress and the reason it failed.
 pub(crate) fn remote_update_notice_button(

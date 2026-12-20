@@ -114,10 +114,31 @@ impl GhostexGpuiApp {
             let mut attempt: u32 = 0;
             let settings = loop {
                 match super::gx_rpc(None, READ_SHARED_SETTINGS_PATH, json!({})).await {
-                    Ok(result) => match result.get("settings") {
-                        Some(Value::Object(settings)) => break settings.clone(),
-                        _ => break Map::new(),
-                    },
+                    Ok(result) => {
+                        // The computer's home folder and user name, which Broadcast mode masks
+                        // (app/broadcast_known_values.rs; gxserver's shared_settings_watch.rs).
+                        if let Some(home) = result
+                            .get("homeFolder")
+                            .and_then(Value::as_str)
+                            .map(|home| home.trim_end_matches(['/', '\\']))
+                            .filter(|home| home.len() > 1)
+                        {
+                            use ghostex_gx_chat_core::screen_mask::KnownValue;
+                            let user = home
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .filter(|user| user.chars().count() >= 3)
+                                .map(KnownValue::value);
+                            crate::app::broadcast_known_values::contribute(
+                                "webHomeFolder",
+                                std::iter::once(KnownValue::home_folder(home)).chain(user),
+                            );
+                        }
+                        match result.get("settings") {
+                            Some(Value::Object(settings)) => break settings.clone(),
+                            _ => break Map::new(),
+                        }
+                    }
                     // An older gxserver has no settings read (`notFound`), a client it does not
                     // serve settings to is refused (`badRequest`), and so are a token or a
                     // protocol it does not take: asking again changes nothing, and the page keeps
@@ -136,6 +157,13 @@ impl GhostexGpuiApp {
                         ) =>
                     {
                         log::warn!("could not read the settings: {}", error.message);
+                        // The page draws once settings are in (shell.rs): a page that has none yet
+                        // starts on the defaults rather than stay blank; one that has some keeps them.
+                        if crate::shared_settings::shared_sidebar_settings_snapshot().revision()
+                            == 0
+                        {
+                            break Map::new();
+                        }
                         return;
                     }
                     // A refused file read or a dropped request: tried again, since the change
@@ -161,6 +189,12 @@ impl GhostexGpuiApp {
             };
             let _ = app.update(cx, |app, cx| {
                 let previous = crate::shared_settings::shared_sidebar_settings_snapshot();
+                // The saved computers' SSH hosts, users and Easy Connect addresses, which Broadcast
+                // mode masks, as the desktop registers them (app/broadcast_known_values.rs).
+                crate::app::broadcast_known_values::contribute(
+                    "savedComputers",
+                    crate::app::broadcast_known_values::saved_computers(&settings),
+                );
                 if crate::shared_settings::install_saved(read, settings) {
                     app.web_shared_settings_changed(&previous, cx);
                 }

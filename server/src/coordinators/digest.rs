@@ -87,6 +87,78 @@ fn write_lines(db: &Connection, coordinator: &SessionKey, lines: &[String]) {
     };
 }
 
+/// Moves unconsumed passive digest lines and unlinked Live page reminders from `source` to
+/// `dest` without duplicating identical lines or page IDs. Returns `(digest_lines_moved,
+/// unlinked_pages_moved)`.
+pub fn transfer_coordinator_digests(
+    db: &Connection,
+    source: &SessionKey,
+    dest: &SessionKey,
+    dry_run: bool,
+) -> (usize, usize) {
+    if source == dest {
+        return (0, 0);
+    }
+    let digest_moved = {
+        let _lock = DIGEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let src_lines = read_lines(db, source);
+        if src_lines.is_empty() {
+            0
+        } else {
+            let mut dst_lines = read_lines(db, dest);
+            let mut added = 0usize;
+            for line in src_lines {
+                if !dst_lines.contains(&line) {
+                    dst_lines.push(line);
+                    added += 1;
+                }
+            }
+            if dst_lines.len() > DIGEST_MAX_LINES {
+                let drop = dst_lines.len() - DIGEST_MAX_LINES;
+                dst_lines.drain(0..drop);
+            }
+            if !dry_run {
+                write_lines(db, dest, &dst_lines);
+                write_lines(db, source, &[]);
+            }
+            added
+        }
+    };
+    let pages_moved = {
+        let _lock = UNLINKED_PAGES_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let src_pages = read_unlinked_pages(db, source);
+        if src_pages.is_empty() {
+            0
+        } else {
+            let mut dst_pages = read_unlinked_pages(db, dest);
+            let mut added = 0usize;
+            for page in src_pages {
+                if !dst_pages
+                    .iter()
+                    .any(|p| p.id.eq_ignore_ascii_case(&page.id))
+                {
+                    dst_pages.push(page);
+                    added += 1;
+                }
+            }
+            if dst_pages.len() > UNLINKED_PAGES_MAX {
+                let drop = dst_pages.len() - UNLINKED_PAGES_MAX;
+                dst_pages.drain(0..drop);
+            }
+            if !dry_run {
+                write_unlinked_pages(db, dest, &dst_pages);
+                write_unlinked_pages(db, source, &[]);
+            }
+            added
+        }
+    };
+    (digest_moved, pages_moved)
+}
+
 /// Appends one passive summary line for `coordinator`, never waking it. Delivered inside
 /// `<ghostex-system>` with the coordinator's next message.
 pub fn record_coordinator_digest(db: &Connection, coordinator: &SessionKey, line: &str) {
@@ -807,6 +879,19 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
                 || !entry.status_pages.is_empty()
                 || !entry.question_pages.is_empty()
                 || !entry.status_notes.is_empty())
+    })
+}
+
+/// Whether `thread`'s current turn finished an item (`item done`) or asked to wake its coordinator
+/// (`--wake`), read without taking the turn's self-actions, so a held in-progress reply cannot skip
+/// the wake or the waiters that completion unblocks.
+pub fn peek_thread_turn_needs_delivery(thread: &SessionKey) -> bool {
+    let store = self_actions_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now_ms = now_epoch_ms();
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms) && (entry.wake_requested || entry.item_done_ref.is_some())
     })
 }
 

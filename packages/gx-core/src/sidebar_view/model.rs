@@ -50,6 +50,7 @@ struct GroupKey {
     group_working_sessions: bool,
     collapsed: bool,
     hover_actions_expanded: bool,
+    folders_expanded: bool,
     /// The group coordinator rows whose threads are folded (every one not unfolded this run), by position.
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
@@ -59,6 +60,9 @@ struct GroupKey {
     /// The titles of the coordinators the group's threads belong to, which may sit in other
     /// groups, by position (`thread_drawn_apart`).
     thread_coordinators: Vec<(usize, Option<String>)>,
+    /// The projects the group's threads from other projects name (`thread_fold.rs`), by position:
+    /// set on a row the cache keeps, so a renamed project would not change its number.
+    thread_projects: Vec<(usize, String)>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -1293,6 +1297,8 @@ pub(super) fn project_context(
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),
+        extra_folders: project.extra_folders.clone(),
+        missing_extra_folders: project.missing_extra_folders.clone(),
         diff_stats: inputs
             .host
             .project_diff_stats
@@ -1394,6 +1400,11 @@ fn group_key(
             .collapse
             .expanded_hover_actions
             .contains(&plan.storage_id),
+        folders_expanded: inputs
+            .ui
+            .collapse
+            .expanded_project_folders
+            .contains(&plan.storage_id),
         collapsed_coordinators: plan
             .rows
             .iter()
@@ -1440,6 +1451,12 @@ fn group_key(
                 let parent = row.row.coordinator_parent.as_ref()?;
                 Some((index, coordinator_titles.get(parent).cloned()))
             })
+            .collect(),
+        thread_projects: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| Some((index, row.row.thread_project.clone()?)))
             .collect(),
         section_collapse: inputs
             .ui
@@ -1614,10 +1631,9 @@ fn focus_key(core: &Core, machine: &MachineId, merging: bool) -> FocusKey {
             || owner == machine
             || (machine.is_local() && crate::cloud_boxes::is_cloud_box_machine(owner))
     };
-    if let Some(pending) = core
-        .pending_focus()
-        .filter(|pending| drawn_here(&pending.machine) && core.presentation().session(pending).is_some())
-    {
+    if let Some(pending) = core.pending_focus().filter(|pending| {
+        drawn_here(&pending.machine) && core.presentation().session(pending).is_some()
+    }) {
         let project = pending.project_key();
         return FocusKey {
             active_group_id: Some(project.to_sidebar_group_id()),

@@ -1,6 +1,7 @@
 //! The Ghostex tray icon: gxserver starts the `ghostex-tray` helper (apps/tray-helper) and answers
 //! its `/api/trayStatus` reads and its `/api/trayShowSession` requests.
 
+mod broadcast;
 mod computers;
 pub(crate) mod show;
 pub(crate) mod status;

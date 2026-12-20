@@ -216,7 +216,7 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
             Some("refused") => (
                 "failed",
                 "Access refused",
-                "Check Agent access in Settings › Remote on both computers. Reconnect the approved link and recheck.",
+                "Check Agent access in Settings › Devices on both computers. Reconnect the approved link and recheck.",
             ),
             Some("unreachable") => (
                 "failed",
@@ -226,7 +226,7 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
             Some("listener") => (
                 "unknown",
                 "Unverified tunnel",
-                "Reopen the connection in Remote before checking again.",
+                "Reopen the connection in Devices before checking again.",
             ),
             _ => (
                 "unknown",

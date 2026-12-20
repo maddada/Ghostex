@@ -14,18 +14,19 @@ use crate::data::{
     MAIN_SETTINGS_SECTION_SETTING_KEYS, MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT_STEP,
     MAX_AGENT_MANAGER_ZOOM_PERCENT, MAX_COMMANDS_PANEL_DEFAULT_HEIGHT_PX,
     MAX_CUSTOM_SIDEBAR_TITLEBAR_BACKGROUND_DARKNESS_PERCENT,
-    MAX_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT, MAX_PROJECT_SWITCH_KEEP_ALIVE_MINUTES,
-    MAX_SESSION_CHAT_TEXT_STRENGTH_PERCENT, MAX_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT,
-    MAX_SESSION_CHAT_ZOOM_PERCENT, MAX_SIDEBAR_COLLAPSE_ANIMATION_DURATION_MS,
-    MAX_SIDEBAR_DEFAULT_WIDTH_PX, MAX_SIDEBAR_TOOLTIP_DELAY_MS, MAX_TERMINAL_PANE_PADDING_PX,
-    MAX_TERMINAL_VIEW_WIDTH_PERCENT, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    MIN_AGENT_MANAGER_ZOOM_PERCENT, MIN_COMMANDS_PANEL_DEFAULT_HEIGHT_PX,
-    MIN_CUSTOM_SIDEBAR_TITLEBAR_BACKGROUND_DARKNESS_PERCENT,
-    MIN_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT, MIN_PROJECT_SWITCH_KEEP_ALIVE_MINUTES,
-    MIN_SESSION_CHAT_TEXT_STRENGTH_PERCENT, MIN_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT,
-    MIN_SESSION_CHAT_ZOOM_PERCENT, MIN_SIDEBAR_COLLAPSE_ANIMATION_DURATION_MS,
-    MIN_SIDEBAR_DEFAULT_WIDTH_PX, MIN_SIDEBAR_TOOLTIP_DELAY_MS, MIN_TERMINAL_PANE_PADDING_PX,
-    MIN_TERMINAL_VIEW_WIDTH_PERCENT, MIN_WINDOW_ART_BLUR, MIN_WINDOW_ART_DIM,
+    MAX_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT, MAX_NOTIFICATION_SOUND_VOLUME_PERCENT,
+    MAX_PROJECT_SWITCH_KEEP_ALIVE_MINUTES, MAX_SESSION_CHAT_TEXT_STRENGTH_PERCENT,
+    MAX_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT, MAX_SESSION_CHAT_ZOOM_PERCENT,
+    MAX_SIDEBAR_COLLAPSE_ANIMATION_DURATION_MS, MAX_SIDEBAR_DEFAULT_WIDTH_PX,
+    MAX_SIDEBAR_TOOLTIP_DELAY_MS, MAX_TERMINAL_PANE_PADDING_PX, MAX_TERMINAL_VIEW_WIDTH_PERCENT,
+    MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM, MIN_AGENT_MANAGER_ZOOM_PERCENT,
+    MIN_COMMANDS_PANEL_DEFAULT_HEIGHT_PX, MIN_CUSTOM_SIDEBAR_TITLEBAR_BACKGROUND_DARKNESS_PERCENT,
+    MIN_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT, MIN_NOTIFICATION_SOUND_VOLUME_PERCENT,
+    MIN_PROJECT_SWITCH_KEEP_ALIVE_MINUTES, MIN_SESSION_CHAT_TEXT_STRENGTH_PERCENT,
+    MIN_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT, MIN_SESSION_CHAT_ZOOM_PERCENT,
+    MIN_SIDEBAR_COLLAPSE_ANIMATION_DURATION_MS, MIN_SIDEBAR_DEFAULT_WIDTH_PX,
+    MIN_SIDEBAR_TOOLTIP_DELAY_MS, MIN_TERMINAL_PANE_PADDING_PX, MIN_TERMINAL_VIEW_WIDTH_PERCENT,
+    MIN_WINDOW_ART_BLUR, MIN_WINDOW_ART_DIM, NOTIFICATION_SOUND_VOLUME_PERCENT_STEP,
     SESSION_CHAT_TEXT_STRENGTH_PERCENT_STEP, SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT_STEP,
     SESSION_CHAT_ZOOM_PERCENT_STEP, SIDEBAR_COLLAPSE_ANIMATION_DURATION_STEP_MS,
     SIDEBAR_TOOLTIP_DELAY_STEP_MS, TERMINAL_VIEW_WIDTH_PERCENT_STEP,
@@ -144,6 +145,14 @@ pub struct Catalog {
 /// through gxserver's API or `ghostex settings set`.
 pub const AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING: &str = "agentPagesOpenWithoutAsking";
 
+/// The Windowless web views switch (`windowlessWebViews`), on Settings > Browser > Pages
+/// (general/browser.rs).
+///
+/// CDXC:CefRuntime 2026-12-17 DECISION:
+/// User, on the "Windowless web views on by default?" page: Q1773 picked "A. Settings row: it moves out of Experimental, next to the other web page settings. Title "Draw web pages in the window"" with this subtitle and a Restart now button, and Q1785 "Move next to web page settings". It is off by default until the user turns it on for everyone (Q1772 "Not yet"). Supersedes the 2026-12-10 decision that put it in Settings > Extensions > Experimental, called "Windowless web views", for testing; read once at start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
+pub const WINDOWLESS_WEB_VIEWS_SETTING: &str = "windowlessWebViews";
+pub const WINDOWLESS_WEB_VIEWS_SUBTITLE: &str = "Menus and popups show over web pages. Turn this off if a page looks wrong or stops responding. Applies after Ghostex restarts.";
+
 /// What the voice agent reads out (Settings > Voice Agent > Read-out): the six keys
 /// server/src/voice_agent/read_out.rs reads.
 ///
@@ -205,6 +214,7 @@ const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
 /// Keys on a denied tab that agents may still write.
 ///
 /// CDXC:ScreenshotMode 2026-11-20 WHY: Screenshot mode sits on the Accounts page beside Hide emails, but it only hides things and gives no account or access away, and the user asked for it in `ghostex settings` too, so it is writable there although the rest of the Accounts page is not.
+/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, when it grew into Broadcast mode: "As today: agents may turn it on and off" (keeps CDXC:Security 2026-11-10), so agents keep both directions here and through `ghostex broadcast on|off`. Its auto-on marker (`screenshotModeAuto`) is written only by Ghostex itself and is not listed.
 const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &["screenshotMode"];
 
 /*
@@ -261,6 +271,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
             MIN_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT,
             MAX_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT,
             MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT_STEP,
+        ),
+        "notificationSoundVolume" => stepped(
+            MIN_NOTIFICATION_SOUND_VOLUME_PERCENT,
+            MAX_NOTIFICATION_SOUND_VOLUME_PERCENT,
+            NOTIFICATION_SOUND_VOLUME_PERCENT_STEP,
         ),
         "sessionChatTranscriptWidthPercent" => stepped(
             MIN_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT,
@@ -746,7 +761,7 @@ pub fn api_may_write(_key: &str, agent_writable: bool) -> bool {
 /// The coordinator, for the user (#535, merged as it came): Transcript width's new subtitle (a share of the window and only a maximum) waits in the held help patch with the rest of that change's Help.
 ///
 /// CDXC:RemotePairing 2026-11-11 DECISION:
-/// The coordinator, for the user ("rename it in the menu to Connect a Device"): Settings > Remote's
+/// The coordinator, for the user ("rename it in the menu to Connect a Device"): Settings > Devices's
 /// Connect a phone button and the line that names it read Connect a Device (and its neighbour Connect a
 /// computer reads Connect a Computer); Help keeps the old words
 /// until the release (release-11.3.1/help/connect-a-device.patch).

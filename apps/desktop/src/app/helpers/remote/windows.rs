@@ -75,21 +75,21 @@ if ($env:GHOSTEX_HOME -and [IO.Path]::IsPathRooted($env:GHOSTEX_HOME)) {
 }
 "#;
 
-pub(crate) fn gpui_remote_windows_cli_setup() -> String {
-    format!(
-        r#"{GPUI_REMOTE_WINDOWS_STORAGE}
+const GPUI_REMOTE_WINDOWS_CLI_RESOLVE: &str = r#"
 $gxAppDir=$null
 $gxAppDirFile=Join-Path $gxData 'gxserver/windows-app-dir'
-if (Test-Path -LiteralPath $gxAppDirFile -PathType Leaf) {{ $gxAppDir=(Get-Content -LiteralPath $gxAppDirFile -Raw).Trim() }}
+if (Test-Path -LiteralPath $gxAppDirFile -PathType Leaf) { $gxAppDir=(Get-Content -LiteralPath $gxAppDirFile -Raw).Trim() }
 $gxCandidates=@((Join-Path $gxData 'gxserver/package/bin/ghostex.exe'))
-if ($gxAppDir) {{ $gxCandidates+=Join-Path $gxAppDir 'resources/native/ghostex.exe' }}
+if ($gxAppDir) { $gxCandidates+=Join-Path $gxAppDir 'resources/native/ghostex.exe' }
 $gxCandidates+=@((Join-Path $env:LOCALAPPDATA 'Ghostex/current/resources/native/ghostex.exe'), (Join-Path $env:ProgramFiles 'Ghostex/resources/native/ghostex.exe'), (Join-Path $env:USERPROFILE '.local/bin/ghostex.exe'))
 $gxCommand=Get-Command ghostex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($gxCommand) {{ $gxCandidates+=$gxCommand.Source }}
-$gxExe=$gxCandidates | Where-Object {{ Test-Path -LiteralPath $_ -PathType Leaf }} | Select-Object -First 1
-if (!$gxExe) {{ exit 127 }}
-"#
-    )
+if ($gxCommand) { $gxCandidates+=$gxCommand.Source }
+$gxExe=$gxCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (!$gxExe) { exit 127 }
+"#;
+
+pub(crate) fn gpui_remote_windows_cli_setup() -> String {
+    format!("{GPUI_REMOTE_WINDOWS_STORAGE}{GPUI_REMOTE_WINDOWS_CLI_RESOLVE}")
 }
 
 pub(crate) fn gpui_remote_windows_environment_probe() -> String {
@@ -103,6 +103,34 @@ if ($gxSettings.windowsTerminalBackend -eq 'wsl') {{ $gxBackend='wsl' }}
 Write-Output '__GHOSTEX_REMOTE_WINDOWS__'
 Write-Output ('__GHOSTEX_REMOTE_ENV__'+(@{{backend=$gxBackend; distribution=$gxSettings.windowsWslDistribution}} | ConvertTo-Json -Compress))
 "#
+    )
+}
+
+pub(crate) const GPUI_REMOTE_WINDOWS_BACKEND_CHANGED_MARKER: &str =
+    "__GHOSTEX_REMOTE_BACKEND_CHANGED__";
+
+/// Same as [`gpui_remote_windows_token_read_command`], but checks `native-sidebar-settings.json`
+/// first before starting or reading native Windows gxserver so a cached PowerShell target with no
+/// explicit WSL distribution immediately detects a remote switch to WSL in the same SSH call.
+pub(crate) fn gpui_remote_windows_cached_token_read_command() -> String {
+    format!(
+        r#"{GPUI_REMOTE_WINDOWS_STORAGE}
+$gxSettings=$null
+$gxSettingsPath=Join-Path $gxConfig 'native-sidebar-settings.json'
+if (Test-Path -LiteralPath $gxSettingsPath) {{ $gxSettings=Get-Content -LiteralPath $gxSettingsPath -Raw | ConvertFrom-Json }}
+if ($gxSettings -and $gxSettings.windowsTerminalBackend -eq 'wsl') {{ Write-Output '{GPUI_REMOTE_WINDOWS_BACKEND_CHANGED_MARKER}'; exit 125 }}
+{GPUI_REMOTE_WINDOWS_CLI_RESOLVE}
+& $gxExe server start --json | Out-Null
+if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}
+$gxToken=Join-Path $gxState 'gxserver/auth/token'
+if (!(Test-Path -LiteralPath $gxToken)) {{ exit 126 }}
+Write-Output '__GHOSTEX_REMOTE_TOKEN_START__'
+[Console]::Write([IO.File]::ReadAllText($gxToken))
+Write-Output "`n__GHOSTEX_REMOTE_TOKEN_END__"
+$gxPort=Join-Path $gxState 'gxserver/runtime/local-port'
+if (Test-Path -LiteralPath $gxPort -PathType Leaf) {{ Write-Output ('{}'+(Get-Content -LiteralPath $gxPort -Raw).Trim()) }}
+"#,
+        super::machine_urls::GPUI_REMOTE_WINDOWS_GXSERVER_PORT_MARKER
     )
 }
 

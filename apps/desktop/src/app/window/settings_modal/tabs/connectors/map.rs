@@ -156,7 +156,9 @@ impl ConnectorsTab {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .truncate()
-                            .child(text(agent, "label")),
+                            .child(crate::app::screenshot_mode::masked_string(text(
+                                agent, "label",
+                            ))),
                     )
                     .child(
                         div()
@@ -172,7 +174,9 @@ impl ConnectorsTab {
                                     (true, _) if detail_text.is_empty() => {
                                         "gets the hub".to_string()
                                     }
-                                    (true, _) => detail_text,
+                                    (true, _) => {
+                                        crate::app::screenshot_mode::masked_string(detail_text)
+                                    }
                                 },
                             ),
                     )
@@ -218,7 +222,9 @@ impl ConnectorsTab {
                                     .text_size(px(14.0))
                                     .text_color(hsla(p.foreground))
                                     .truncate()
-                                    .child(text(row, "name")),
+                                    .child(crate::app::screenshot_mode::masked_string(text(
+                                        row, "name",
+                                    ))),
                             )
                             .child(
                                 div()
@@ -378,11 +384,11 @@ impl ConnectorsTab {
             } else {
                 ListItemStatus::Neutral
             };
-            let title = if flag(&found, "twoWays") {
+            let title = crate::app::screenshot_mode::masked_string(if flag(&found, "twoWays") {
                 format!("{service} · {agent} · 2 ways")
             } else {
                 format!("{service} · {agent}")
-            };
+            });
             rows.push(settings_list_item_wrapped_with_status(
                 p,
                 status,
@@ -473,7 +479,7 @@ impl ConnectorsTab {
                         .py(px(ROW_PADDING_Y))
                         .text_size(px(14.0))
                         .text_color(hsla(p.muted))
-                        .child(line)
+                        .child(crate::app::screenshot_mode::masked_string(line))
                         .into_any_element(),
                 ],
             ) {
@@ -489,7 +495,7 @@ impl ConnectorsTab {
         for workspace in super::data::workspaces(Some(&map)) {
             let id = text(&workspace, "workspaceId");
             let title = if workspaces_enabled {
-                text(&workspace, "name")
+                crate::app::screenshot_mode::masked_string(text(&workspace, "name"))
             } else {
                 "Apps".to_string()
             };

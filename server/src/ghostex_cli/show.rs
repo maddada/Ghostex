@@ -6,7 +6,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::ghostex_cli::args::parse_args;
+use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
@@ -207,11 +207,21 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if let Some(refusal) = question_placement_refusal(&page.html) {
             return Err(CliError::Other(refusal));
         }
-        let report = visual_page_check::check_for_show(&page.html).map_err(|error| {
-            CliError::Other(format!(
-                "Publish check could not run: {error}\nFix Chrome availability (set GHOSTEX_CHROME) or for a rare emergency pass --allow-broken --reason \"<why>\"."
-            ))
-        })?;
+        // A page read from another computer is published, and so checked, on this one.
+        let check_flags = match &computer {
+            Some(_) => Flags::default(),
+            None => parsed.flags.clone(),
+        };
+        let report = visual_page_check::check_for_show_from_cli(&page.html, &check_flags).map_err(
+            |error| match error {
+                // Without gxserver the page could not be published either, so skipping the check
+                // is no way out.
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
+                    "Publish check could not run: {error}\nGhostex checks pages in Google Chrome, Chromium, Edge or Brave on this computer. For a rare emergency pass --allow-broken --reason \"<why>\"."
+                )),
+            },
+        )?;
         if !report.blocking.is_empty() {
             return Err(CliError::Other(refusal_note(
                 &report.blocking,
@@ -282,7 +292,13 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .filter(|title| !title.is_empty())
         .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
-    let file_name = path
+    // A Windows path read on another computer (`--computer`) splits on either slash.
+    let identity = if computer.is_some() {
+        crate::visual_pages::with_forward_slashes_if_windows_path(&path)
+    } else {
+        path.clone()
+    };
+    let file_name = identity
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -301,12 +317,13 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         title,
         &url,
         &file_name,
-        &source_key(&path),
+        &source_key(&identity),
         popup,
         effective_tags,
         awaits_seen,
     );
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
+    let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
     let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
     let hint = old_layout_hint(page.current_layout);
     if parsed.flags.truthy("json") {
@@ -356,6 +373,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 ),
                 _ => ",\"forwardedToCoordinator\":true".to_string(),
             }
+        } else if forwarded_to_lead {
+            match result.get("leadRef").and_then(Value::as_str) {
+                Some(lref) if !lref.is_empty() => format!(
+                    ",\"forwardedToLead\":true,\"leadRef\":{}",
+                    json_string(lref)
+                ),
+                _ => ",\"forwardedToLead\":true".to_string(),
+            }
         } else {
             String::new()
         };
@@ -397,6 +422,10 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
             eprintln!(
                 "Published \"{title}\" directly to your coordinator's Inbox under {bucket}: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+            );
+        } else if forwarded_to_lead {
+            eprintln!(
+                "Published \"{title}\" directly to your lead's chat: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). User answers route straight back to you."
             );
         } else if auto_surfaced_in_inbox {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
@@ -554,7 +583,15 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     let source = read_source(&path)?;
     let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
-    let prepared = prepare_page(&fixed.html, base_dir).map_err(CliError::Other)?;
+    let prepared = prepare_page(&fixed.html, base_dir).map_err(|error| {
+        // A page over the limit says what makes it large, biggest first (size_report.rs).
+        if error.contains("the limit is 8 MiB") {
+            let report = crate::visual_pages::size_report(&fixed.html, base_dir, None).lines();
+            CliError::Other(format!("{error}\n{}", report.join("\n")))
+        } else {
+            CliError::Other(error)
+        }
+    })?;
     Ok(ShowPage {
         questions: crate::visual_pages::page_question_tags(&fixed.html),
         current_layout: is_modern_page(&fixed.html),
@@ -600,15 +637,11 @@ pub(crate) fn video_lines(report: &crate::visual_pages::MediaReport) -> Vec<Stri
 /// `--computer <name>`: the file is on that computer, which prepares it (with the images it embeds
 /// from beside it) the way `ghostex show` does there; the page is then published on this one
 /// (visual_pages/forward.rs, CDXC:Coordinators 2026-11-29).
-fn remote_page(
-    flags: &crate::ghostex_cli::args::Flags,
-    computer: &str,
-    file: &str,
-) -> CliResult<ShowPage> {
+fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage> {
     let path = PathBuf::from(file);
-    if !path.is_absolute() {
+    if !crate::visual_pages::is_full_path_on_some_computer(file) {
         return Err(CliError::Other(format!(
-            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html"
+            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html (or C:\\path\\to\\page.html on Windows)"
         )));
     }
     let params = json!({ "file": file });
@@ -790,7 +823,7 @@ pub(super) fn read_source(path: &Path) -> CliResult<String> {
             usize::try_from(metadata.len()).unwrap_or(usize::MAX),
         )));
     }
-    let bytes = fs::read(path)
+    let bytes = super::named_files::read(path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
     String::from_utf8(bytes).map_err(|_| {
         CliError::Other(

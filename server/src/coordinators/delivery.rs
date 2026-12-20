@@ -194,7 +194,7 @@ fn transcript_has_row(
             has_more,
             before_offset: older,
             ..
-        } = page
+        } = &*page
         else {
             return None;
         };
@@ -205,10 +205,10 @@ fn transcript_has_row(
             .first()
             .and_then(|message| message.timestamp)
             .is_some_and(|timestamp| timestamp < earliest);
-        if reached_send || !has_more || before_offset == Some(older) {
+        if reached_send || !*has_more || before_offset == Some(*older) {
             return Some(false);
         }
-        before_offset = Some(older);
+        before_offset = Some(*older);
     }
     Some(false)
 }

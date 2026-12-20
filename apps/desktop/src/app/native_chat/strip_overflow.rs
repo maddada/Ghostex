@@ -64,7 +64,7 @@ impl NativeChatView {
             .text_color(p.foreground)
             .chat_cursor_pointer()
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
@@ -131,9 +131,13 @@ impl NativeChatView {
             let id = text(pill, "id");
             // A switch pill and a pill with its own rows (the model warning) open their row menu.
             let switch = super::chat_pills::opens_row_menu(pill);
-            let name = Some(text(pill, "label"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| text(pill, "ariaLabel"));
+            // Masked as drawn: a Live page's row carries its raw title (minimized_pages.rs); the
+            // chat's own pills come masked already, and masking twice changes nothing.
+            let name = crate::app::screenshot_mode::masked_string(
+                Some(text(pill, "label"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| text(pill, "ariaLabel")),
+            );
             let dots: Vec<(gpui::Hsla, String)> = pill["dots"]
                 .as_array()
                 .into_iter()

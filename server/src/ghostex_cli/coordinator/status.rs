@@ -99,6 +99,9 @@ fn thread_line(thread: &Value) -> String {
         "" => "(untitled)",
         title => title,
     };
+    if let Some(detail) = thread["taskWait"].as_str() {
+        return format!("  {:<6} {title}  {detail}", short_ref(thread));
+    }
     let mut line = format!("  {state:<8} {:<6} {}", short_ref(thread), title);
     match state {
         "working" => {
@@ -421,6 +424,24 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             }
         }
     }
+    let rules = coordinator["standingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !rules.is_empty() {
+        println!("Standing rules ({}):", rules.len());
+        for rule in &rules {
+            let id = agents::text(rule, "id");
+            let when = agents::text(rule, "when");
+            let text = agents::text(rule, "text");
+            let state = if rule["confirmed"] == true {
+                "active"
+            } else {
+                "pending confirm"
+            };
+            println!("  {id} [{when}, {state}]: {text}");
+        }
+    }
     let memory = coordinator["memory"]
         .as_array()
         .cloned()
@@ -456,6 +477,26 @@ pub(super) fn print_memory(view: &Value) {
         println!("Standing instructions:");
         for line in instructions.lines() {
             println!("  {line}");
+        }
+    }
+    let rules = coordinator["standingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if rules.is_empty() {
+        println!("Standing rules: (none)");
+    } else {
+        println!("Standing rules ({}):", rules.len());
+        for rule in &rules {
+            let id = agents::text(rule, "id");
+            let when = agents::text(rule, "when");
+            let text = agents::text(rule, "text");
+            let state = if rule["confirmed"] == true {
+                "active"
+            } else {
+                "pending confirm"
+            };
+            println!("  {id} [{when}, {state}]: {text}");
         }
     }
     let memory = coordinator["memory"]

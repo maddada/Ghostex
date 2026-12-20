@@ -160,6 +160,7 @@ dependencies = [
 name = "ghostex-gx-chat-wasm"
 version = "0.1.0"
 dependencies = [
+ "ghostex-gx-chat-core",
  "ghostex-gx-chat-json",
  "ghostex-gx-cloud",
  "ghostex-gx-core",

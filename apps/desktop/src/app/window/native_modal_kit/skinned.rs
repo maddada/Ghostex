@@ -68,7 +68,10 @@ pub(crate) fn modal_select_trigger_skinned<V: 'static>(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .when(value.is_none(), |this| this.text_color(hsla(p.muted)))
-                .child(value.unwrap_or_else(|| placeholder.to_string())),
+                .child(match value {
+                    Some(value) => crate::app::screenshot_mode::masked_string(value),
+                    None => placeholder.to_string(),
+                }),
         )
         .child(
             div()

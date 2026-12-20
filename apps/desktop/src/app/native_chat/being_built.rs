@@ -48,7 +48,7 @@ fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
 }
 
 impl NativeChatView {
-    /// The dock's Being built group: the tool icon, its label ("In progress") and its count, and a chevron
+    /// The dock's Being built group: its label ("In progress") and its count, with no icon (user: "nothing of the headers should have icon"), and a chevron
     /// that turns as it folds open; open, its pages follow. With rows `above` it, the groups' hairline runs along its top while it is open or
     /// moving, as Snoozed's and Recent's do.
     pub(super) fn work_dock_being_built(
@@ -87,13 +87,6 @@ impl NativeChatView {
                     .bg(p.foreground.opacity(0.04))
                     .text_color(p.foreground)
             })
-            .child(
-                svg()
-                    .path("titlebar/tool.svg")
-                    .flex_shrink_0()
-                    .size(px(ICON * s))
-                    .text_color(p.card_muted),
-            )
             .child(
                 div()
                     .flex_1()
@@ -161,7 +154,7 @@ impl NativeChatView {
         if !age.is_empty() || !text(entry, "agent").is_empty() {
             title_room -= DOCK_GAP + 17.0 + dock_text_width(&age, 12.0, p, cx);
         }
-        let title_cut = dock_text_cut(&title, PROSE_SIZE, FontWeight::SEMIBOLD, title_room, p, cx);
+        let title_cut = dock_text_cut(&title, PROSE_SIZE, FontWeight::NORMAL, title_room, p, cx);
         let top = div()
             .w_full()
             .min_w_0()
@@ -194,12 +187,11 @@ impl NativeChatView {
                             .id(("being-built-title", index))
                             .min_w_0()
                             .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.foreground)
                             .child(title.clone())
                             .when(title_cut, |line| {
                                 line.tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(title.clone())
+                                    crate::app::screenshot_mode::tooltip(title.clone())
                                         .build(window, cx)
                                 })
                             }),
@@ -257,7 +249,7 @@ impl NativeChatView {
                     .child(age.to_string())
                     .when(!tooltip.is_empty(), |age| {
                         age.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                         })
                     }),
             )
@@ -267,6 +259,7 @@ impl NativeChatView {
         // Restart and Drop on a stopped page; the row itself opens the message (core `open`).
         let buttons: Vec<Value> = entry["buttons"].as_array().cloned().unwrap_or_default();
         let open = entry["open"].clone();
+        let thread = entry["thread"].clone();
         let fills = p.neutral_button_fills();
         div()
             .id(("being-built-row", index))
@@ -294,26 +287,31 @@ impl NativeChatView {
                         .min_w_0()
                         .truncate()
                         .text_size(px(13.0 * s))
+                        // User: the progress line under an In progress row "more dimmed".
                         .text_color(if waiting {
                             waiting_pink(p)
                         } else {
-                            p.card_muted
+                            p.card_muted.opacity(0.7)
                         })
                         .child(ask.to_string())
                         .when(ask_cut, |line| {
                             line.tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(full.clone())
-                                    .build(window, cx)
+                                crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
                             })
                         }),
                 )
             })
-            .when(open.is_object(), |row| {
+            .when(open.is_object() || thread.is_object(), |row| {
                 row.role(gpui::Role::Button)
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.04)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        // The message opens in the floating panel (being_built_panel.rs).
+                        // The thread doing the work opens when there is one (core `thread`);
+                        // otherwise the message opens in the floating panel (being_built_panel.rs).
+                        if thread.is_object() {
+                            this.invoke(thread.clone(), cx);
+                            return;
+                        }
                         let id = text(&open, "id").to_string();
                         this.open_being_built_panel(open.clone(), &id, cx);
                     }))

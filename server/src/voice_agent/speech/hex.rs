@@ -81,6 +81,26 @@ pub(crate) fn read_discovery(path: &Path) -> Result<Discovery, DiscoveryError> {
     parse_discovery(&bytes)
 }
 
+/// The `local-api.json` of the Hex running now. One a Hex that crashed or was ended left behind
+/// names a process that is gone, so it counts as no file (Hex's own check, `discovery_is_live`).
+///
+/// CDXC:Dictate 2026-12-18 WHY: Windows takes about 2 s to refuse a connection to a port nothing listens on, the time the app waits for this answer when the microphone is pressed. A leftover file therefore hid that Hex was closed: the recording ran and failed after Stop.
+fn running_discovery(home: &Path) -> Result<Discovery, DiscoveryError> {
+    let path = discovery_file(home);
+    if names_a_gone_process(&path) {
+        return Err(DiscoveryError::Missing);
+    }
+    read_discovery(&path)
+}
+
+fn names_a_gone_process(path: &Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|document| u32::try_from(document["pid"].as_u64()?).ok())
+        .is_some_and(|pid| pid != 0 && !crate::platform::process::process_is_alive(pid))
+}
+
 pub(crate) fn parse_discovery(bytes: &[u8]) -> Result<Discovery, DiscoveryError> {
     let discovery: Discovery =
         serde_json::from_slice(bytes).map_err(|_| DiscoveryError::Invalid)?;
@@ -465,27 +485,38 @@ pub(crate) fn state(home: &Path) -> State {
     if let Err(reason) = install::supported() {
         return State::Unsupported(reason);
     }
-    let discovery = match read_discovery(&discovery_file(home)) {
-        Ok(discovery) => discovery,
-        Err(DiscoveryError::Missing) => {
-            return match install::find(home) {
-                Some(Found::Current { .. }) => State::NotRunning,
-                Some(Found::Older { version, .. }) => State::NotInstalled {
-                    older: Some(version.unwrap_or_default()),
-                },
-                None => State::NotInstalled { older: None },
-            }
-        }
-        Err(DiscoveryError::UnknownVersion(version)) => {
-            return State::Problem {
-                code: "hexVersion",
-                message: unknown_version_message(&version),
-            }
-        }
+    match running_discovery(home) {
+        Ok(discovery) => match state_of(&Client::new(&discovery)) {
+            State::NotRunning => closed_state(home),
+            state => state,
+        },
+        Err(DiscoveryError::UnknownVersion(version)) => State::Problem {
+            code: "hexVersion",
+            message: unknown_version_message(&version),
+        },
         // Hex rewrites a damaged file at its next start.
-        Err(DiscoveryError::Invalid) => return State::NotRunning,
-    };
-    state_of(&Client::new(&discovery))
+        Err(DiscoveryError::Missing | DiscoveryError::Invalid) => closed_state(home),
+    }
+}
+
+/// Nothing answers: Hex is closed, or isn't installed.
+fn closed_state(home: &Path) -> State {
+    match install::find(home) {
+        Some(Found::Current { .. }) => State::NotRunning,
+        Some(Found::Older { version, .. }) => State::NotInstalled {
+            older: Some(version.unwrap_or_default()),
+        },
+        None => State::NotInstalled { older: None },
+    }
+}
+
+/// Whether a running Hex can transcribe now with the saved model. Cheap while Hex is closed: one
+/// small file is read (a recording waiting for Hex asks every few seconds, `hex_waiting.rs`).
+pub(crate) fn can_transcribe_now(home: &Path, saved_model: Option<&str>) -> bool {
+    running_discovery(home).is_ok_and(|discovery| {
+        let state = state_of(&Client::new(&discovery));
+        matches!(state, State::Ready { .. }) && problem(&state, saved_model).is_none()
+    })
 }
 
 pub(crate) fn state_of(client: &Client) -> State {
@@ -631,39 +662,21 @@ fn wav_bytes(audio: &Path) -> Result<Vec<u8>, Failure> {
     std::fs::read(audio).map_err(|_| gone())
 }
 
-/// `path` decoded to a 16 kHz mono WAV beside it with macOS's `afconvert`, which made it.
+/// `path` decoded to a 16 kHz mono WAV beside it with `afconvert` (macOS) or `ffmpeg`.
 fn decode_m4a(path: &Path) -> Result<PathBuf, String> {
-    let afconvert = Path::new("/usr/bin/afconvert");
-    if !afconvert.is_file() {
-        return Err("This recording is AAC, which only macOS can decode here.".to_string());
-    }
-    let wav = path.with_extension(format!("{}.16k.wav", uuid::Uuid::new_v4().simple()));
-    let status = std::process::Command::new(afconvert)
-        .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
-        .arg(path)
-        .arg(&wav)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|error| format!("Couldn't decode the recording: {error}"))?;
-    if !status.success() {
-        let _ = std::fs::remove_file(&wav);
-        return Err("Couldn't decode the recording.".to_string());
-    }
-    Ok(wav)
+    crate::voice_agent::recordings::decode_m4a_to_wav(path)
 }
 
 /// How long a transcription waits for a Hex that Ghostex just opened to answer. Hex 3 answers
 /// `/health` within a second or two of opening; a busy computer gets more.
-const OPEN_WAIT: Duration = Duration::from_secs(20);
+const OPEN_WAIT: Duration = Duration::from_secs(30);
 const OPEN_POLL: Duration = Duration::from_millis(250);
 
 const OPENED_BUT_SILENT: &str =
-    "Ghostex opened Hex, but it didn't answer in time. Check that Hex is working, then transcribe again.";
+    "Ghostex opened Hex, but it didn't answer in time. Check that Hex is working.";
 
-/// Whether Dictate opens Hex by itself when it isn't running (macOS with Hex 3 installed), so a
-/// closed Hex is no reason to keep the microphone from recording.
+/// Whether Dictate opens Hex by itself when it isn't running (Hex 3 is installed), so a closed Hex
+/// is no reason to keep the microphone from recording.
 pub(crate) fn opens_by_itself(home: &Path) -> bool {
     install::openable(home).is_some()
 }
@@ -674,32 +687,34 @@ pub(crate) fn open_in_background(home: &Path) -> bool {
     install::open_in_background(home)
 }
 
-/// Opens Hex in the background and waits until its local API answers. `None` when Ghostex can't
-/// open Hex here; `Some(Err)` when it opened but never answered.
-fn open_and_wait(home: &Path) -> Option<Result<Client, Failure>> {
+/// Opens Hex in the background and waits until its local API answers. Fails with what is wrong when
+/// Ghostex can't open Hex here (it isn't installed), or when it opened but never answered.
+fn open_and_wait(home: &Path, saved_model: Option<&str>) -> Result<Client, Failure> {
     if !install::open_in_background(home) {
-        return None;
+        let (code, message) = problem(&state(home), saved_model)
+            .unwrap_or(("hexNotRunning", NOT_RUNNING.to_string()));
+        return Err(Failure::final_(code, message));
     }
     let deadline = std::time::Instant::now() + OPEN_WAIT;
     while std::time::Instant::now() < deadline {
         std::thread::sleep(OPEN_POLL);
-        // Until Hex writes a fresh `local-api.json`, the file is missing or points at a dead port.
-        let Ok(discovery) = read_discovery(&discovery_file(home)) else {
+        // Until Hex writes a fresh `local-api.json`, the file is missing or left from before.
+        let Ok(discovery) = running_discovery(home) else {
             continue;
         };
         let client = Client::new(&discovery);
         match client.health() {
             Err(failure) if failure.code == "hexNotRunning" => continue,
             // Running: a refused token or an unknown version is said by `transcribe_with`.
-            _ => return Some(Ok(client)),
+            _ => return Ok(client),
         }
     }
-    Some(Err(Failure::final_("hexNotRunning", OPENED_BUT_SILENT)))
+    Err(Failure::final_("hexNotRunning", OPENED_BUT_SILENT))
 }
 
 /// Transcribes `audio` with Hex. Blocking: run it off the async runtime.
 ///
-/// CDXC:Dictate 2026-11-13 DECISION: User, after a 104 s phone dictation failed with "Hex isn't running on this computer. Open Hex. Your recording is kept." while Hex.app sat closed on the Mac: never fail because the transcriber isn't running. On macOS gxserver opens an installed Hex in the background (`open -g`) and waits for its local API, then transcribes; the mic counts Hex as ready meanwhile (`dictate::engine_problem`), and `readDictateEngine {prepare: true}` opens it as soon as the microphone is pressed. Linux and Windows still say to open Hex, and the clients grey the microphone before recording.
+/// CDXC:Dictate 2026-12-18 DECISION: User, on Windows, after a dictation failed with "Hex isn't running on this computer. Open Hex.": "why didn't it start hex for me?". Never fail because the transcriber isn't running: on every system gxserver opens an installed Hex in the background with no window (`open -g` on macOS, `hex start` on Windows and Linux) and waits for its local API, then transcribes; the mic counts Hex as ready meanwhile (`dictate::engine_problem`), and `readDictateEngine {prepare: true}` opens it as soon as the microphone is pressed. A recording Hex still couldn't take goes again by itself once Hex can (`hex_waiting.rs`). Supersedes 2026-11-13, when only macOS opened Hex.
 pub(crate) fn transcribe(
     home: &Path,
     saved_model: Option<&str>,
@@ -707,15 +722,13 @@ pub(crate) fn transcribe(
     language: Option<&str>,
     timeout: Duration,
 ) -> Result<String, Failure> {
-    let client = match read_discovery(&discovery_file(home)) {
+    let client = match running_discovery(home) {
         Ok(discovery) => {
             let client = Client::new(&discovery);
             match client.health() {
-                // A file left by a Hex that quit points at a dead port.
-                Err(failure) if failure.code == "hexNotRunning" => match open_and_wait(home) {
-                    Some(opened) => opened?,
-                    None => client,
-                },
+                Err(failure) if failure.code == "hexNotRunning" => {
+                    open_and_wait(home, saved_model)?
+                }
                 _ => client,
             }
         }
@@ -725,15 +738,7 @@ pub(crate) fn transcribe(
                 unknown_version_message(&version),
             ))
         }
-        Err(DiscoveryError::Missing | DiscoveryError::Invalid) => match open_and_wait(home) {
-            Some(opened) => opened?,
-            None => {
-                let state = state(home);
-                let (code, message) = problem(&state, saved_model)
-                    .unwrap_or(("hexNotRunning", NOT_RUNNING.to_string()));
-                return Err(Failure::final_(code, message));
-            }
-        },
+        Err(DiscoveryError::Missing | DiscoveryError::Invalid) => open_and_wait(home, saved_model)?,
     };
     transcribe_with(&client, saved_model, audio, language, timeout)
 }

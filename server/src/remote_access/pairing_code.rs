@@ -67,13 +67,12 @@ const TAILCAT_ADDRESS_PREFIX: &str = "tc";
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /*
-CDXC:RemotePairing 2026-11-08 DECISION:
-User (GitHub #495, Q1721): a pairing code is short-lived and single-use, and only the desktop's
-own Show QR sheet makes one. Five minutes (was 15): the sheet rotates the code by itself while it
-stays open, and the code alone no longer pairs anything (the phone waits as Pending for the owner's
-signed approval), so a short life costs nothing.
+CDXC:RemotePairing 2026-12-17 DECISION:
+User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): tighten pairing code lifetime
+from 5 minutes to 3 minutes alongside 4-character PINs (paired with max 3 attempts per 15 min
+and 15-minute auto-lockout after 3 failures/denials). Supersedes the 5-minute TTL of 2026-11-08.
 */
-pub const REMOTE_PAIRING_SECRET_TTL: Duration = Duration::minutes(5);
+pub const REMOTE_PAIRING_SECRET_TTL: Duration = Duration::minutes(3);
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -335,6 +334,8 @@ pub struct PendingPairing {
     pub tailcat_client_key: Option<String>,
     pub device_key: StoredDeviceKey,
     pub approver_key: Option<ApproverKey>,
+    /// 4-character match PIN (CDXC:Security 2026-12-17, Q1837); `None` only for legacy pre-PIN phones.
+    pub pin: Option<String>,
     pub words: Vec<String>,
     /// What the owner approves; spent with exactly these facts.
     pub action: ActionRequest,
@@ -403,6 +404,7 @@ impl PendingPairing {
                 "keyId": self.device_key.key_id,
             },
             "approverKey": self.approver_key,
+            "pin": self.pin,
             "words": self.words,
             "action": {
                 "target": self.action.target,
@@ -434,6 +436,10 @@ impl PendingPairing {
         if let Some(key) = text(&action["replaces"]) {
             approval = approval.replaces(key);
         }
+        let pin = text(&saved["pin"]).or_else(|| request.pin.clone());
+        if let Some(pin) = pin.as_deref() {
+            approval = approval.pin(pin);
+        }
         Some(Self {
             id: text(&saved["id"])?,
             name: text(&saved["name"])?,
@@ -452,6 +458,7 @@ impl PendingPairing {
             approver_key: serde_json::from_value(saved["approverKey"].clone())
                 .ok()
                 .flatten(),
+            pin,
             words: serde_json::from_value(saved["words"].clone()).ok()?,
             action: approval,
             approval_id: request.id.clone(),
@@ -469,6 +476,7 @@ impl PendingPairing {
             id: self.id.clone(),
             name: self.name.clone(),
             platform: self.platform.clone(),
+            pin: self.pin.clone(),
             words: self.words.clone(),
             approval_id: self.approval_id.clone(),
             requested_at_ms: self.requested_at_ms,

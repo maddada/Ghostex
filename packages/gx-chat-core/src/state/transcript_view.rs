@@ -195,7 +195,7 @@ pub struct TranscriptViewState {
     /// a whole build could settle them.
     pub settled: Option<crate::transcript::settled::SettledPrefix>,
     /// The host's session list, which names the other session on a message between agents.
-    pub session_directory: Vec<crate::event::KnownSession>,
+    pub session_directory: Arc<Vec<crate::event::KnownSession>>,
     /// Bumped whenever [`Self::session_directory`] changes, so the projection rebuilds.
     pub session_directory_revision: u64,
     /// Settings > Chat > Tool call cards (`chatToolCallCards`): each message's tool calls project
@@ -265,6 +265,9 @@ pub struct ProjectedMessage {
     /// For a prompt holding a quote: how many messages the chat had and how many quotes were
     /// expanded when it was projected (`presentation::project_entry`).
     pub quote_key: Option<(usize, usize)>,
+    /// The screen mask the model was projected under (`transcript::screen_mask::mask_key`):
+    /// Broadcast mode turning on or off, or new private values while on, re-projects.
+    pub screen_mask: Option<u64>,
 }
 
 /// What `NativeChatPresentation.update` decides on.
@@ -306,11 +309,16 @@ pub struct ProjectionInputs {
     /// The forms and pages whose answers are sending or queued, which turn their Q-tags answered
     /// (or skipped) before the transcript carries the answers.
     pub answers_on_the_way: Vec<String>,
-    /// Stamp of `SessionState::resource_index`: a state frame marking a page answered or adding a
-    /// linked/unpasted page must rebuild `transcript_view.askers` even when no new row arrived.
-    pub resource_index_stamp: u64,
+    /// Digest of the settled/linked entries in `SessionState::resource_index`: a state frame
+    /// marking a page answered or adding a linked/unpasted page must rebuild
+    /// `transcript_view.askers` even when no new row arrived, while unrelated resource index edits
+    /// keep the same digest and skip re-projecting the transcript.
+    pub resource_index_digest: u128,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     pub answered_page_ids: std::collections::BTreeSet<String>,
+    /// The screen mask (`transcript::screen_mask::mask_key`); a change throws the cached
+    /// projections away, as the settled turns were built under the other one.
+    pub screen_mask: Option<u64>,
 }
 
 impl Default for TranscriptViewState {
@@ -361,7 +369,7 @@ impl Default for TranscriptViewState {
             projection_rebuilt: false,
             projection_revision: 0,
             settled: None,
-            session_directory: Vec::new(),
+            session_directory: Arc::new(Vec::new()),
             session_directory_revision: 0,
             tool_cards: false,
             detailed_default: false,

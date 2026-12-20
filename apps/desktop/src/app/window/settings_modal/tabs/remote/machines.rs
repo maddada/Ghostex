@@ -3,7 +3,7 @@
 //!
 //! CDXC:RemotePairing 2026-09-03 DECISION:
 //! User: "simplify the machines area here like we simplified it in the mobile app exactly. It has too much info here. No need to show all available machines and a card for creating a new machine. just make it show 4 compact cards with ability to hide a machine from sidebar (disable toggle). and when i click on one of the machines then show that machine's details as a pop up in settings so i can edit it. First compact card needs to be 'Add a machine'".
-//! The grid mirrors the mobile MachineCard: icon tile, name, one `user@host` (or "Easy Connect") line, and a Show-in-sidebar switch where the phone has its chevron. The switch is a sibling of the tile's button, so flipping it never opens the editor; a hidden machine renders dimmed. Every saved machine is listed; "4" is the column count, not a cap.
+//! The grid mirrors the mobile MachineCard: icon tile, name, one `user@host` (or "Easy Connect") line, and a Show-in-sidebar switch where the phone has its chevron. The switch is a sibling of the tile's button, so flipping it never opens the editor; a hidden machine renders dimmed. Every saved machine is listed.
 //!
 //! CDXC:RemotePairing 2026-09-03 DECISION:
 //! User: clicking a machine card shows "that machine's details as a pop up in settings so i can edit it", with "a dark overlay on the settings main area and sidebar (fully)" that closes the pop-up when clicked.
@@ -59,6 +59,7 @@ enum ComputerPairing {
     Starting,
     Waiting {
         pending_id: String,
+        pin: Option<String>,
         words: Vec<String>,
         computer: String,
     },
@@ -220,29 +221,44 @@ impl RemoteTab {
                 if dialog.pairing != Some(ComputerPairing::Starting) {
                     return;
                 }
-                let words: Option<Vec<String>> = result.as_ref().ok().and_then(|value| {
-                    value.get("words")?.as_array().map(|words| {
-                        words
-                            .iter()
-                            .filter_map(|word| word.as_str().map(str::to_string))
-                            .collect()
-                    })
+                let pin: Option<String> = result.as_ref().ok().and_then(|value| {
+                    value
+                        .get("pin")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|pin| !pin.is_empty())
+                        .map(str::to_string)
                 });
+                let words: Vec<String> = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| {
+                        value.get("words")?.as_array().map(|words| {
+                            words
+                                .iter()
+                                .filter_map(|word| word.as_str().map(str::to_string))
+                                .collect()
+                        })
+                    })
+                    .unwrap_or_default();
                 let pending_id = result
                     .as_ref()
                     .ok()
                     .and_then(|value| value.get("pendingId")?.as_str().map(str::to_string));
-                dialog.pairing = Some(match (result, pending_id, words) {
-                    (Ok(value), Some(pending_id), Some(words)) => ComputerPairing::Waiting {
-                        pending_id,
-                        words,
-                        computer: value
-                            .get("computerName")
-                            .and_then(Value::as_str)
-                            .unwrap_or("the other computer")
-                            .to_string(),
-                    },
-                    (Err(error), _, _) => ComputerPairing::Failed(error),
+                dialog.pairing = Some(match (result, pending_id) {
+                    (Ok(value), Some(pending_id)) if pin.is_some() || !words.is_empty() => {
+                        ComputerPairing::Waiting {
+                            pending_id,
+                            pin,
+                            words,
+                            computer: value
+                                .get("computerName")
+                                .and_then(Value::as_str)
+                                .unwrap_or("the other computer")
+                                .to_string(),
+                        }
+                    }
+                    (Err(error), _) => ComputerPairing::Failed(error),
                     _ => ComputerPairing::Failed(
                         "The other computer sent an unreadable answer.".to_string(),
                     ),
@@ -507,15 +523,11 @@ impl RemoteTab {
     }
 
     fn remove_machine(&mut self, machine_id: String, cx: &mut Context<Self>) {
-        let machines: Vec<Value> = self
-            .remote_machines(cx)
-            .into_iter()
-            .filter(|machine| {
-                machine.get("id").and_then(Value::as_str) != Some(machine_id.as_str())
-            })
-            .collect();
-        self.save_remote_machines(machines, cx);
-        self.close_machine_dialog(cx);
+        super::post_store_message(
+            &self.store,
+            serde_json::json!({"type":"reviewRemoteRemoval","machineId":machine_id}),
+            cx,
+        );
     }
 
     /// `setMachineVisible`: the tile switch writes `disabled`.
@@ -640,12 +652,12 @@ pub(super) fn machines_section(
     window: &Window,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    // Three tiles to a row in a narrow Settings window, so a name and its status stay readable
-    // (four truncated both to "Macbo…" and "Setu…"; the same width as the section tabs' switch).
-    let per_row = if window.viewport_size().width < px(1060.0) {
-        3
+    // The Remote pane shares the viewport with the sidebar. Leave room for the
+    // name, status, update, removal and visibility controls on every saved tile.
+    let per_row = if window.viewport_size().width < px(1320.) {
+        1
     } else {
-        4
+        2
     };
     let machines = tab.remote_machines(cx);
     // An edited machine that went away closes its dialog.
@@ -839,6 +851,7 @@ fn machine_tile(
     let hover = t.card(0.58);
     let open_machine = machine.clone();
     let switch_id = id.clone();
+    let forget = id.clone();
     h_flex()
         .id(SharedString::from(format!("remote-machine-tile-{id}")))
         .w_full()
@@ -884,15 +897,35 @@ fn machine_tile(
                     // A failing machine's short status, or that it is this computer, comes first;
                     // then a connected machine's Ghostex version (and its update) stands in for
                     // the SSH target. The reason is in the machine's sheet, never in the tile.
-                    status
-                        .as_ref()
-                        .map(|status| status.text.to_string())
-                        .or_else(|| super::app_update::tile_update_line(tab, &id))
-                        .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
+                    // Broadcast mode masks the SSH target (its host and user are registered values).
+                    crate::app::screenshot_mode::masked_string(
+                        status
+                            .as_ref()
+                            .map(|status| status.text.to_string())
+                            .or_else(|| super::app_update::tile_update_line(tab, &id))
+                            .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
+                    ),
                     status.as_ref().is_some_and(|status| status.failed),
                 )),
         )
         .children(super::app_update::tile_update_button(tab, t, &id, cx))
+        .when(
+            !tab.this_computer.contains(&id) && id != ghostex_gx_core::LOCAL_MACHINE_ID,
+            |tile| {
+                tile.child(settings_button_sized(
+                    &t.p,
+                    SharedString::from(format!("remote-remove-{id}")),
+                    "Remove",
+                    Some(icon::TRASH),
+                    ButtonVariant::Outline,
+                    ButtonSize::Sm,
+                    false,
+                    None,
+                    move |tab: &mut RemoteTab, _, cx| tab.remove_machine(forget.clone(), cx),
+                    cx,
+                ))
+            },
+        )
         .child(
             div()
                 .id(SharedString::from(format!("remote-machine-switch-{id}")))
@@ -909,656 +942,9 @@ fn machine_tile(
 
 // ---- the dialog ------------------------------------------------------------------------------------
 
-/// A labelled field (`Field` + `FieldLabel` + control + `FieldDescription`). `info` is its
-/// explanation, shown by the (i) after the label; `message` is an error or a result of checking
-/// the value, which stays under the field.
-fn field(
-    t: &RemoteTokens,
-    colors: &DialogColors,
-    label: &'static str,
-    control: AnyElement,
-    info: Option<&str>,
-    message: Option<(String, Option<gpui::Rgba>)>,
-) -> AnyElement {
-    let group = SharedString::from(format!("remote-dialog-field-{label}"));
-    v_flex()
-        .group(group.clone())
-        .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(dialog_label(
-            t,
-            label,
-            info.map(|text| SharedString::from(text.to_string())),
-            group,
-        ))
-        .child(control)
-        .children(message.map(|(text, color)| {
-            div()
-                .w_full()
-                .text_size(px(13.0))
-                .line_height(px(18.85))
-                .text_color(hsla(color.unwrap_or(colors.muted)))
-                .child(text)
-        }))
-        .into_any_element()
-}
+pub(super) use dialog_view::machine_dialog;
 
-pub(super) fn machine_dialog(
-    tab: &mut RemoteTab,
-    t: &RemoteTokens,
-    window: &mut Window,
-    cx: &mut Context<RemoteTab>,
-) -> Option<AnyElement> {
-    let dialog = tab.machine_dialog.as_ref()?;
-    let colors = dialog_colors(t);
-    let p = t.p.nested_dialog();
-    let is_new = dialog.machine_id.is_none();
-    let draft = dialog.draft.clone();
-    let advanced_open = dialog.advanced_open;
-    let focus = dialog.focus.clone();
-    let machine_id = dialog.machine_id.clone();
-    let title = if is_new {
-        "Add a computer".to_string()
-    } else {
-        dialog.machine_name.clone()
-    };
-    let inputs = (
-        dialog.inputs.code.clone(),
-        dialog.inputs.name.clone(),
-        dialog.inputs.host.clone(),
-        dialog.inputs.user.clone(),
-        dialog.inputs.password.clone(),
-        dialog.inputs.port.clone(),
-        dialog.inputs.identity.clone(),
-        dialog.inputs.wsl.clone(),
-    );
-    let (
-        code_input,
-        name_input,
-        host_input,
-        user_input,
-        password_input,
-        port_input,
-        identity_input,
-        wsl_input,
-    ) = inputs;
-    let input = |state: &Entity<InputState>, window: &Window, cx: &gpui::App| {
-        remote_input(&p, state, 32.0, 10.0, None, false, false, window, cx)
-    };
-    let easy_connect = draft.easy_connect;
-    let code_reading = if easy_connect {
-        Some(if !draft.easy_connect_code.trim().is_empty() {
-            read_easy_connect_code_input(&draft.easy_connect_code)
-        } else if !draft.easy_connect_address.is_empty() {
-            CodeReading::Accepted {
-                address: draft.easy_connect_address.clone(),
-                name: None,
-                user: None,
-                ssh_port: None,
-                summary: "Paired through Easy Connect.".to_string(),
-            }
-        } else {
-            CodeReading::Empty
-        })
-    } else {
-        None
-    };
-    let (can_save, save_reason) = save_check(&draft);
-    let has_endpoint = if easy_connect {
-        !draft.easy_connect_address.is_empty()
-    } else {
-        !draft.ssh_host.trim().is_empty()
-    };
-    let install = machine_id
-        .as_ref()
-        .and_then(|id| tab.installs.get(id).cloned());
-
-    let mut fields: Vec<AnyElement> = Vec::new();
-    if !is_new {
-        let visible = !draft.disabled;
-        fields.push(dialog_switch_row(
-            t,
-            "remote-machine-dialog-visible",
-            "Show in sidebar",
-            "Turn off to hide this machine from the sidebar without deleting it.",
-            visible,
-            move |tab| {
-                if let Some(dialog) = tab.machine_dialog.as_mut() {
-                    dialog.draft.disabled = visible;
-                }
-            },
-            cx,
-        ));
-    }
-    if let Some(reading) = &code_reading {
-        // The reading of a pasted code stays under the field; only the empty field's how-to moves
-        // into the (i).
-        let message = match reading {
-            CodeReading::Accepted { summary, .. } => Some((
-                summary.clone(),
-                Some(css_mix(gpui::rgb(0x4ade80), 0.78, t.foreground)),
-            )),
-            CodeReading::Rejected(reason) => Some((
-                reason.clone(),
-                Some(css_mix(gpui::rgb(0xf87171), 0.82, t.foreground)),
-            )),
-            CodeReading::Empty => None,
-        };
-        fields.push(field(
-            t,
-            &colors,
-            "Easy Connect code",
-            input(&code_input, window, cx),
-            Some("On the other computer, open Settings → Remote, click Connect a Computer, then Copy the code."),
-            message,
-        ));
-    }
-    fields.push(field(
-        t,
-        &colors,
-        "Name",
-        input(&name_input, window, cx),
-        None,
-        None,
-    ));
-    // CDXC:RemoteMachines 2026-11-12: the computer's icon (gx-core computer_icons.rs), which
-    // replaced its short name; a saved computer's, since it is kept on that computer.
-    if let Some(machine_id) = machine_id.as_deref() {
-        // CDXC:RemoteMachines 2026-12-05: its short name (gx-core computer_short_names.rs), kept
-        // on that computer like its icon.
-        fields.push(field(
-            t,
-            &colors,
-            "Short name",
-            super::computer_icon::computer_short_name_field(tab, t, machine_id, window, cx),
-            Some(
-                "What its Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
-            ),
-            None,
-        ));
-        fields.push(field(
-            t,
-            &colors,
-            "Icon",
-            super::computer_icon::computer_icon_picker(tab, t, machine_id, cx),
-            Some(
-                "Marks this computer in the sidebar. It is saved on that computer, so your phone and other computers show it too.",
-            ),
-            None,
-        ));
-    }
-    if !easy_connect {
-        fields.push(field(
-            t,
-            &colors,
-            "SSH host",
-            input(&host_input, window, cx),
-            None,
-            None,
-        ));
-    }
-    fields.push(field(
-        t,
-        &colors,
-        "SSH username",
-        input(&user_input, window, cx),
-        Some(words::USER_INFO),
-        None,
-    ));
-    let password_row = if is_new {
-        input(&password_input, window, cx)
-    } else {
-        let can_save_password = !draft.ssh_password.trim().is_empty() || draft.ssh_password_saved;
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .child(input(&password_input, window, cx)),
-            )
-            .child(
-                div()
-                    .id("remote-machine-password-save-tooltip")
-                    .flex_shrink_0()
-                    .w(px(34.0))
-                    .flex()
-                    .justify_center()
-                    .when(!can_save_password, |this| {
-                        this.tooltip(tooltip_text("Enter a password to save first."))
-                    })
-                    .child(settings_icon_button(
-                        &p,
-                        "remote-machine-password-save",
-                        ICON_DEVICE_FLOPPY,
-                        16.0,
-                        28.0,
-                        ButtonVariant::Secondary,
-                        None,
-                        !can_save_password,
-                        |tab: &mut RemoteTab, window, cx| tab.save_dialog_password(window, cx),
-                        cx,
-                    )),
-            )
-            .into_any_element()
-    };
-    fields.push(field(
-        t,
-        &colors,
-        "SSH password",
-        password_row,
-        Some(words::password_info(is_new)),
-        None,
-    ));
-    // CDXC:RemotePairing 2026-09-05 DECISION: User: simplify adding a machine and hide the WSL version details under Advanced.
-    let mut advanced = v_flex()
-        .w_full()
-        .pt(px(8.0))
-        .border_t_1()
-        .border_color(hsla(p.hairline))
-        .child(div().flex().child(compact_button(
-            &p,
-            "remote-machine-advanced-toggle",
-            "Advanced",
-            Some(chevron(advanced_open, 16.0, colors.foreground)),
-            Look::Filled,
-            28.0,
-            14.0,
-            Some(colors.foreground),
-            false,
-            None,
-            |tab: &mut RemoteTab, _window, cx| {
-                if let Some(dialog) = tab.machine_dialog.as_mut() {
-                    dialog.advanced_open = !dialog.advanced_open;
-                }
-                cx.notify();
-            },
-            cx,
-        )));
-    if advanced_open {
-        let mut advanced_fields = v_flex().w_full().gap(px(12.0)).pt(px(12.0));
-        // CDXC:RemoteMachines 2026-11-03 DECISION: the user chose that connecting a computer is permission enough for agents on both computers to start, message and read each other's sessions, with one switch per machine to stop it (on by default). SEE-ALSO: server/src/connected_computers/registry.rs.
-        // CDXC:RemoteMachines 2026-11-09 DECISION: User: "please move agent access to advanced at the bottom". It is the first row of Advanced; turning it on works as before.
-        let agent_access = !draft.agent_access_off;
-        advanced_fields = advanced_fields.child(dialog_switch_row(
-            t,
-            "remote-machine-dialog-agent-access",
-            words::AGENT_ACCESS_TITLE,
-            words::AGENT_ACCESS_INFO,
-            agent_access,
-            move |tab| {
-                if let Some(dialog) = tab.machine_dialog.as_mut() {
-                    dialog.draft.agent_access_off = agent_access;
-                }
-            },
-            cx,
-        ));
-        if !easy_connect {
-            advanced_fields = advanced_fields.child(field(
-                t,
-                &colors,
-                "SSH port",
-                input(&port_input, window, cx),
-                None,
-                None,
-            ));
-        }
-        advanced_fields = advanced_fields
-            .child(field(
-                t,
-                &colors,
-                "Identity file",
-                input(&identity_input, window, cx),
-                Some(words::IDENTITY_INFO),
-                None,
-            ))
-            .child(field(
-                t,
-                &colors,
-                "Windows WSL distribution",
-                input(&wsl_input, window, cx),
-                Some(words::WSL_INFO),
-                None,
-            ));
-        // A Windows WSL machine's gxserver listens inside that distribution, where a forward in
-        // the user's own SSH connection cannot land, so the setting is not offered for it.
-        // Windows OpenSSH cannot multiplex, so the setting is macOS and Linux only.
-        if cfg!(any(target_os = "macos", target_os = "linux"))
-            && !easy_connect
-            && draft.wsl_distribution.trim().is_empty()
-        {
-            // CDXC:RemoteMachines 2026-11-08 DECISION: GitHub #496, where the maintainer asked for
-            // "an advanced toggle to be enabled in the remote tab": the machine can ride the SSH
-            // connection the user already signed in to, so hosts that ask for a verification code
-            // on every login (2FA) work over the master `~/.ssh/config` keeps open.
-            // SEE-ALSO: helpers/remote/ssh_connection_share.rs (the check and the reused login).
-            let reuse = draft.reuse_ssh_connection;
-            advanced_fields = advanced_fields.child(dialog_switch_row(
-                t,
-                "remote-machine-dialog-reuse-ssh",
-                words::REUSE_SSH_TITLE,
-                words::REUSE_SSH_INFO,
-                reuse,
-                move |tab| {
-                    if let Some(dialog) = tab.machine_dialog.as_mut() {
-                        dialog.draft.reuse_ssh_connection = !reuse;
-                    }
-                },
-                cx,
-            ));
-        }
-        advanced = advanced.child(advanced_fields);
-    }
-    fields.push(advanced.into_any_element());
-
-    let mut body = v_flex().w_full().min_w_0().gap(px(12.0)).pr(px(2.0));
-    if let Some(machine_id) = machine_id.as_deref()
-        && let Some(panel) = machine_status_panel(tab, t, &colors, machine_id, &title, cx)
-    {
-        body = body.child(panel);
-    }
-    // CDXC:RemotePairing 2026-12-13 DECISION: a one-way link remains
-    // one way until the owner asks. Reuse the signed Connect window and the
-    // saved machine id, never draft fields or a remote-supplied pairing code.
-    #[cfg(not(ghostex_web))]
-    if let Some(id) = machine_id
-        .as_ref()
-        .filter(|id| !tab.this_computer.contains(*id))
-    {
-        let active = tab.connect_states.get(id).map(String::as_str) == Some("connected");
-        let saved = id.clone();
-        let line = if active {
-            format!("Allow {title} to open this computer too. You’ll review the request first.")
-        } else {
-            format!("Reconnect {title} first to set up the return connection.")
-        };
-        let action = compact_button(
-            &t.p,
-            "machine-connect-back",
-            "Connect both ways",
-            None,
-            Look::Filled,
-            32.,
-            13.,
-            None,
-            !active,
-            None,
-            move |tab: &mut RemoteTab, _window, cx| {
-                tab.post(
-                    json!({"type":"openConnectDevice","device":"computer","returnTo":saved}),
-                    cx,
-                );
-            },
-            cx,
-        );
-        body = body.child(
-            v_flex().w_full().gap(px(6.)).child(action).child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(hsla(t.p.foreground))
-                    .child(line),
-            ),
-        );
-    }
-    // Open screen while that computer has Remote screen on (remote_screen.rs).
-    if let Some(machine_id) = machine_id.as_deref()
-        && let Some(panel) = super::remote_screen::open_screen_panel(tab, t, machine_id, cx)
-    {
-        body = body.child(panel);
-    }
-    // The computers it keeps a server link with (server_links.rs).
-    if let Some(machine_id) = machine_id.as_deref()
-        && let Some(panel) = super::server_links::server_links_panel(
-            tab,
-            t,
-            Some(machine_id.to_string()),
-            &title,
-            cx,
-        )
-    {
-        body = body.child(panel);
-    }
-    // A new computer here is added over SSH; its Easy Connect code goes into the Connect a
-    // computer window (CDXC:RemotePairing 2026-11-14 in connect_device_modal/computer_way.rs).
-    body = body.child(v_flex().w_full().gap(px(12.0)).children(fields));
-    // A machine that is this computer runs this app's own gxserver: installing or updating it
-    // there would stop that gxserver, so the row explains instead of offering the button.
-    let this_computer = machine_id
-        .as_ref()
-        .is_some_and(|id| tab.this_computer.contains(id));
-    if this_computer {
-        body = body.child(
-            div()
-                .w_full()
-                .mt(px(8.0))
-                .text_size(px(13.0))
-                .line_height(px(18.2))
-                .text_color(hsla(colors.muted))
-                .child(
-                    "This is the computer you're on. Its gxserver is the one this app runs, so it is not installed or updated from here.",
-                ),
-        );
-    }
-    if let Some(machine_id) = machine_id.clone().filter(|_| !this_computer) {
-        // CDXC:RemoteMachines 2026-11-24 WHY: GitHub #745. When gxserver is already installed, Update gxserver passes `reinstall: true` so the connect replaces the remote managed package from this app's bundled or sealed on-demand release (instead of reusing the running daemon when no local unpacked package exists to compare build identities against) and reports why if the install cannot run. When gxserver is not installed, `reinstall` stays omitted so native still opens the approval modal after SSH proves gxserver is missing.
-        let installed = install.as_ref().is_some_and(|install| install.installed);
-        let version_text = install
-            .as_ref()
-            .filter(|install| install.installed)
-            .map(|install| {
-                install
-                    .version
-                    .as_deref()
-                    .and_then(short_version)
-                    .map(|version| format!("gxserver {version}"))
-                    .unwrap_or_else(|| "gxserver installed".to_string())
-            });
-        // A build string shows as its version number; the whole one is on hover (long_value.rs).
-        let version_full = install
-            .as_ref()
-            .filter(|install| install.installed)
-            .and_then(|install| install.version.clone())
-            .filter(|version| is_long_value(version));
-        body = body.child(
-            h_flex()
-                .w_full()
-                .mt(px(8.0))
-                .items_center()
-                .gap(px(8.0))
-                .justify_end()
-                .children(version_text.map(|text| {
-                    let line = div()
-                        .id("remote-machine-gxserver-version")
-                        .mr_auto()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.0))
-                        .line_height(px(18.2))
-                        .text_color(hsla(colors.muted))
-                        .child(text);
-                    match version_full {
-                        Some(full) => {
-                            full_value_tooltip(line, format!("gxserver {full}")).into_any_element()
-                        }
-                        None => line.into_any_element(),
-                    }
-                }))
-                .child(settings_button_sized(
-                    &p,
-                    "remote-machine-install-gxserver",
-                    if installed {
-                        "Update gxserver"
-                    } else {
-                        "Install / Connect gxserver"
-                    },
-                    Some(if installed {
-                        ICON_REFRESH
-                    } else {
-                        icon::DOWNLOAD
-                    }),
-                    ButtonVariant::Secondary,
-                    ButtonSize::Default,
-                    !has_endpoint,
-                    Some(
-                        if easy_connect {
-                            "Paste a valid Easy Connect code first."
-                        } else {
-                            "Enter an SSH host first."
-                        }
-                        .into(),
-                    ),
-                    move |tab: &mut RemoteTab, _window, cx| {
-                        let mut message = json!({
-                            "remoteMachineId": machine_id,
-                            "type": "reconnectRemoteMachine",
-                        });
-                        if installed {
-                            message["reinstall"] = json!(true);
-                        }
-                        tab.post(message, cx);
-                    },
-                    cx,
-                )),
-        );
-    }
-
-    if let Some(machine_id) = machine_id.as_deref()
-        && let Some(section) = super::app_update::dialog_update_section(tab, t, machine_id, cx)
-    {
-        body = body.child(section);
-    }
-
-    if let Some(pairing) = tab
-        .machine_dialog
-        .as_ref()
-        .and_then(|dialog| dialog.pairing.clone())
-    {
-        body = body.child(computer_pairing_panel(t, &pairing));
-    }
-    let pairing_busy = tab.machine_dialog.as_ref().is_some_and(|dialog| {
-        matches!(
-            dialog.pairing,
-            Some(ComputerPairing::Starting | ComputerPairing::Waiting { .. })
-        )
-    });
-
-    let mut footer = h_flex().w_full().items_center().justify_end().gap(px(8.0));
-    if let Some(machine_id) = dialog_machine_id(tab) {
-        footer = footer.child(div().mr_auto().child(settings_button_sized(
-            &p,
-            "remote-machine-remove",
-            "Remove",
-            Some(icon::TRASH),
-            ButtonVariant::DestructiveDialog,
-            ButtonSize::Default,
-            false,
-            None,
-            move |tab: &mut RemoteTab, _window, cx| tab.remove_machine(machine_id.clone(), cx),
-            cx,
-        )));
-    }
-    footer = footer
-        .child(settings_button_sized(
-            &p,
-            "remote-machine-cancel",
-            "Cancel",
-            None,
-            ButtonVariant::Outline,
-            ButtonSize::Default,
-            false,
-            None,
-            |tab: &mut RemoteTab, _window, cx| tab.close_machine_dialog(cx),
-            cx,
-        ))
-        .child(settings_button_sized(
-            &p,
-            "remote-machine-save",
-            if pairing_busy {
-                "Waiting for approval…"
-            } else if is_new {
-                "Add computer"
-            } else {
-                "Save"
-            },
-            None,
-            ButtonVariant::Default,
-            ButtonSize::Default,
-            !can_save || pairing_busy,
-            Some(save_reason.into()),
-            |tab: &mut RemoteTab, _window, cx| tab.save_dialog_machine(cx),
-            cx,
-        ));
-
-    let viewport = window.viewport_size();
-    let sheet = settings_dialog_surface(&t.p, v_flex())
-        .id("remote-machine-dialog")
-        .track_focus(&focus)
-        .occlude()
-        .w(px(512.0))
-        .max_w(viewport.width - px(32.0))
-        .max_h(viewport.height - px(32.0))
-        .p(px(16.0))
-        .gap(px(12.0))
-        .font_family(MODAL_UI_FONT)
-        .text_size(px(14.0))
-        .line_height(px(20.0))
-        .text_color(hsla(colors.foreground))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_key_down(cx.listener(|tab, event: &KeyDownEvent, _window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                tab.close_machine_dialog(cx);
-            }
-        }))
-        .child(
-            v_flex()
-                .w_full()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .line_height(px(16.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(colors.foreground))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(colors.muted))
-                        .child(if is_new {
-                            words::NEW_INTRO
-                        } else {
-                            "Connection details for this machine. Changes apply when you save."
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .id("remote-machine-dialog-body")
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(body),
-        )
-        .child(footer)
-        .into_any_element();
-    Some(dialog_overlay(
-        "remote-machine-dialog-overlay",
-        sheet,
-        |tab: &mut RemoteTab, _window, cx| tab.close_machine_dialog(cx),
-        window,
-        cx,
-    ))
-}
+mod dialog_view;
 
 /// The first thing in a failing machine's sheet: what failed, why in a sentence, and the fixes.
 ///
@@ -1749,30 +1135,38 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
             ))
             .into_any_element(),
         ComputerPairing::Waiting {
-            words, computer, ..
-        } => frame
-            .items_center()
-            .child(detail(
-                t,
-                format!(
-                    "Approve this computer on {computer}. Check it shows the same three words:"
-                ),
-                true,
-            ))
-            .child(
-                div()
-                    .text_size(px(18.0))
-                    .line_height(px(26.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(t.foreground))
-                    .child(words.join(" · ")),
-            )
-            .child(detail(
-                t,
-                "Click Approve there only if it shows these words.",
-                true,
-            ))
-            .into_any_element(),
+            pin,
+            words,
+            computer,
+            ..
+        } => {
+            let has_pin = pin.as_deref().is_some_and(|pin| !pin.trim().is_empty());
+            frame
+                .items_center()
+                .gap(px(8.0))
+                .child(detail(
+                    t,
+                    if has_pin {
+                        format!("Approve this computer on {computer}. Check it shows the same PIN:")
+                    } else {
+                        format!(
+                            "Approve this computer on {computer}. Check it shows the same three words:"
+                        )
+                    },
+                    true,
+                ))
+                .child(pairing_code_boxes(&t.p.modal, pin.as_deref(), words, true))
+                .child(detail(
+                    t,
+                    if has_pin {
+                        "Click Approve there only if it shows this PIN."
+                    } else {
+                        "Click Approve there only if it shows these words."
+                    },
+                    true,
+                ))
+                .into_any_element()
+        }
         ComputerPairing::Failed(message) => frame
             .child(
                 div()

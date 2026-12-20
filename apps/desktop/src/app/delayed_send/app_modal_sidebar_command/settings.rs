@@ -127,6 +127,9 @@ impl GhostexGpuiApp {
             "playCompletionSoundPreview" => {
                 self.play_gpui_completion_sound_preview(
                     command.get("sound").and_then(serde_json::Value::as_str),
+                    command
+                        .get("volume")
+                        .map(|volume| SoundVolume::from_setting(Some(volume))),
                     cx,
                 );
             }

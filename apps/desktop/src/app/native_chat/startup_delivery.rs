@@ -340,7 +340,7 @@ impl NativeChatView {
             .justify_center()
             .rounded(px(6.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             });
         if held {
             return Some((
@@ -453,7 +453,7 @@ impl NativeChatView {
             .justify_center()
             .rounded(px(6.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             });
         if busy {
             return slot

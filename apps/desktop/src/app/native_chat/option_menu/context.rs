@@ -143,7 +143,7 @@ impl ChatOptionMenuPanel {
                     // CDXC:SessionChat 2026-09-26 DECISION: User: a button whose static text already says what the tooltip would say gets no tooltip; only the disabled button keeps one, to say why.
                     .when(disabled, |item| {
                         item.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(reason.clone()).build(window, cx)
                         })
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {

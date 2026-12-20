@@ -21,9 +21,6 @@ use serde_json::{Value, json};
 
 /// The pings' fold, as the chat's disclosure motion knows it (`dock_fold`).
 pub(super) const PINGS_MOTION: &str = "work-dock:pings";
-/// The header's mark: the Pings count's own dot in the Inbox bar (`group_look`), in the header's
-/// quiet gray as the Statuses header's page is.
-const PINGS_ICON: &str = "titlebar/circle-dot.svg";
 
 impl NativeChatView {
     /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all and Mark all as read, and
@@ -64,13 +61,6 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .child(
-                svg()
-                    .path(PINGS_ICON)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -81,7 +71,7 @@ impl NativeChatView {
                     .when(value["count"].as_u64().is_some_and(|count| count > 0), |row| {
                         row.child(crate::app::element::count_badge(
                             value["count"].as_u64().unwrap_or(0).to_string(),
-                            p.foreground,
+                            gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into(),
                             s,
                         ))
                     }),
@@ -166,7 +156,7 @@ pub(super) fn dock_header_mark_read_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(LABEL).build(window, cx))
+        .tooltip(|window, cx| crate::app::screenshot_mode::tooltip(LABEL).build(window, cx))
         .child(
             svg()
                 .path("titlebar/checks.svg")
@@ -209,7 +199,7 @@ pub(super) fn dock_header_more_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(
             svg()
                 .path("titlebar/dots.svg")

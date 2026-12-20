@@ -16,10 +16,15 @@ pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<S
     }
     let settings = crate::session_chat_catch_up::read_settings(&state.paths);
     // Off answers QUICK_TASKS_OFF_MESSAGE (title_generation/title_command.rs).
-    let (agent, command) = crate::session_chat_catch_up::summary_agent(&settings, &json!({}))
-        .map_err(|error| error.message)?;
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state,
+        &settings,
+        &json!({}),
+    )?;
+    let agent = resolved.agent;
+    let command = resolved.command;
     let account_command = crate::accounts::launch::one_shot_command(state, &agent, &command, None);
-    let pick = crate::server::title_generation::title_model_pick_from_settings(&settings, &agent);
+    let pick = resolved.pick;
     let (shell_command, stdin) =
         match stdin_title_generation_command(&agent, &account_command, &pick) {
             Some(shell_command) => (
@@ -34,7 +39,7 @@ pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<S
                     &pick,
                     &crate::session_chat_catch_up::quote_prompt_argument(&prompt),
                 )
-                .ok_or_else(|| format!("The Quick tasks model {agent} can't answer prompts."))?;
+                .ok_or_else(|| format!("The Background model {agent} can't answer prompts."))?;
                 (shell_command, None)
             }
         };
@@ -51,7 +56,7 @@ pub(crate) async fn ask(state: &AppState, prompt: &str, title: &str) -> Result<S
     .map_err(|error| error.message)?;
     let answer = output.trim().to_string();
     if answer.is_empty() {
-        return Err("The Quick tasks model answered nothing. Try again.".to_string());
+        return Err("The Background model answered nothing. Try again.".to_string());
     }
     Ok(answer)
 }

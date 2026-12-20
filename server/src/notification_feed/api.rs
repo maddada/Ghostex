@@ -12,8 +12,9 @@ use super::store::{
     dismiss_notification, insert_notification_feed_row, mark_all_notifications_read,
     mark_all_notifications_seen, mark_finished_notifications_seen, mark_notification_read,
     mark_notification_unread, mark_notifications_shown_read, mark_session_notifications_read,
-    notification_agent_icon, notification_exists, read_notification_feed_state,
-    unread_notification_session_ids, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_CUSTOM,
+    notification_agent_icon, notification_exists, notification_session_id,
+    read_notification_feed_state, unread_notification_session_ids, NewNotificationFeedRow,
+    COMPUTER_LOAD_NOTIFICATION_SESSION_ID, NOTIFICATION_FEED_KIND_CUSTOM,
 };
 use super::thread_read::acknowledge_read_notification_sessions;
 
@@ -55,6 +56,10 @@ pub(crate) fn update_notification_feed_endpoint(
                     "Notification \"{id}\" was not found."
                 )));
             }
+            // CDXC:Resources 2026-12-16 WHY: marking the computer-load row read or dismissing it in the bell hides the low disk or memory warning until it clears, the same as the sidebar row's dismiss button.
+            let computer_load = action != "markUnread"
+                && notification_session_id(db, &id)?.as_deref()
+                    == Some(COMPUTER_LOAD_NOTIFICATION_SESSION_ID);
             match action {
                 "markRead" => {
                     read_session_ids = unread_notification_session_ids(db, Some(&id))?;
@@ -63,6 +68,9 @@ pub(crate) fn update_notification_feed_endpoint(
                 "markUnread" => mark_notification_unread(db, &id)?,
                 _ => dismiss_notification(db, &id)?,
             };
+            if computer_load {
+                crate::computer_load::dismiss(state, false);
+            }
         }
         "markSessionRead" => {
             let session_id = required_text(params, "sessionId")?;

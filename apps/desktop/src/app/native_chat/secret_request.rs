@@ -56,11 +56,9 @@ const KEEP_MENU_WIDTH: f32 = 180.0;
 ///
 /// CDXC:Secrets 2026-11-25 WHY:
 /// #752: selecting the reason hands the keyboard back to the masked field (CDXC:Secrets 2026-11-19 above), and the masked field swallows Copy without copying, so the selection could never be copied. The field never copies its own value, so this can only copy text already on screen.
-fn copy_selection_over_secret_field(
-    _: &gpui_component::input::Copy,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
+///
+/// The selection is mapped back to its real text inside `card` while Broadcast mode masks it.
+fn copy_selection_over_secret_field(card: &Value, window: &mut Window, cx: &mut gpui::App) {
     let selection = gpui_component::TextSelection::selected_text(window, cx)
         .trim()
         .to_owned();
@@ -68,7 +66,8 @@ fn copy_selection_over_secret_field(
         return;
     }
     cx.stop_propagation();
-    crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(selection), cx);
+    let copied = crate::app::screenshot_mode::real_selection_in(card, &selection);
+    crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(copied), cx);
 }
 
 /// How long the chat's window must have been inactive for its return to count as coming back to
@@ -80,6 +79,7 @@ impl NativeChatView {
         &mut self,
         id: &str,
         placeholder: String,
+        forwarded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
@@ -93,14 +93,18 @@ impl NativeChatView {
         });
         // A card that opens while the chat box holds the keyboard takes it, so the next keystroke
         // lands in the card. A field already being typed in (another card's) keeps it, and so does
-        // the chat box the user clicked into while a card was already open.
+        // the chat box the user clicked into while a card was already open. A background worker's
+        // forwarded card never yanks focus mid-sentence when the coordinator composer already has
+        // draft text.
         if !self.secret_request_inputs.composer_chosen
-            && self
-                .input
-                .as_ref()
-                .is_some_and(|composer| composer.read(cx).focus_handle(cx).is_focused(window))
+            && let Some(composer) = self.input.as_ref()
+            && composer.read(cx).focus_handle(cx).is_focused(window)
         {
-            input.update(cx, |input, cx| input.focus(window, cx));
+            if forwarded && !composer.read(cx).value().is_empty() {
+                self.secret_request_inputs.composer_chosen = true;
+            } else {
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
         }
         let request_id = id.to_string();
         let subscription = cx.subscribe_in(
@@ -398,7 +402,9 @@ impl NativeChatView {
             );
         }
         let busy = card["busy"] == true;
-        let input = self.secret_request_field(&id, text(card, "placeholder"), window, cx);
+        let forwarded = card["fromThread"].is_object();
+        let input =
+            self.secret_request_field(&id, text(card, "placeholder"), forwarded, window, cx);
         let has_text = !input.read(cx).value().trim().is_empty();
         let error = text(card, "error");
         let mut body = vec![
@@ -407,9 +413,10 @@ impl NativeChatView {
             div()
                 .w_full()
                 .min_w_0()
-                .child(self.text_view_look(
+                .child(self.text_view_look_real(
                     format!("secret-request-reason:{id}"),
                     text(card, "reason"),
+                    card["realReason"].as_str(),
                     &Value::Null,
                     p,
                     super::rich_markdown::TextLook {
@@ -428,7 +435,12 @@ impl NativeChatView {
                     "secret-request-field:{id}"
                 )))
                 .w_full()
-                .capture_action(copy_selection_over_secret_field)
+                .capture_action({
+                    let card = card.clone();
+                    move |_: &gpui_component::input::Copy, window, cx| {
+                        copy_selection_over_secret_field(&card, window, cx)
+                    }
+                })
                 .child(
                     Input::new(&input)
                         .disabled(busy)

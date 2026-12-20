@@ -3,6 +3,9 @@
 //! agent in turn has a missing CLI installed through gxserver's own install jobs (agent_cli.rs,
 //! `/api/agentCliMaintenance`) and, once installed, Ghostex's helper put in (`installAgentHooks`).
 //! The screen shows only while one of those runs.
+//!
+//! CDXC:Onboarding 2026-12-15 DECISION:
+//! User (Q1590, fresh-install audit): when an agent can't be set up, "Explain it and let them continue", "and do b also" (check for a connection before downloading). Offline, setup says "You're offline" with Check again and Set up agents later, which goes on with the agents already installed (straight to Integrations & Permissions when none is). Any other failure says "Couldn't set up {Name}" in plain words with Try again and Continue without it, shown even for the only picked agent; a relaunch on this step offers Continue without it beside Continue. Settings > Agents installs the agent later. Supersedes, for failed installs, CDXC:Onboarding 2026-12-09 in pick.rs ("the picked agent must be the default, be on, and a chat must open").
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{MODAL_MONO_FONT, ModalButtonTone, bind_press, hsla};
 use super::agent_cli::InstallEvent;
@@ -33,6 +36,8 @@ pub(crate) enum Phase {
     Failed {
         error: String,
         run_in_terminal: Option<String>,
+        /// gxserver found the computer offline: "You're offline" instead of "Couldn't set up".
+        offline: bool,
     },
 }
 
@@ -55,6 +60,11 @@ impl SetupState {
 
     pub(crate) fn failed(&self) -> bool {
         matches!(self.phase, Phase::Failed { .. })
+    }
+
+    /// The install stopped because the computer is offline.
+    pub(crate) fn offline(&self) -> bool {
+        matches!(self.phase, Phase::Failed { offline: true, .. })
     }
 }
 
@@ -127,6 +137,7 @@ impl GpuiOnboardingWindow {
                         "{name} installed, but Ghostex can't find it yet. Try again, or run the install in a terminal."
                     ),
                     run_in_terminal: None,
+                    offline: false,
                 };
                 cx.notify();
                 return;
@@ -135,6 +146,7 @@ impl GpuiOnboardingWindow {
                 self.setup.phase = Phase::Failed {
                     error: format!("Ghostex can't install {name} right now."),
                     run_in_terminal: None,
+                    offline: false,
                 };
                 cx.notify();
                 return;
@@ -172,20 +184,57 @@ impl GpuiOnboardingWindow {
             return;
         }
         self.setup.phase = Phase::Idle;
-        self.go(Screen::SignIn, cx);
+        // Nothing to sign in to when every picked agent was left out.
+        let next = if self.sign_in_agents().is_empty() {
+            Screen::Integrations
+        } else {
+            Screen::SignIn
+        };
+        self.go(next, cx);
     }
 
-    /// Skip on a failed setup of one of several picked agents: the others go on without it, and
-    /// when it was the default, the next picked agent becomes the default instead.
+    /// Continue without it on a failed setup: the other picked agents go on without it, and when
+    /// it was the default, the next one set up becomes the default instead (with none, the
+    /// default stays the first picked agent).
     fn skip_failed_setup(&mut self, cx: &mut Context<Self>) {
         let agent_id = self.setup.agent_id.clone();
-        self.setup.skipped.push(agent_id.clone());
-        if self.settings.default_prompt_agent_id == agent_id
-            && let Some(next) = self.chat_agent().map(str::to_string)
-        {
+        self.skip_setup_of(vec![agent_id], cx);
+        self.setup_done(cx);
+    }
+
+    /// Set up agents later while offline: every picked agent still to set up that isn't installed
+    /// is left out, and setup goes on with the ones that are.
+    pub(super) fn skip_remaining_setup(&mut self, cx: &mut Context<Self>) {
+        let pending: Vec<String> = std::iter::once(self.setup.agent_id.clone())
+            .chain(self.setup.waiting.iter().cloned())
+            .collect();
+        let missing: Vec<String> = pending
+            .into_iter()
+            .filter(|agent_id| !self.agent(agent_id).is_some_and(|agent| agent.installed))
+            .collect();
+        self.setup
+            .waiting
+            .retain(|agent_id| !missing.contains(agent_id));
+        let current_missing = missing.contains(&self.setup.agent_id);
+        self.skip_setup_of(missing, cx);
+        if current_missing {
+            self.setup_done(cx);
+        } else {
+            self.retry_setup(cx);
+        }
+    }
+
+    fn skip_setup_of(&mut self, agent_ids: Vec<String>, cx: &mut Context<Self>) {
+        let default_left_out = agent_ids.contains(&self.settings.default_prompt_agent_id);
+        for agent_id in agent_ids {
+            if !self.setup.skipped.contains(&agent_id) {
+                self.setup.skipped.push(agent_id);
+            }
+        }
+        if default_left_out && let Some(next) = self.chat_agent().map(str::to_string) {
             self.update_one("defaultPromptAgentId", serde_json::Value::String(next), cx);
         }
-        self.setup_done(cx);
+        self.checkpoint();
     }
 
     /// The agent new chats start with once setup ran: the first picked agent not skipped.
@@ -194,14 +243,6 @@ impl GpuiOnboardingWindow {
             .iter()
             .find(|agent_id| !self.setup.skipped.contains(agent_id))
             .map(String::as_str)
-    }
-
-    /// Whether Skip shows on a failed setup: another picked agent is still set up after or before
-    /// it, so skipping never leaves none.
-    fn can_skip_setup(&self) -> bool {
-        self.picked.iter().any(|agent_id| {
-            *agent_id != self.setup.agent_id && !self.setup.skipped.contains(agent_id)
-        })
     }
 
     /// An install row's real job state (agent_cli.rs).
@@ -225,7 +266,9 @@ impl GpuiOnboardingWindow {
                 }
             }
             InstallEvent::Failed {
-                agent_id, error, ..
+                agent_id,
+                error,
+                offline,
             } if agent_id == self.setup.agent_id && self.setup.phase == Phase::Installing => {
                 let run_in_terminal = self
                     .cli_rows
@@ -234,6 +277,7 @@ impl GpuiOnboardingWindow {
                 self.setup.phase = Phase::Failed {
                     error,
                     run_in_terminal,
+                    offline,
                 };
             }
             _ => {}
@@ -270,6 +314,9 @@ impl GpuiOnboardingWindow {
             Phase::Installing => format!("Installing {name}…"),
             Phase::Rescanning => format!("Checking {name}…"),
             Phase::Hooks { .. } => format!("Connecting {name} to Ghostex…"),
+            Phase::Failed { offline: true, .. } => {
+                "Agents need the internet to download. Finish setup now and install them when you're back online.".to_string()
+            }
             Phase::Failed { error, .. } => error.clone(),
             Phase::Paused => format!("Continue to check {name} and finish setup."),
             Phase::WaitingScan | Phase::Idle => "Checking your computer…".to_string(),
@@ -287,7 +334,10 @@ impl GpuiOnboardingWindow {
                     .and_then(|row| row.progress_line())
             })
             .flatten();
-        let title = if failed {
+        let offline = self.setup.offline();
+        let title = if offline {
+            "You're offline".to_string()
+        } else if failed {
             format!("Couldn't set up {}", agent.name)
         } else {
             "Setting your agents up".to_string()
@@ -325,7 +375,8 @@ impl GpuiOnboardingWindow {
                                     18.0,
                                 ))
                             })
-                            .child(tr_text(self.setup_line(&agent.name))),
+                            // A long reason wraps inside the line instead of running past the window.
+                            .child(div().min_w_0().child(tr_text(self.setup_line(&agent.name)))),
                     )
                     .when_some(progress, |this, line| {
                         this.child(
@@ -347,58 +398,81 @@ impl GpuiOnboardingWindow {
             bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
         );
         let mut right = Vec::new();
-        if self.setup.phase == Phase::Paused {
-            right.push(ui::big_button(
+        let continue_without = |cx: &mut Context<Self>| {
+            ui::big_button(
                 &p,
-                "onboarding-setup-resume",
-                "Continue",
-                ModalButtonTone::Primary,
+                "onboarding-setup-skip",
+                "Continue without it",
+                ModalButtonTone::Neutral,
                 false,
                 false,
-                bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
-            ));
-        }
-        if let Phase::Failed {
-            run_in_terminal, ..
-        } = &self.setup.phase
-        {
-            if let Some(command_id) = run_in_terminal.clone() {
+                bind_press(cx, |this: &mut Self, _, cx| this.skip_failed_setup(cx)),
+            )
+        };
+        match &self.setup.phase {
+            Phase::Paused => {
+                right.push(continue_without(cx));
                 right.push(ui::big_button(
                     &p,
-                    "onboarding-setup-terminal",
-                    "Run in terminal",
+                    "onboarding-setup-resume",
+                    "Continue",
+                    ModalButtonTone::Primary,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
+                ));
+            }
+            Phase::Failed { offline: true, .. } => {
+                right.push(ui::big_button(
+                    &p,
+                    "onboarding-setup-retry",
+                    "Check again",
                     ModalButtonTone::Neutral,
                     false,
                     false,
-                    bind_press(cx, move |this: &mut Self, _, cx| {
-                        this.send(
-                            OnboardingCommand::OpenShownCommandTerminal(command_id.clone()),
-                            cx,
-                        )
-                    }),
+                    bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
                 ));
-            }
-            // One of several picked agents can be left out; the only one left cannot.
-            if self.can_skip_setup() {
                 right.push(ui::big_button(
                     &p,
-                    "onboarding-setup-skip",
-                    format!("Skip {}", agent.name),
-                    ModalButtonTone::Neutral,
+                    "onboarding-setup-later",
+                    "Set up agents later",
+                    ModalButtonTone::Primary,
                     false,
                     false,
-                    bind_press(cx, |this: &mut Self, _, cx| this.skip_failed_setup(cx)),
+                    bind_press(cx, |this: &mut Self, _, cx| this.skip_remaining_setup(cx)),
                 ));
             }
-            right.push(ui::big_button(
-                &p,
-                "onboarding-setup-retry",
-                "Try again",
-                ModalButtonTone::Primary,
-                false,
-                false,
-                bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
-            ));
+            Phase::Failed {
+                run_in_terminal, ..
+            } => {
+                if let Some(command_id) = run_in_terminal.clone() {
+                    right.push(ui::big_button(
+                        &p,
+                        "onboarding-setup-terminal",
+                        "Run in terminal",
+                        ModalButtonTone::Neutral,
+                        false,
+                        false,
+                        bind_press(cx, move |this: &mut Self, _, cx| {
+                            this.send(
+                                OnboardingCommand::OpenShownCommandTerminal(command_id.clone()),
+                                cx,
+                            )
+                        }),
+                    ));
+                }
+                right.push(continue_without(cx));
+                right.push(ui::big_button(
+                    &p,
+                    "onboarding-setup-retry",
+                    "Try again",
+                    ModalButtonTone::Primary,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
+                ));
+            }
+            _ => {}
         }
         (body, footer_row(Some(back), right))
     }

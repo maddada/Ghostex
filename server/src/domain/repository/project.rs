@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::ids::create_project_id;
 
 /// Every `projects` column `project_row_without_session_history_from_sql` reads.
-const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt";
+const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt, extraFoldersJson";
 
 pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 
@@ -106,13 +106,13 @@ impl<'a> DomainRepository<'a> {
                   customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson,
                   deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson,
                   attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson,
-                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind
+                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind, extraFoldersJson
                 ) VALUES (
                   ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                   ?11, ?12, ?13, ?14,
                   ?15, ?16, ?17, ?18,
                   ?19, ?20, ?21, ?22,
-                  ?23, ?24, ?25, ?26, ?27
+                  ?23, ?24, ?25, ?26, ?27, ?28
                 )
                 "#,
                 project_insert_params(&project)?,
@@ -171,8 +171,9 @@ impl<'a> DomainRepository<'a> {
                   previousSessionHistoryJson = ?23,
                   updatedAt = ?25,
                   visibility = ?26,
-                  systemKind = ?27
-                WHERE projectId = ?1 AND launchSettingsJson IS ?28 AND worktreeJson IS ?29
+                  systemKind = ?27,
+                  extraFoldersJson = ?28
+                WHERE projectId = ?1 AND launchSettingsJson IS ?29 AND worktreeJson IS ?30
                 "#,
                     rusqlite::params_from_iter(values),
                 )
@@ -347,12 +348,38 @@ impl<'a> DomainRepository<'a> {
         Ok(read(&self.list_projects()?))
     }
 
+    /// Fallible variant of [`Self::with_projects`] for background loops that borrow the cached
+    /// project slice without deep-cloning `Vec<Value>`.
+    pub(crate) fn try_with_projects<R>(
+        &self,
+        read: impl FnOnce(&[Value]) -> DomainResult<R>,
+    ) -> DomainResult<R> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+            return read(&set.projects);
+        }
+        read(&self.list_projects()?)
+    }
+
     /// `/api/listProjects`' result without copying the cached set (`ListProjectsResult`).
     pub(crate) fn list_projects_result(&self) -> DomainResult<super::ListProjectsResult> {
         if let Some(set) = super::project_cache::cached_projects(self.db, true) {
             return Ok(super::ListProjectsResult::Cached(set));
         }
         self.list_projects().map(super::ListProjectsResult::Read)
+    }
+
+    /// Opt-in slim `/api/listProjects` result dropping `customAgents`, `customAgentOrder`, and
+    /// `previousSessionHistory`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_result(&self) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+            return Ok(super::ListProjectsResult::CachedSlim(set));
+        }
+        let projects = self
+            .list_projects()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
     }
 
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
@@ -618,7 +645,11 @@ impl<'a> DomainRepository<'a> {
         let name =
             read_optional_text(create_params.get("name")).unwrap_or_else(|| path_basename(&path));
         create_params.insert("name".to_string(), Value::String(name.clone()));
-        let projects = self.list_projects()?;
+        let (worktree, existing) = self.with_projects(|projects| {
+            let worktree = detect_registered_git_worktree_metadata(projects, &path, &name);
+            let existing = find_project_by_path_in(projects, &path);
+            (worktree, existing)
+        })?;
         /*
         CDXC:Worktrees 2026-06-22-00:35:
         Rust gxserver must preserve the TypeScript Add Worktree/Add Project path-registration contract. When /api/addProjectPath receives a linked Git worktree path, detect the already registered main checkout and store worktree metadata under that canonical parent project ID; if the path was registered earlier without metadata, repair that existing row in place so the macOS sidebar groups it exactly like the old server.
@@ -626,8 +657,7 @@ impl<'a> DomainRepository<'a> {
         CDXC:Projects 2026-06-30-21:23:
         Project visibility and system-project roles belong to gxserver, because mobile, CLI, GPUI, and macOS all read project/session inventory from the daemon. `/api/addProjectPath` must repair an existing path row when a producer marks it hidden/system, otherwise old Remote Attach carrier rows can keep leaking into non-macOS project lists.
         */
-        let worktree = detect_registered_git_worktree_metadata(&projects, &path, &name);
-        if let Some(existing) = find_project_by_path_in(&projects, &path) {
+        if let Some(existing) = existing {
             let mut update_params = Map::new();
             update_params.insert(
                 "projectId".to_string(),
@@ -681,10 +711,7 @@ impl<'a> DomainRepository<'a> {
         &self,
         normalized_path: &str,
     ) -> DomainResult<Option<Value>> {
-        Ok(find_project_by_path_in(
-            &self.list_projects()?,
-            normalized_path,
-        ))
+        self.with_projects(|projects| find_project_by_path_in(projects, normalized_path))
     }
 
     fn create_unique_project_id(&self) -> DomainResult<String> {

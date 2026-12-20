@@ -10,6 +10,13 @@
 //! `ghostex autopilot` keep reading and changing them as before.
 //!
 //! CDXC:Permissions 2026-12-06 DECISION: User: "i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for". The design page's layout: level cards with a Custom tag as Settings > Experience has, Delete commands with the supervisor model, Everyday auto-approvals, then the collapsed Overrides and Protected folders and extra guardrails folds. Agent approvals, Never stop for approvals and Trust project folders automatically left Settings > Agents; When it asks permission, Removals Claude flags, the hard limits, GitHub commands and read-only threads left Settings > Autopilot. Supersedes CDXC:AgentProviders 2026-11-14 (turning folder trust on asked for the system's prompt): folder trust is part of Ask for risky things, and only Skip permissions asks.
+//! With another computer picked at the top (machine_picker.rs) the level, Delete commands and
+//! Everyday auto-approvals are that computer's (`/api/machineSettings`, server/src/server/
+//! machine_settings.rs) and its Autopilot choices come from its `/api/autopilot`. That gxserver
+//! checks every change as it checks any API write, so the level can be lowered from here but only
+//! raised on that computer or its paired phone, after Touch ID, Windows Hello or Face ID there
+//! (CDXC:Permissions 2026-12-19 DECISION in machine_settings.rs). Overrides, Allowed folders and the
+//! approvals below name that computer's projects and folders, so they stay on it.
 //! SEE-ALSO: packages/settings-catalog/src/pages/permissions.rs (its search rows), apps/desktop/src/app/window/onboarding/permissions_step.rs (the same pick in onboarding), server/src/settings_agent_writable.rs (agents may lower the level, never raise it).
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -24,7 +31,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, SettingsValues, store_gxserver_rpc};
+use super::super::store::{SettingsStore, SettingsValues, store_machine_gxserver_rpc};
+use super::machine_picker;
 /// A page cannot ask the system for Touch ID or a password, so the web build's stand-in always refuses (apps/gpui-web/src/web_owner_keys.rs).
 #[cfg(ghostex_web)]
 use crate::web_owner_keys as ghostex_owner_keys;
@@ -108,6 +116,38 @@ pub(crate) struct PermissionsTab {
     /// Why the last folder picked was not added.
     allowed_folders_note: Option<String>,
     allowed_folders_focus: FocusHandle,
+    /// The computer shown (`None` is this computer), its name, and its settings when another.
+    machine: Option<String>,
+    machine_name: Option<String>,
+    remote_values: Option<Map<String, Value>>,
+}
+
+/// The settings `/api/machineSettings` carries, with their defaults filled in for a computer that
+/// never saved them.
+const MACHINE_KEYS: [&str; 11] = [
+    ghostex_settings_catalog::permission_level::PERMISSION_LEVEL_SETTING,
+    PERMISSION_LEVEL_CONFIRMED_SETTING,
+    PERMISSION_LEVEL_PROJECTS_SETTING,
+    PLAN_EXIT_SETTING,
+    DELETE_CHECK_SETTING,
+    ghostex_settings_catalog::permission_level::ACCEPT_ALL_SETTING,
+    TRUST_PROJECT_FOLDERS_SETTING,
+    TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING,
+    ghostex_settings_catalog::never_stop::NEVER_STOP_SETTING,
+    ghostex_settings_catalog::never_stop::NEVER_STOP_CONFIRMED_SETTING,
+    OPEN_PAGES,
+];
+
+fn with_defaults(mut values: Map<String, Value>) -> Map<String, Value> {
+    use ghostex_settings_catalog::ToJson as _;
+    for key in MACHINE_KEYS {
+        if !values.contains_key(key)
+            && let Some(value) = ghostex_settings_catalog::default_value(key)
+        {
+            values.insert(key.to_string(), value.to_json().to_value());
+        }
+    }
+    values
 }
 
 impl SettingsPage for PermissionsTab {
@@ -170,6 +210,7 @@ impl PermissionsTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Permissions;
             if active && !page.was_active {
+                machine_picker::request_machine_states(&page.store, cx);
                 page.reload(cx);
             }
             if !active {
@@ -197,22 +238,116 @@ impl PermissionsTab {
             allowed_folders_open: false,
             allowed_folders_note: None,
             allowed_folders_focus: cx.focus_handle(),
+            machine: None,
+            machine_name: None,
+            remote_values: None,
         };
         page.reload(cx);
         page
     }
 
     fn values(&self, cx: &App) -> SettingsValues {
-        self.store.read(cx).values()
+        match (&self.machine, &self.remote_values) {
+            (Some(_), Some(values)) => SettingsValues::from_map(values.clone()),
+            (Some(_), None) => SettingsValues::from_map(with_defaults(Map::new())),
+            (None, _) => self.store.read(cx).values(),
+        }
     }
 
-    fn apply(&self, patch: Map<String, Value>, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.apply_patch(patch, "settings:control", cx)
-        });
+    fn apply(&mut self, patch: Map<String, Value>, cx: &mut Context<Self>) {
+        if self.machine.is_none() {
+            self.store.update(cx, |store, cx| {
+                store.apply_patch(patch, "settings:control", cx)
+            });
+            return;
+        }
+        // On screen at once, then saved there; a refusal reads that computer's settings again.
+        if let Some(values) = self.remote_values.as_mut() {
+            values.extend(patch.clone());
+        }
+        cx.notify();
+        self.machine_settings(json!({ "op": "set", "patch": patch }), cx);
+    }
+
+    /// One `/api/machineSettings` call to the computer shown.
+    fn machine_settings(&mut self, params: Value, cx: &mut Context<Self>) {
+        let machine = self.machine.clone();
+        let set = params["op"] == "set";
+        let this = cx.weak_entity();
+        store_machine_gxserver_rpc(
+            &self.store.clone(),
+            machine.clone().as_deref(),
+            "/api/machineSettings",
+            params,
+            CALL_TIMEOUT,
+            move |result, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    if page.machine != machine {
+                        return;
+                    }
+                    match result {
+                        Ok(answer) => {
+                            page.remote_values = Some(with_defaults(
+                                answer["values"].as_object().cloned().unwrap_or_default(),
+                            ));
+                            page.error = None;
+                        }
+                        Err(error) => {
+                            page.error = Some(error);
+                            if set {
+                                page.machine_settings(json!({ "op": "read" }), cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Follows the computer picker: a newly picked computer reads its settings and Autopilot.
+    fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
+        let choice = machine_picker::picked_machine_choice(&self.store, cx);
+        let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
+        self.machine_name = choice.map(|choice| choice.name);
+        if machine == self.machine {
+            return;
+        }
+        self.machine = machine;
+        self.remote_values = None;
+        self.autopilot = None;
+        self.error = None;
+        self.notice = Notice::Closed;
+        self.reload(cx);
+    }
+
+    /// Raising the level of another computer is done on that computer or its paired phone.
+    fn refuse_remote_raise(&mut self, key: &str, value: &Value, cx: &mut Context<Self>) -> bool {
+        if self.machine.is_none()
+            || !ghostex_settings_catalog::permission_level::api_write_raises_level(
+                key,
+                value,
+                self.values(cx).map(),
+            )
+        {
+            return false;
+        }
+        let name = self
+            .machine_name
+            .clone()
+            .unwrap_or_else(|| "that computer".into());
+        self.error = Some(format!(
+            "To raise the level on {name}, open Settings > Permissions there, or on a phone paired with it, and confirm with Touch ID, Windows Hello or Face ID. You can lower it from here."
+        ));
+        cx.notify();
+        true
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.machine.is_some() {
+            self.machine_settings(json!({ "op": "read" }), cx);
+        }
         self.call(json!({ "op": "read", "limit": 0 }), cx);
     }
 
@@ -228,8 +363,10 @@ impl PermissionsTab {
             self.saving += 1;
         }
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        let machine = self.machine.clone();
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            machine.clone().as_deref(),
             "/api/autopilot",
             params,
             CALL_TIMEOUT,
@@ -237,6 +374,9 @@ impl PermissionsTab {
                 let _ = this.update(cx, |page, cx| {
                     if !read {
                         page.saving = page.saving.saturating_sub(1);
+                    }
+                    if page.machine != machine {
+                        return;
                     }
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
@@ -294,6 +434,13 @@ impl PermissionsTab {
 
     /// A level card was picked: Skip permissions shows its notice first unless it was confirmed.
     fn pick_level(&mut self, level: PermissionLevel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_remote_raise(
+            ghostex_settings_catalog::permission_level::PERMISSION_LEVEL_SETTING,
+            &json!(level.as_str()),
+            cx,
+        ) {
+            return;
+        }
         let values = self.values(cx);
         if level == PermissionLevel::SkipPermissions && !skip_confirmed(values.map()) {
             self.open_notice(SkipFor::Computer, window, cx);
@@ -793,6 +940,7 @@ impl PermissionsTab {
                     cx,
                 ));
                 if *key == "writeOutsideProject"
+                    && self.machine.is_none()
                     && let Some(row) = self.allowed_folders_row(p, &config, cx)
                 {
                     rows.push(row);
@@ -1006,7 +1154,7 @@ impl PermissionsTab {
                             .overflow_hidden()
                             .text_ellipsis_middle()
                             .whitespace_nowrap()
-                            .child(folder.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(folder.clone())),
                     )
                     .child(remove),
             );
@@ -1247,21 +1395,56 @@ impl Render for PermissionsTab {
                 .size_full()
                 .child(settings_page(&self.store, tab, &p, blocks, cx));
         }
+        self.follow_picked_machine(cx);
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
-        if shown("level") {
-            let mut block = PageBlock::plain(self.level_section(&p, cx));
+        let mut picker = None;
+        if !search.tab.is_searching {
+            picker = machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &self.store.clone(),
+                |shown| match shown {
+                    Some(name) => format!(
+                        "Showing how agents on {name} ask before acting. You can lower {name}'s level from here; raise it on {name} or its paired phone."
+                    ),
+                    None => "Pick a connected computer to see and change how its agents ask."
+                        .to_string(),
+                },
+                window,
+                cx,
+            );
+        }
+        if let Some(picker) = picker {
+            let mut block = PageBlock::section("machinePicker", picker);
             block.margin_top += 20.0;
             blocks.push(block);
         }
+        let remote = self.machine.is_some();
+        if remote && self.remote_values.is_none() && self.error.is_none() {
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                "Reading that computer's permissions…",
+                false,
+            )));
+        }
+        if shown("level") && (!remote || self.remote_values.is_some()) {
+            let mut block = PageBlock::plain(self.level_section(&p, cx));
+            if blocks.is_empty() {
+                block.margin_top += 20.0;
+            }
+            blocks.push(block);
+        }
         if shown("deletes")
+            && (!remote || self.remote_values.is_some())
             && let Some(section) = self.deletes_section(&p, cx)
         {
             blocks.push(PageBlock::section("deletes", section));
         }
         if shown("everyday")
+            && (!remote || self.remote_values.is_some())
             && let Some(section) = self.everyday_section(&p, cx)
         {
             blocks.push(PageBlock::section("everyday", section));
@@ -1278,7 +1461,15 @@ impl Render for PermissionsTab {
         }
         // A search that matches a fold's rows shows them in place, as Advanced folds do.
         let searching = search.tab.is_searching;
-        if shown("overrides") {
+        if remote {
+            let name = self.machine_name.clone().unwrap_or_default();
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                format!("Project overrides, Allowed folders, approvals and the security log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
+                false,
+            )));
+        }
+        if shown("overrides") && !remote {
             if !searching {
                 let open = self.overrides_open;
                 blocks.push(PageBlock::section(
@@ -1312,10 +1503,12 @@ impl Render for PermissionsTab {
                 blocks.push(PageBlock::section("guardrails", section));
             }
         }
-        blocks.extend(
-            self.security
-                .update(cx, |security, cx| security.blocks(&p, window, cx)),
-        );
+        if !remote {
+            blocks.extend(
+                self.security
+                    .update(cx, |security, cx| security.blocks(&p, window, cx)),
+            );
+        }
         let dialog = self.render_notice(&p, window, cx);
         let folders_dialog = self.render_allowed_folders(&p, window, cx);
         div()

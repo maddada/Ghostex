@@ -11,8 +11,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT, dock_group_label,
-    dock_group_line, dock_rows_width, dock_text_cut, dock_text_width,
+    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
+    dock_text_width, dock_trail_button,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -43,7 +43,8 @@ struct StatusesKind {
     element: &'static str,
     more: &'static str,
     mark: &'static str,
-    icon: &'static str,
+    /// The count's colour: Finished's green (`status_look`), else the header's gray.
+    green_count: bool,
 }
 
 fn statuses_kind(id: &str) -> StatusesKind {
@@ -55,7 +56,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-suggestions",
             more: "work-dock-statuses-suggestions-more",
             mark: "work-dock-statuses-suggestions-mark-read",
-            icon: SUGGESTION_ICON,
+            green_count: false,
         },
         "finished" => StatusesKind {
             id: Some("finished"),
@@ -64,7 +65,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses-finished",
             more: "work-dock-statuses-finished-more",
             mark: "work-dock-statuses-finished-mark-read",
-            icon: STATUS_ICON,
+            green_count: true,
         },
         _ => StatusesKind {
             id: None,
@@ -73,12 +74,73 @@ fn statuses_kind(id: &str) -> StatusesKind {
             element: "work-dock-statuses",
             more: "work-dock-statuses-more",
             mark: "work-dock-statuses-mark-read",
-            icon: STATUS_ICON,
+            green_count: false,
         },
     }
 }
 
+/// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
+/// match: a to-do style status the to-do's checkbox (a suggestion the bulb), a page the file, in
+/// Finished's green when the row sits under Finished, else gray.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User, of an opened Finished card whose mark was gray: "should be green like the inbox item so
+/// i can associate it's the same one". The row and the card take their mark from here.
+pub(super) fn status_row_mark(
+    row: &Value,
+    in_finished: bool,
+    p: &ChatAppearance,
+) -> (&'static str, gpui::Hsla) {
+    let icon = if row["note"] == true {
+        if text(row, "noteKind") == "suggestion" {
+            SUGGESTION_ICON
+        } else {
+            NOTE_ICON
+        }
+    } else {
+        STATUS_ICON
+    };
+    // User: "color icons under finished with green pls": Finished's rows take its count's green.
+    let color = if in_finished {
+        super::work_cards::status_look("finished", p).1
+    } else {
+        p.card_muted
+    };
+    (icon, color)
+}
+
+/// Whether a status row sits under Finished (gx-chat-core `inbox_statuses::kind_of`).
+pub(super) fn status_row_in_finished(row: &Value) -> bool {
+    !(row["note"] == true && text(row, "noteKind") == "suggestion")
+}
+
 impl NativeChatView {
+    /// The open Inbox's All caught up line once no ping and no status is left (gx-chat-core
+    /// `inbox_fold::caught_up`, Q1941 A): a check and the label, quiet, as tall as a row. The
+    /// phone draws the same line (WorkCards.tsx).
+    pub(super) fn work_dock_caught_up(&self, value: &Value, p: &ChatAppearance) -> AnyElement {
+        let s = p.scale;
+        div()
+            .id("work-dock-caught-up")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(DOCK_GAP * s))
+            .px(px(DOCK_ROW_PAD_X * s))
+            .py(px(6.0 * s))
+            .text_color(p.muted)
+            .child(
+                svg()
+                    .path("titlebar/check.svg")
+                    .size(px(13.0 * s))
+                    .flex_none()
+                    .text_color(p.muted),
+            )
+            .child(div().min_w_0().truncate().child(text(value, "label")))
+            .into_any_element()
+    }
+
     /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
     /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
     /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each
@@ -135,6 +197,7 @@ impl NativeChatView {
         let mark_all = value["markAllRead"]["command"].clone();
         let header = div()
             .id(kind.element)
+            .group(kind.element)
             .role(gpui::Role::Button)
             .aria_label(format!(
                 "{}, {}",
@@ -160,13 +223,6 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .child(
-                svg()
-                    .path(kind.icon)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -176,7 +232,11 @@ impl NativeChatView {
                     .child(dock_group_label(&text(value, "label"), p))
                     .child(crate::app::element::count_badge(
                         value["count"].as_u64().unwrap_or(0).to_string(),
-                        p.foreground,
+                        if kind.green_count {
+                            super::work_cards::status_look("finished", p).1
+                        } else {
+                            p.foreground
+                        },
                         s,
                     )),
             )
@@ -185,9 +245,19 @@ impl NativeChatView {
             // gx-chat-core extras/inbox_pings.rs).
             .child(super::work_cards::dock_header_end(
                 if mark_all.is_object() {
-                    vec![super::inbox_pings::dock_header_mark_read_button(
+                    let button = super::inbox_pings::dock_header_mark_read_button(
                         kind.mark, mark_all, p, cx,
-                    )]
+                    );
+                    // CDXC:Coordinators 2026-12-14 DECISION: User: Finished's Mark all as read shows only while the pointer is over the Finished header; the chevron stays. The phone, with no hover, keeps it shown.
+                    if kind.id == Some("finished") {
+                        vec![div()
+                            .opacity(0.0)
+                            .group_hover(kind.element, |style| style.opacity(1.0))
+                            .child(button)
+                            .into_any_element()]
+                    } else {
+                        vec![button]
+                    }
                 } else {
                     Vec::new()
                 },
@@ -218,7 +288,7 @@ impl NativeChatView {
                 .take(shown)
                 .enumerate()
             {
-                body = body.child(self.dock_status_row(row, index, p, cx));
+                body = body.child(self.dock_status_row(row, index, kind.green_count, p, cx));
             }
             if value["more"].is_object() {
                 let more = value["more"]["command"].clone();
@@ -261,6 +331,7 @@ impl NativeChatView {
         &self,
         row: &Value,
         index: usize,
+        green_icon: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -283,7 +354,7 @@ impl NativeChatView {
         } else {
             DOCK_GAP + dock_text_width(&thread, 14.0, p, cx).min(180.0)
         };
-        let end_room = DOCK_GAP + DOCK_TRAIL_BUTTON.max(dock_text_width(&sent, 14.0, p, cx));
+        let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
         let title_room =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - thread_room - end_room;
         let title_cut = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
@@ -293,7 +364,7 @@ impl NativeChatView {
         let end = div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(DOCK_TRAIL_BUTTON * s))
+            .min_w(px(dock_trail_button() * s))
             .flex()
             .items_center()
             .justify_end()
@@ -309,7 +380,7 @@ impl NativeChatView {
                         .child(sent)
                         .when(!sent_title.is_empty(), |stamp| {
                             stamp.tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(sent_title.clone())
+                                crate::app::screenshot_mode::tooltip(sent_title.clone())
                                     .build(window, cx)
                             })
                         }),
@@ -322,10 +393,10 @@ impl NativeChatView {
                         .role(gpui::Role::Button)
                         .aria_label(seen_label.clone())
                         .absolute()
-                        .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
-                        .top_0()
-                        .bottom_0()
-                        .w(px(DOCK_TRAIL_BUTTON * s))
+                        .right_0()
+                        .top(gpui::relative(0.5))
+                        .mt(px(-dock_trail_button() / 2.0 * s))
+                        .size(px(dock_trail_button() * s))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -335,7 +406,7 @@ impl NativeChatView {
                         .chat_cursor_pointer()
                         .hover(|style| style.bg(p.foreground.opacity(0.08)))
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(seen_label.clone())
+                            crate::app::screenshot_mode::tooltip(seen_label.clone())
                                 .build(window, cx)
                         })
                         .child(
@@ -368,21 +439,14 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
-            .child(
+            .child({
+                let (icon, color) = status_row_mark(row, green_icon, p);
                 svg()
-                    .path(if note {
-                        if text(row, "noteKind") == "suggestion" {
-                            SUGGESTION_ICON
-                        } else {
-                            NOTE_ICON
-                        }
-                    } else {
-                        STATUS_ICON
-                    })
+                    .path(icon)
                     .flex_shrink_0()
                     .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
+                    .text_color(color)
+            })
             .child(
                 div()
                     .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
@@ -393,7 +457,7 @@ impl NativeChatView {
                     .child(title.clone())
                     .when(title_cut, |line| {
                         line.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
                         })
                     }),
             )

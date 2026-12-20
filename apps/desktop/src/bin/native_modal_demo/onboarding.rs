@@ -118,6 +118,8 @@ struct DemoHost {
     hooks: bool,
     jobs: HashMap<String, Value>,
     install_fails: bool,
+    /// gxserver finds the computer offline: an install fails at once with `offline: true`.
+    offline: bool,
     signed_in: bool,
     signing_in: bool,
 }
@@ -162,6 +164,13 @@ fn cli_state(host: &DemoHost, agent_id: &str) -> Value {
 /// Starts the simulated install of `agent_id`: a line of output every 1.1s, then done (or a
 /// failure after the second line).
 fn start_install(host: &Rc<RefCell<DemoHost>>, agent_id: &str, request_id: u64, cx: &mut App) {
+    if host.borrow().offline {
+        host.borrow_mut().jobs.insert(
+            agent_id.to_string(),
+            json!({ "id": format!("story-{agent_id}-{request_id}"), "operation": "install", "command": format!("npm install -g {agent_id}@latest"), "status": "failed", "output": "", "offline": true, "error": "Can't download Codex: this computer seems to be offline." }),
+        );
+        return;
+    }
     host.borrow_mut().jobs.insert(
         agent_id.to_string(),
         json!({ "id": format!("story-{agent_id}-{request_id}"), "operation": "install", "command": format!("npm install -g {agent_id}@latest"), "status": "running", "output": "" }),
@@ -222,6 +231,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             | "setting-up-failed"
             | "setting-up-several"
             | "setting-up-failed-several"
+            | "setting-up-offline"
+            | "setting-up-later"
+            | "setting-up-paused"
     ) {
         installed.remove("codex");
     }
@@ -244,6 +256,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         hooks: false,
         jobs: HashMap::new(),
         install_fails: matches!(state, "setting-up-failed" | "setting-up-failed-several"),
+        offline: matches!(state, "setting-up-offline" | "setting-up-later"),
         signed_in: state != "sign-in",
         signing_in: false,
     }));
@@ -465,6 +478,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     // States that start partway through the flow, once the first scan has answered.
     let host = host_for_window;
     let state = state.to_string();
+    // Set up agents later, once the offline screen is up.
+    if state == "setting-up-later" {
+        let host = host.clone();
+        later(cx, Duration::from_millis(1500), move |cx| {
+            with_view(&host, cx, |view, cx| view.preview_set_up_later(cx));
+        });
+    }
     later(cx, Duration::from_millis(200), move |cx| {
         with_view(&host, cx, move |view, cx| match state.as_str() {
             "welcome-video" => view.preview_open_video(cx),
@@ -489,9 +509,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 view.preview_screen(Screen::Pick, cx);
                 view.preview_pick(&["pi"], cx)
             }
-            "setting-up" | "setting-up-failed" => {
+            "setting-up" | "setting-up-failed" | "setting-up-offline" | "setting-up-later" => {
                 view.preview_pick(&["codex"], cx);
                 view.preview_next(cx);
+            }
+            "setting-up-paused" => {
+                view.preview_pick(&["codex"], cx);
+                view.preview_setup_paused(cx);
             }
             "setting-up-several" | "setting-up-failed-several" => {
                 view.preview_pick(&["claude", "codex"], cx);
@@ -529,6 +553,18 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     false,
                     cx,
                 );
+            }
+            "permissions-fda-missing" | "permissions-sr-missing" | "permissions-all-granted" => {
+                view.preview_screen(Screen::Integrations, cx);
+                let granted: &[MacPermission] = match state.as_str() {
+                    "permissions-fda-missing" => &[MacPermission::ScreenRecording],
+                    "permissions-sr-missing" => &[MacPermission::FullDiskAccess],
+                    _ => &[
+                        MacPermission::FullDiskAccess,
+                        MacPermission::ScreenRecording,
+                    ],
+                };
+                view.preview_permissions(true, granted, None, false, cx);
             }
             "permissions-notifications" => {
                 view.preview_screen(Screen::Integrations, cx);

@@ -162,9 +162,26 @@ impl NativeChatView {
             }
         }
         let config = self.config.clone();
+        let executor = cx.background_executor().clone();
         let task = cx.background_executor().spawn(async move {
+            if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && config.remote.is_none()
+            {
+                return (
+                    Vec::new(),
+                    Some("Connect to this computer to attach files or images.".to_owned()),
+                );
+            }
+            let sleep = |delay| executor.timer(delay);
             if images.is_empty() {
-                return match super::attachments::import_paths(&config.remote, &json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id})) {
+                let params = json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id});
+                let imported = with_retries(
+                    &SAVE_RETRY_DELAYS,
+                    || async { super::attachments::import_paths(&config.remote, &params) },
+                    sleep,
+                )
+                .await;
+                return match imported {
                     Ok(paths) => (paths.as_array().cloned().unwrap_or_default(), None),
                     Err(error) => (Vec::new(), Some(error)),
                 };
@@ -177,15 +194,26 @@ impl NativeChatView {
                     Ok(prepared) => prepared,
                     Err(error) => return (paths, Some(error)),
                 };
-                let result = super::rpc::request(config.remote.clone(), "/api/saveSessionChatImage", &json!({
+                let params = json!({
                     "projectId":config.project_id, "sessionId":config.session_id,
                     "base64Data":base64::engine::general_purpose::STANDARD.encode(prepared.bytes),
                     "suggestedName":format!("clipboard-image-{}.{}", index+1, prepared.extension),
-                })).await;
-                match result {
-                    Ok(value) if value["path"].is_string() => paths.push(value["path"].clone()),
-                    Ok(_) => return (paths, Some("The session machine did not return an image path".to_owned())),
-                    Err(error) => return (paths, Some(error["message"].as_str().unwrap_or("The image could not be attached").to_owned())),
+                });
+                let saved = with_retries(
+                    &SAVE_RETRY_DELAYS,
+                    || async {
+                        match super::rpc::request(config.remote.clone(), "/api/saveSessionChatImage", &params).await {
+                            Ok(value) if value["path"].is_string() => Ok(value["path"].clone()),
+                            Ok(_) => Err("The session machine did not return an image path".to_owned()),
+                            Err(error) => Err(error["message"].as_str().unwrap_or("The image could not be attached").to_owned()),
+                        }
+                    },
+                    sleep,
+                )
+                .await;
+                match saved {
+                    Ok(path) => paths.push(path),
+                    Err(error) => return (paths, Some(error)),
                 }
             }
             (paths, None)
@@ -221,6 +249,63 @@ impl NativeChatView {
         .detach();
         true
     }
+}
+
+/// The pauses before the second and third tries at saving a picture pasted into a Reply card,
+/// a question form's box or the async answer field.
+///
+/// CDXC:Clipboard 2026-12-13 WHY: User: "when i paste an image here in the reply box i often see a
+/// message saying pasting failed in red, but if i just paste again then it works, so please make
+/// it retry". The red line came from `insertAnswerAttachments` sent to the chat host thread with
+/// `ChatRuntimeWorker::query`, which answers nothing at once while that thread is busy (its
+/// per-paint rule), and the thread is nearly always busy just after a paste; a second paste found
+/// it idle. That edit is a pure function of its arguments, so it now runs right here
+/// (`insert_answer_attachments`). A save that fails on the way (gxserver busy or reconnecting)
+/// is also tried twice more before any error shows, as the chat box retries its own.
+pub(super) const SAVE_RETRY_DELAYS: [std::time::Duration; 2] = [
+    std::time::Duration::from_millis(150),
+    std::time::Duration::from_millis(400),
+];
+
+/// Runs `attempt`, and again after each of `delays` while it keeps failing; the last answer.
+pub(super) async fn with_retries<T, A, AF, S, SF>(
+    delays: &[std::time::Duration],
+    mut attempt: A,
+    sleep: S,
+) -> Result<T, String>
+where
+    A: FnMut() -> AF,
+    AF: std::future::Future<Output = Result<T, String>>,
+    S: Fn(std::time::Duration) -> SF,
+    SF: std::future::Future<Output = ()>,
+{
+    let mut result = attempt().await;
+    for delay in delays {
+        if result.is_ok() {
+            break;
+        }
+        sleep(*delay).await;
+        result = attempt().await;
+    }
+    result
+}
+
+/// `insertAnswerAttachments(current, paths, original, start, end, others?)` as `{text, caret}`,
+/// computed in place: it reads no chat state, so it never waits on (or fails for) a busy chat
+/// host thread.
+pub(super) fn insert_answer_attachments(
+    arguments: &[serde_json::Value],
+) -> Option<serde_json::Value> {
+    let edit = ghostex_gx_chat_core::query::answer_attachments_edit(arguments)?;
+    serde_json::to_value(&edit).ok()
+}
+
+/// `removeChatReference(current, start, end)` as `{text, caret}`, computed in place for the same
+/// reason as [`insert_answer_attachments`]: a pill's remove must not do nothing while the chat
+/// host thread is busy.
+pub(super) fn remove_chat_reference(arguments: &[serde_json::Value]) -> Option<serde_json::Value> {
+    let edit = ghostex_gx_chat_core::query::chat_reference_removal(arguments)?;
+    serde_json::to_value(&edit).ok()
 }
 
 /// The uploading tiles of composer pastes, counted by the view itself.
@@ -292,6 +377,13 @@ impl PasteTiles {
         self.saving.len()
     }
 
+    /// Whether any composer paste or upload is still saving, claimed by an optimistic send
+    /// awaiting `attachmentsFinished`, or waiting for its references to land in the chat box.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn has_pending(&self) -> bool {
+        !self.saving.is_empty() || !self.claimed.is_empty() || self.inserting > 0
+    }
+
     /// How many uploading tiles to show, given what the host counts.
     pub(super) fn shown(&self, host_pending: u64) -> u64 {
         host_pending.max(self.saving.len() as u64 + self.inserting)
@@ -300,7 +392,87 @@ impl PasteTiles {
 
 #[cfg(test)]
 mod tests {
-    use super::PasteTiles;
+    use super::{
+        PasteTiles, SAVE_RETRY_DELAYS, insert_answer_attachments, remove_chat_reference,
+        with_retries,
+    };
+    use serde_json::json;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_save_that_fails_once_is_tried_again_before_any_error_shows() {
+        let tries = Cell::new(0);
+        let slept = RefCell::new(Vec::new());
+        let result = futures::executor::block_on(with_retries(
+            &SAVE_RETRY_DELAYS,
+            || {
+                tries.set(tries.get() + 1);
+                let n = tries.get();
+                async move { if n < 2 { Err("busy".to_owned()) } else { Ok(n) } }
+            },
+            |delay| {
+                slept.borrow_mut().push(delay);
+                async {}
+            },
+        ));
+        assert_eq!(result, Ok(2));
+        assert_eq!(tries.get(), 2);
+        assert_eq!(*slept.borrow(), vec![SAVE_RETRY_DELAYS[0]]);
+    }
+
+    #[test]
+    fn a_save_that_keeps_failing_shows_its_last_error_after_three_tries() {
+        let tries = Cell::new(0);
+        let result: Result<(), String> = futures::executor::block_on(with_retries(
+            &SAVE_RETRY_DELAYS,
+            || {
+                tries.set(tries.get() + 1);
+                let n = tries.get();
+                async move { Err(format!("fail {n}")) }
+            },
+            |_| async {},
+        ));
+        assert_eq!(result, Err("fail 3".to_owned()));
+        assert_eq!(tries.get(), 3);
+    }
+
+    #[test]
+    fn a_save_that_works_at_once_never_waits() {
+        let result = futures::executor::block_on(with_retries(
+            &SAVE_RETRY_DELAYS,
+            || async { Ok::<_, String>(1) },
+            |_| -> std::future::Ready<()> { panic!("no wait expected") },
+        ));
+        assert_eq!(result, Ok(1));
+    }
+
+    #[test]
+    fn a_picture_reference_is_removed_without_the_chat_host() {
+        let text = "see [Image #1](/tmp/a.png) now";
+        let start = "see ".encode_utf16().count();
+        let end = "see [Image #1](/tmp/a.png)".encode_utf16().count();
+        let result =
+            remove_chat_reference(&[json!(text), json!(start), json!(end)]).expect("an edit");
+        let left = result["text"].as_str().expect("text");
+        assert!(!left.contains("/tmp/a.png"), "{left}");
+        assert!(result["caret"].as_u64().is_some());
+    }
+
+    #[test]
+    fn the_pasted_picture_reference_is_written_without_the_chat_host() {
+        let result = insert_answer_attachments(&[
+            json!("hi "),
+            json!(["/tmp/a.png"]),
+            json!("hi "),
+            json!(3),
+            json!(3),
+        ])
+        .expect("an edit");
+        let text = result["text"].as_str().expect("text");
+        assert!(text.starts_with("hi "), "{text}");
+        assert!(text.contains("[Image #1](/tmp/a.png)"), "{text}");
+        assert!(result["caret"].as_u64().is_some());
+    }
 
     #[test]
     fn a_paste_shows_its_tile_before_the_host_counts_it_until_its_references_arrive() {

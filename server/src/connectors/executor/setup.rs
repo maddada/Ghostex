@@ -40,9 +40,14 @@ pub(crate) fn setup(
         "serverId": id,
         "name": crate::connected_computers::this_computer_name(),
     });
+    if let Some(job) = &job {
+        answer["installStatus"] = json!(job.status);
+        answer["jobId"] = json!(job.id);
+    }
+    answer["signingIn"] = json!(signin::signing_in());
     let (next, message) = if job.as_ref().is_some_and(jobs::Job::active) {
         ("check", "Installation is in progress. Check again shortly.")
-    } else if signin::signing_in() {
+    } else if answer["signingIn"] == true {
         (
             "check",
             "Waiting for browser approval. Check again after signing in.",
@@ -52,13 +57,22 @@ pub(crate) fn setup(
             ("check", "An existing Executor needs attention. Check its version in your own terminal. Ghostex needs Executor 2.")
         } else {
             answer["version"] = json!(found.version);
-            match cli::whoami(&found.executable) {
+            if super::local::choice() == super::local::Choice::Pinned {
+                ("check", "Ghostex uses this computer’s local Executor. Hosted sign-in is unchanged. Check Executor status for local apps.")
+            } else if super::local::choice() == super::local::Choice::Unreadable {
+                (
+                    "check",
+                    "Could not read the Executor choice. Check this computer.",
+                )
+            } else {
+                match cli::whoami(&found.executable) {
                 Err(_) => ("check", "Executor could not check its account. Run executor whoami in your own terminal."),
                 Ok(Some(account)) if account.mode != "model" => ("check", "Signed in. Ghostex needs Model approvals. Review the sign-in in Executor."),
                 Ok(Some(account)) if account.host == cli::HOSTED_HOST => ("manage", "Signed in with Model approvals. Manage apps for all workspaces in Executor."),
                 Ok(Some(_)) => ("check", "Already signed in to a different Executor host. Manage it there."),
-                Ok(None) if super::local::chosen() => ("check", "Local Executor is selected. Manage it on that computer."),
+                Ok(None) if super::local::choice() == super::local::Choice::Legacy => ("check", "Local Executor is selected. Manage it on that computer."),
                 Ok(None) => ("signIn", "Sign in to executor.sh for all workspaces on this computer. Choose Model for approvals."),
+            }
             }
         }
     } else if let Some(reason) = installer_unavailable() {
@@ -77,8 +91,14 @@ pub(crate) fn setup(
         return Err(bad("Executor changed. Check its status again.".to_string()));
     }
     if next == "install" {
-        status::install()
+        let started = status::install()
             .map_err(|_| bad("Could not start the Executor installer.".to_string()))?;
+        if started["started"] != true {
+            return Err(bad(
+                "An install is already running. Check again.".to_string()
+            ));
+        }
+        answer["jobId"] = started["jobId"].clone();
         answer["message"] = json!("Installation requested. Check again shortly.");
     } else {
         let login = signin::sign_in(Some(cli::HOSTED_HOST)).map_err(|_| {
@@ -89,6 +109,7 @@ pub(crate) fn setup(
             .and_then(|link| url::Url::parse(link).ok())
             .filter(|url| {
                 url.scheme() == "https"
+                    && !url.as_str().contains(['(', ')', '<', '>'])
                     && url.username().is_empty()
                     && url.password().is_none()
                     && url.port().is_none()
@@ -109,6 +130,7 @@ pub(crate) fn setup(
             ));
         };
         answer["url"] = json!(url.as_str());
+        answer["code"] = json!(code);
         answer["message"] = json!(format!(
             "Match code {code} before approving. Choose Model for approvals, then check again."
         ));

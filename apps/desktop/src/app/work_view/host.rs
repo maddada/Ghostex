@@ -178,6 +178,10 @@ impl GhostexGpuiApp {
 
     pub(crate) fn render_work_view_surface(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
         let slot_key = ProjectWorkareaCefSurfaceSlotKey::Work;
+        // Broadcast mode covers Slack threads, tickets and team sessions (app/broadcast_cover.rs).
+        if self.workarea_slot_broadcast_covered(slot_key) {
+            return self.render_broadcast_cover(crate::app::broadcast_cover::CoverKey::Work, cx);
+        }
         if let Some(surface) = self.project_workarea_runtime_cef_surface_for_render(slot_key) {
             return self.render_project_workarea_runtime_cef_surface(slot_key, surface, cx);
         }

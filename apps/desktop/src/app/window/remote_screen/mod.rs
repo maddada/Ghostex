@@ -1,6 +1,14 @@
+mod caption;
+mod files_panel;
+#[cfg(target_os = "linux")]
+mod native_sound;
 #[cfg(target_os = "linux")]
 pub(crate) mod native_viewer;
+mod screen_keys;
+mod screen_link;
 pub(crate) mod shared_bar;
+mod sound_control;
+mod top_bar;
 #[cfg(not(target_os = "linux"))]
 pub(crate) mod web_view;
 pub(crate) mod window;

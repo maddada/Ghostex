@@ -323,7 +323,7 @@ impl GhostexGpuiApp {
             self.remote_machine_status_messages
                 .remove(remote_machine_id);
         }
-        // Settings > Remote counts connected machines on its Remote machines tab, and draws each
+        // Settings > Devices counts connected machines on its Remote machines tab, and draws each
         // failing machine's reason on its tile, so this goes out after the reason is updated.
         self.publish_remote_machine_connect_states(cx);
         // Every connect transition funnels through here, so this is also where the store learns
@@ -331,6 +331,7 @@ impl GhostexGpuiApp {
         // connected edge and is retired on every other one, which leaves the machine's rows on
         // screen as stale rather than dropping them.
         self.gx_store_sync_remote_clients(true, cx);
+        self.gx_store_poll_menu_host(true, cx);
         self.remote_reconnect_on_status(remote_machine_id, state, cx);
         if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state() {
             self.note_gpui_remote_link_connected(remote_machine_id);

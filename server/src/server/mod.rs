@@ -148,15 +148,20 @@ mod close_after_done_runtime;
 pub mod commit_message_generation;
 mod coordinator_close;
 mod coordinator_compaction;
+mod coordinator_copy;
 mod coordinator_open_http;
 mod coordinator_remote_note;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
+mod machine_settings;
 mod title_agent_menu;
-pub(crate) use coordinator_remote_runtime::{deliver_remote_page_answers, remote_rpc};
+pub(crate) use coordinator_remote_runtime::{
+    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+};
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
@@ -176,16 +181,19 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 pub(crate) mod never_stop;
 mod open_conversation_http;
+mod own_call_card_gate;
 mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
+pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
 pub(crate) mod request_once;
 mod route_http;
 mod security_gates;
+pub(crate) use security_gates::gate as check_routed_send;
 pub(crate) use security_gates::may_write_acp_agent_command;
 #[cfg(target_os = "linux")]
 mod port_takeover_linux;
@@ -193,6 +201,7 @@ mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
 mod session_idle_compaction_sweep;
+mod session_links_auto_watch;
 mod session_links_sync;
 mod session_links_watch;
 mod session_native_release_sweep;
@@ -208,6 +217,7 @@ pub(crate) use agent_default_model_menu::{
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
+pub(crate) use coordinator_runtime::notify_after_approval_for_session;
 pub(crate) use coordinator_work_menu::{
     handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };
@@ -238,6 +248,7 @@ pub mod title_generation;
 pub(crate) mod title_job_recovery;
 pub mod typed_operation_http;
 mod work_cleanup_threads;
+pub(crate) use work_cleanup_threads::is_idle_thread;
 mod work_mode_sync;
 mod workspaces_switch;
 pub(crate) use workspaces_switch::publish_presentation_snapshot;
@@ -272,8 +283,12 @@ pub(crate) use project_picker::{
     note_recent_location, registered_project_paths,
 };
 use route_http::*;
+pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
 pub(crate) use session_remove::remove_session_row;
-pub(crate) use session_repair_gate::run_due_repair_passes;
+pub(crate) use session_repair_gate::{
+    all_snapshot_sessions_fresh, has_fresh_full_repair, run_due_full_repair_passes,
+    run_due_repair_passes,
+};
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};
 use stale_server_takeover::*;

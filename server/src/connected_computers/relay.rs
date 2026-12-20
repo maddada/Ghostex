@@ -63,6 +63,7 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != super::probe::ENDPOINT
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
+        && forwarded != crate::media::MEDIA_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
@@ -190,17 +191,23 @@ impl RelayCall {
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
                     (
                         "unreachable",
-                        format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."),
+                        format!(
+                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
+                        ),
                     )
                 } else if timed_out {
                     (
                         "computerTimeout",
-                        format!("{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."),
+                        format!(
+                            "{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."
+                        ),
                     )
                 } else {
                     (
                         "connectionLost",
-                        format!("The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."),
+                        format!(
+                            "The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."
+                        ),
                     )
                 };
                 self.finish(
@@ -286,7 +293,7 @@ pub(crate) async fn relay(
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
-            "That computer isn't connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
+            "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
         );
     };
     call.tracked = relay_watch::track(&request_id, caller, server_id, &computer.name, forwarded);
@@ -375,7 +382,8 @@ pub(crate) async fn relay(
         bytes
     };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
-    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`).
+    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
+    // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
     let reopen_target = (forwarded == "/api/sendSessionChatMessage" && is_chat_message(&bytes))
         .then(|| super::thread_scope::session_ids(&bytes))
         .flatten()
@@ -385,6 +393,23 @@ pub(crate) async fn relay(
                 crate::coordinators::now_iso(),
             )
         });
+    let remote_lead_send_target = ((forwarded == "/api/sendSessionChatMessage"
+        && is_chat_message(&bytes))
+        || forwarded == "/api/queueSessionChatPrompt")
+        .then(|| {
+            let with_next = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|body| {
+                    body.pointer("/params/withNext")
+                        .and_then(serde_json::Value::as_bool)
+                })
+                == Some(true);
+            (!with_next)
+                .then(|| super::thread_scope::session_ids(&bytes))
+                .flatten()
+        })
+        .flatten()
+        .map(|(project_id, session_id)| (server_id.to_string(), project_id, session_id));
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
@@ -396,6 +421,11 @@ pub(crate) async fn relay(
     let name = computer.name.clone();
     let blocking_call = call.clone();
     let blocking_name = name.clone();
+    // Armed in the forwarding thread, so a caller that hangs up while the other computer takes
+    // the message still leaves the Lead owed its report.
+    let lead_send_note = remote_lead_send_target
+        .clone()
+        .map(|target| (target, paths.clone(), caller.clone()));
     // This thread waits for the other computer whether or not the caller still does, so the
     // call's log line and its watch (relay_watch.rs) are settled here, not in the request's
     // future, which ends when the caller hangs up.
@@ -428,6 +458,17 @@ pub(crate) async fn relay(
             bytes.to_vec(),
         );
         let failure = call.finish_forward(&blocking_name, &result);
+        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
+            (&result, lead_send_note)
+        {
+            if (200..300).contains(status) {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::note_remote_lead_send(
+                        &db, &caller, &sid, &pid, &sess_id,
+                    );
+                }
+            }
+        }
         Ok(result.map_err(|_| failure.unwrap_or_default()))
     })
     .await;
@@ -568,11 +609,11 @@ fn is_chat_message(body: &[u8]) -> bool {
 pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String {
     match computer.off_by {
         Some(super::registry::OffBy::ThisComputer) | None => format!(
-            "Agent access to {name} is off. Turn on Agent access for {name} in Settings > Remote > Remote machines.",
+            "Agent access to {name} is off. Turn on Agent access for {name} in Settings > Devices > Saved computers.",
             name = computer.name
         ),
         Some(super::registry::OffBy::OtherComputer) => format!(
-            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Remote > Remote machines.",
+            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Devices > Saved computers.",
             name = computer.name
         ),
     }
@@ -580,7 +621,8 @@ pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String 
 
 /// The header that tells the other computer one of the user's own callers here sent `forwarded`,
 /// if any: a message's `userSend` mark (`user_send`), or a built-in extension switch the user
-/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs). Only this relay sets either.
+/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs) or a CLIProxyAPI hub setup or
+/// Remote screen switch the user runs there (accounts/hub/setup/, remote_screen/switch.rs). Only this relay sets either.
 pub(crate) fn relayed_user_header(
     forwarded: &str,
     caller: &Principal,
@@ -589,7 +631,32 @@ pub(crate) fn relayed_user_header(
     if user_send {
         return Some(crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER);
     }
-    (forwarded == crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT
+    if caller.is_users_own_caller()
+        && matches!(
+            forwarded,
+            "/api/roleHandoff"
+                | "/api/roleAddresses"
+                | "/api/cleanup"
+                | "/api/importCoordinatorWork"
+        )
+    {
+        return Some(crate::coordinators::RELAYED_MANAGEMENT_HEADER);
+    }
+    if forwarded == crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT {
+        if caller.is_users_own_caller() {
+            return Some(crate::coordinators::RELAYED_RENAME_OWNER_HEADER);
+        }
+        if matches!(
+            caller,
+            Principal::Session {
+                role: crate::security::SessionRole::Head,
+                ..
+            }
+        ) {
+            return Some(crate::coordinators::RELAYED_RENAME_CHIEF_HEADER);
+        }
+    }
+    (crate::machine_extensions::takes_relayed_user(forwarded)
         && crate::machine_extensions::may_switch(caller))
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
 }

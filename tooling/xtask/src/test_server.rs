@@ -1059,6 +1059,10 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_COLLAB_") {
         return false;
     }
+    // The same for Storage's disk scanner (GHOSTEX_STORAGE_DEV_BINARY, server/src/storage_extension/install.rs).
+    if key.starts_with("GHOSTEX_STORAGE_") {
+        return false;
+    }
     // GHOSTEX_TRAY=on shows the tray icon for a test server, which has none by default, and
     // GHOSTEX_TRAY_HELPER points it at a helper build (server/src/tray/supervisor.rs).
     if key == "GHOSTEX_TRAY" || key == "GHOSTEX_TRAY_HELPER" {
@@ -1243,7 +1247,8 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
     prepare_loose_programs(&bin, debug, linked)
 }
 
-/// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link.
+/// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
+/// `ghostex` is a link to gxserver, as in a package.
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
     for binary in ["gxserver", "ghostex"] {
@@ -1256,6 +1261,14 @@ fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
         }
         // A rename over the old copy: a stopped server's binary may still be mapped by a process that is exiting.
         let staged = bin.join(format!(".{binary}.new"));
+        // CDXC:Cli 2026-12-20 WHY: every Linux package's `ghostex` is a link to its gxserver. As a program of its own here it hid a tool server that started gxserver instead of the CLI, which shipped in 13.8.0.
+        #[cfg(unix)]
+        if binary == "ghostex" {
+            let _ = fs::remove_file(&staged);
+            std::os::unix::fs::symlink("gxserver", &staged)?;
+            fs::rename(&staged, bin.join(binary))?;
+            continue;
+        }
         fs::copy(debug.join(binary), &staged)?;
         fs::rename(&staged, bin.join(binary))?;
     }

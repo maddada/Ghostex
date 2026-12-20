@@ -16,7 +16,7 @@ use std::{
 };
 
 use super::markup::{elements, find_ignoring_case, rendered_markup, Element};
-use super::store::{is_page_id, read_record, visual_pages_dir};
+use super::store::{is_page_id, read_record_shared, visual_pages_dir};
 
 /// One choice of a page question.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,11 +77,16 @@ pub(crate) fn stored_page_questions(
         return None;
     }
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
-    let Ok(metadata) = fs::metadata(&path) else {
-        if let Ok(mut cache) = questions_cache().lock() {
-            cache.pages.remove(id);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                if let Ok(mut cache) = questions_cache().lock() {
+                    cache.pages.remove(id);
+                }
+            }
+            return None;
         }
-        return None;
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     if let Ok(mut cache) = questions_cache().lock() {
@@ -126,7 +131,7 @@ pub(crate) fn stored_page_questions(
 
 /// The title on a page's record ("Live page" when it has none), without reading its HTML.
 pub(crate) fn page_title(gxserver_state_dir: &Path, id: &str) -> Option<String> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     Some(record_title(&record))
 }
 
@@ -143,7 +148,7 @@ pub(crate) fn page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<(String, Vec<PageQuestion>)> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
     Some((record_title(&record), questions.as_ref().clone()))
 }
@@ -153,12 +158,16 @@ pub(crate) fn page_tags(html: &str) -> Vec<String> {
     tags_of(&parse_questions(html))
 }
 
+/// Checked variant of [`stored_page_tags`]: returns `None` when `<id>.html` cannot be statted or
+/// read, and `Some(Vec::new())` when the page HTML was read successfully and asks no questions.
+pub(crate) fn stored_page_tags_checked(gxserver_state_dir: &Path, id: &str) -> Option<Vec<String>> {
+    stored_page_questions(gxserver_state_dir, id).map(|questions| tags_of(&questions))
+}
+
 /// [`page_tags`] of the stored page `id`, read through [`stored_page_questions`]; empty when it
 /// has no HTML.
 pub(crate) fn stored_page_tags(gxserver_state_dir: &Path, id: &str) -> Vec<String> {
-    stored_page_questions(gxserver_state_dir, id)
-        .map(|questions| tags_of(&questions))
-        .unwrap_or_default()
+    stored_page_tags_checked(gxserver_state_dir, id).unwrap_or_default()
 }
 
 fn tags_of(questions: &[PageQuestion]) -> Vec<String> {
@@ -225,7 +234,7 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
 /// page name to know how many i need to answer" (gx-chat-core work_cards.rs `page_count`).
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
     question_counts_in(&record, &questions)
 }
@@ -257,7 +266,7 @@ pub(crate) fn question_counts_in(
 
 /// Whether the page's answers were already sent (they may still wait in the session's queue).
 pub(crate) fn page_answered(gxserver_state_dir: &Path, id: &str) -> bool {
-    read_record(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
+    read_record_shared(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
 }
 
 /// [`page_answered`] of a record already read.
@@ -281,7 +290,7 @@ pub(crate) struct PageOverview {
 
 /// The [`PageOverview`] of a page gxserver published; `None` for one it does not have.
 pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageOverview> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = read_record_shared(gxserver_state_dir, id)?;
     let text = |key: &str| {
         record
             .get(key)

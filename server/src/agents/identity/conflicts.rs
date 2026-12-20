@@ -266,7 +266,16 @@ pub(crate) fn apply_session_identity_runtime_settings(
     agent's activity, so continuously working custom Claude sessions flapped
     working→idle once per hook event (observed live 2026-08-29).
     */
-    let activity_owner_changed = next_agent_id.is_some()
+    /*
+    CDXC:SessionStatus 2026-12-17 WHY:
+    GitHub #1749: a Command Code session logged its activity record dropped on an update from
+    command-code to command-code. An update that keeps the session's own agent says nothing new
+    about who owns the activity, so only an update that names a different agent (or the first one
+    to name any) may drop it.
+    */
+    let same_agent = current_agent_id.is_some() && current_agent_id == next_agent_id;
+    let activity_owner_changed = !same_agent
+        && next_agent_id.is_some()
         && activity_agent_id.is_some()
         && activity_agent_id != next_agent_id
         && activity_agent_id != launch_agent_provider_id;

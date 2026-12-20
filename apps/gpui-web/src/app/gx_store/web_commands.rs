@@ -90,6 +90,9 @@ impl GhostexGpuiApp {
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),
+            "toggleProjectFolders" => Some(SidebarUiIntent::ToggleProjectFolders {
+                storage_id: text("groupId")?,
+            }),
             "toggleSection" => Some(SidebarUiIntent::ToggleSection {
                 storage_id: text("groupId")?,
                 section: section_id(command.get("section").and_then(Value::as_str)?)?,
@@ -114,6 +117,25 @@ impl GhostexGpuiApp {
                 )?,
             }),
             "toggleTagFilter" => Some(SidebarUiIntent::ToggleTagFilter { tag: text("tag")? }),
+            // The panel below the Projects list (native_sidebar/extension_panel/dock.rs).
+            "extensionDock" => match command.get("op").and_then(Value::as_str)? {
+                "dock" => Some(SidebarUiIntent::DockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "undock" => Some(SidebarUiIntent::UndockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "select" => Some(SidebarUiIntent::SelectDockedExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "fold" => Some(SidebarUiIntent::SetExtensionDockFolded {
+                    folded: command.get("folded").and_then(Value::as_bool)?,
+                }),
+                "height" => Some(SidebarUiIntent::SetExtensionDockHeight {
+                    height: u32::try_from(command.get("height").and_then(Value::as_u64)?).ok()?,
+                }),
+                _ => None,
+            },
             "sidebarAction" if command["action"] == "showHidden" => {
                 Some(SidebarUiIntent::ToggleShowHidden)
             }
@@ -148,6 +170,7 @@ impl GhostexGpuiApp {
             || self.gx_store_run_session_links(&command, cx)
             || self.gx_store_run_workspaces(&command, cx)
             || self.gx_store_run_autopilot(&command, cx)
+            || self.gx_store_run_project_folders(&command, cx)
             || self.gx_store_run_sidebar_action(&command, cx)
             || self.gx_store_run_sidebar_lifecycle(&command, cx)
             || self.gx_store_run_sidebar_close(&command, cx)
@@ -282,12 +305,7 @@ impl GhostexGpuiApp {
             }
         }
         self.open_session = Some(session.clone());
-        // Avoid renewing the previously hidden session's lease between selections.
-        if self.native_sidebar.checks.open {
-            self.close_device_checks(cx);
-        } else {
-            self.web_report_shown_sessions(cx);
-        }
+        self.web_report_shown_sessions(cx);
         let chat_view_unavailable =
             ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session);
         if !chat_view_unavailable {
@@ -350,6 +368,11 @@ impl GhostexGpuiApp {
                 .map(|items| items.iter().map(MenuItem::to_json).collect::<Vec<Value>>())
             })
             .unwrap_or_default();
+        let items = if action.is_none() {
+            self.with_native_sidebar_chief_rows(session_id, items, cx)
+        } else {
+            items
+        };
         let panel_index = self
             .native_sidebar
             .menu

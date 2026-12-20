@@ -194,6 +194,19 @@ pub(crate) fn choose_grok_login(picked: Option<&str>, logins: &[GrokLogin]) -> G
         })
 }
 
+/// A login's name as the bar and its menu draw it: "Login 2" (its place in the list) in Broadcast
+/// mode, since a login is named by the user and the name can be theirs (CDXC:ScreenshotMode
+/// 2026-12-16 in app/screenshot_mode.rs).
+fn shown_login_name(login: &GrokLogin) -> String {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return login.name.clone();
+    }
+    match saved_logins().iter().position(|saved| saved.id == login.id) {
+        Some(index) => format!("Login {}", index + 1),
+        None => "Login".to_string(),
+    }
+}
+
 fn current_login() -> GrokLogin {
     let logins = saved_logins();
     let picked = with_selection(|selection| selection.picked.clone());
@@ -311,7 +324,7 @@ impl GhostexGpuiApp {
         let mut menu = GpuiContextMenu::new();
         for login in saved_logins() {
             menu = menu.menu_with_check(
-                login.name.clone(),
+                shown_login_name(&login),
                 login.id == current.id,
                 Box::new(SelectGrokWebLogin {
                     login_id: login.id.clone(),
@@ -359,7 +372,7 @@ impl GhostexGpuiApp {
                     .truncate()
                     .text_size(px(12.0))
                     .text_color(titlebar_active_text_color())
-                    .child(login.name),
+                    .child(shown_login_name(&login)),
             )
             .child(titlebar_svg_icon(TITLEBAR_ICON_CHEVRON_DOWN, 12.0, muted))
             .on_mouse_down(

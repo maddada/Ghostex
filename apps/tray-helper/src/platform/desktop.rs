@@ -113,17 +113,25 @@ fn icon_for(_snapshot: &Snapshot) -> Option<Icon> {
 /// The number beside the flower, in the menu bar's text (the user's pick for macOS).
 #[cfg(target_os = "macos")]
 fn title_for(snapshot: &Snapshot) -> Option<String> {
-    (snapshot.working > 0).then(|| snapshot.working.to_string())
+    // The icon is a template image in the menu bar's colour, so Broadcast mode shows as a dot in
+    // the title beside it.
+    match (snapshot.broadcast_mode, snapshot.working) {
+        (false, 0) => None,
+        (false, working) => Some(working.to_string()),
+        (true, 0) => Some("●".to_string()),
+        (true, working) => Some(format!("● {working}")),
+    }
 }
 
 /// The badge on the flower (the user's pick for Windows), drawn at the taskbar's icon size.
 #[cfg(target_os = "windows")]
 fn icon_for(snapshot: &Snapshot) -> Option<Icon> {
-    tray_image(icon::flower_with_badge(
-        windows::icon_size(),
-        windows::ink(),
-        snapshot.working,
-    ))
+    let flower = icon::flower_with_badge(windows::icon_size(), windows::ink(), snapshot.working);
+    tray_image(if snapshot.broadcast_mode {
+        icon::with_broadcast_dot(flower)
+    } else {
+        flower
+    })
 }
 
 /// CDXC:Tray 2026-12-06 WHY: the user saw the Windows menu close by itself while they read it.

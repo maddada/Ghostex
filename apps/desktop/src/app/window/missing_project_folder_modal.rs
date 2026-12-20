@@ -115,7 +115,9 @@ impl GpuiMissingProjectFolderModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(p.foreground))
-                    .child(self.project_path.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.project_path.clone(),
+                    )),
             )
             .child(
                 div()

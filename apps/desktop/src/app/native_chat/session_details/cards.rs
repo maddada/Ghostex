@@ -65,6 +65,15 @@ fn str_of(value: &Value, key: &str) -> String {
 /// The card folds from its title. The core says `foldable: false` for a Context card whose usage
 /// line, bar and Compact context are all it holds, and `pinnedOpen` for a card that is always open
 /// (Agent).
+/// The fill and hairline of every card in the panel: the Settings window's cards
+/// (`SettingsBackdrop`), over an artwork and without one, in light and dark.
+///
+/// CDXC:SessionDetails 2026-12-15 DECISION:
+/// User, of the panel's cards next to a Settings page: "bg here for each of these cards is not like the one in settings pls fix — should be like this bg". The cards take Settings' card fill and hairline instead of the chat's card colour, which is clear under window glass.
+fn card_fill() -> crate::app::helpers::SettingsBackdrop {
+    crate::app::helpers::SettingsBackdrop::current()
+}
+
 fn foldable(section: &Value) -> bool {
     section["foldable"] != false && section["pinnedOpen"] != true
 }
@@ -606,6 +615,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let fill = card_fill();
         let mut column = div()
             .flex()
             .flex_col()
@@ -651,8 +661,8 @@ impl NativeChatView {
                     .py(px(CARD_PADDING_Y * s))
                     .rounded(px(10.0 * s))
                     .border_1()
-                    .border_color(p.border)
-                    .bg(p.card_background)
+                    .border_color(fill.line)
+                    .bg(fill.card)
                     .text_size(px(13.0 * s))
                     .child(
                         div()
@@ -715,6 +725,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let fill = card_fill();
         let id = str_of(section, "id");
         let collapsed = shut(section);
         let key = card_key(&id);
@@ -756,8 +767,8 @@ impl NativeChatView {
             .py(px(CARD_PADDING_Y * s))
             .rounded(px(10.0 * s))
             .border_1()
-            .border_color(p.border)
-            .bg(p.card_background)
+            .border_color(fill.line)
+            .bg(fill.card)
             .text_size(px(13.0 * s))
             .child(header)
             .children(summary)
@@ -958,7 +969,7 @@ impl NativeChatView {
             })
             .child(glyph)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(if refreshing {
+                crate::app::screenshot_mode::tooltip(if refreshing {
                     "Counting…"
                 } else {
                     "Refresh Context Breakdown"
@@ -1089,7 +1100,7 @@ impl NativeChatView {
             });
         if let Some(tooltip) = tooltip.filter(|tooltip| !tooltip.is_empty()) {
             row = row.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             });
         }
         if let Some(action) = action {
@@ -1592,8 +1603,7 @@ impl NativeChatView {
                     .child(str_of(section, "detail")),
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Review in the Changes view")
-                    .build(window, cx)
+                crate::app::screenshot_mode::tooltip("Review in the Changes view").build(window, cx)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();

@@ -813,7 +813,7 @@ impl NativeChatView {
                                 .whitespace_nowrap()
                                 .child(message.clone())
                                 .tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(message.clone())
+                                    crate::app::screenshot_mode::tooltip(message.clone())
                                         .build(window, cx)
                                 }),
                         )

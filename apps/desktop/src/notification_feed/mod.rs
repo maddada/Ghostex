@@ -20,6 +20,7 @@ SEE-ALSO: packages/shared/notification-feed/notification-feed-contract.ts,
 apps/desktop/src/app/gx_store/notifications/.
 */
 
+pub(crate) mod computer_load_banners;
 pub(crate) mod reset_banners;
 
 use std::cell::Cell;
@@ -152,6 +153,9 @@ pub(crate) enum GpuiNotificationFeedKind {
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs): opens
     /// Settings > Permissions.
     Security,
+    /// A computer is short of memory or disk (`sessionId` "computer:load", one row per computer):
+    /// starts the fix agent there (app/computer_load_warning.rs).
+    ComputerLoad,
 }
 
 impl GpuiNotificationFeedKind {
@@ -166,6 +170,9 @@ impl GpuiNotificationFeedKind {
             "resetExpiring" => Some(Self::ResetExpiring),
             "resetRedeemed" => Some(Self::ResetRedeemed),
             "security" => Some(Self::Security),
+            // What a Storage cleanup freed: drawn like any custom row.
+            "storage" => Some(Self::Custom),
+            "computerLoad" => Some(Self::ComputerLoad),
             _ => None,
         }
     }
@@ -181,6 +188,7 @@ impl GpuiNotificationFeedKind {
             Self::ResetExpiring => "resetExpiring",
             Self::ResetRedeemed => "resetRedeemed",
             Self::Security => "security",
+            Self::ComputerLoad => "computerLoad",
         }
     }
 
@@ -195,6 +203,7 @@ impl GpuiNotificationFeedKind {
             Self::ResetExpiring => "Reset expiring",
             Self::ResetRedeemed => "Reset used",
             Self::Security => "Check this was you",
+            Self::ComputerLoad => "Low on space",
         }
     }
 
@@ -202,7 +211,10 @@ impl GpuiNotificationFeedKind {
     /// alert-circle glyph when the session has no agent logo). An unread one turns the bell's badge
     /// red.
     pub(crate) fn urgent(self) -> bool {
-        matches!(self, Self::ResetExpiring | Self::SendFailed | Self::Failed)
+        matches!(
+            self,
+            Self::ResetExpiring | Self::SendFailed | Self::Failed | Self::ComputerLoad
+        )
     }
 
     /// The card's accent in one appearance: red for urgent rows, the attention blue otherwise
@@ -234,6 +246,7 @@ impl GpuiNotificationFeedKind {
             Self::Bell => "titlebar/bell.svg",
             Self::Failed => "titlebar/alert-circle.svg",
             Self::Security => "titlebar/shield-check.svg",
+            Self::ComputerLoad => "titlebar/alert-triangle.svg",
             Self::Custom | Self::SendFailed | Self::ResetExpiring | Self::ResetRedeemed => {
                 "titlebar/info-circle.svg"
             }
@@ -261,6 +274,8 @@ pub(crate) struct GpuiNotificationFeedItem {
     pub(crate) account_id: Option<String>,
     /// Set on security rows: the security log entry the row announces.
     pub(crate) security_entry: Option<u64>,
+    /// Set on rows a click answers with a view (`storage`), not a session.
+    pub(crate) open_view: Option<String>,
     /// Set on the row for a phone gxserver added for Easy Connect without a click, while that phone
     /// is still paired: its device id, for the row's Remove (server notification_feed/security_actions.rs).
     pub(crate) remove_device: Option<String>,
@@ -306,6 +321,7 @@ impl GpuiNotificationFeedItem {
             body: text("body").unwrap_or_default(),
             agent_name: text("agentName"),
             account_id: text("accountId"),
+            open_view: text("openView"),
             security_entry: value
                 .get("securityEntry")
                 .and_then(serde_json::Value::as_u64),
@@ -660,6 +676,36 @@ pub(crate) fn notification_feed_badge_label(unread_count: usize) -> String {
     }
 }
 
+/// The count bubble in the top-right corner of a sidebar top-row button: the bell's, and a sidebar
+/// extension's mode button's. The button must be `relative()`.
+pub(crate) fn top_row_count_bubble(
+    label: String,
+    color: u32,
+    text_size: f32,
+    light: bool,
+    scale: f32,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(1.0 * scale))
+        .right(px(1.0 * scale))
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(px(14.0 * scale))
+        .h(px(14.0 * scale))
+        .px(px(3.0 * scale))
+        .rounded_full()
+        .border_1()
+        .border_color(titlebar_background())
+        .bg(rgb(color))
+        .text_size(px(text_size * scale))
+        .line_height(px(12.0 * scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(notification_badge_text_color(color, light))
+        .child(label)
+}
+
 impl GhostexGpuiApp {
     /// `{ "type": "notificationFeedState", … }` from the Rust store's feed reads.
     /// Repaints the bell only when the feed actually changed, and pushes the new
@@ -710,12 +756,19 @@ impl GhostexGpuiApp {
         self.notification_feed_state = state.clone();
         self.apply_app_icon_badge();
         self.deliver_reset_expiry_banners(&state, cx);
-        if notifications_open && let Some(handle) = self.titlebar_popup_window {
+        self.deliver_computer_load_banners(&state, cx);
+        let in_window = self.in_window_popup_view();
+        if notifications_open && (in_window.is_some() || self.titlebar_popup_window.is_some()) {
             let state = self.notification_feed_for_panel(state);
-            let _ = handle.update(cx, |popup, window, cx| {
-                popup.update_notifications_feed(state, cx);
-                window.refresh();
-            });
+            if let Some(view) = in_window {
+                // Drawn inside the main window (titlebar/in_window_popup.rs).
+                view.update(cx, |popup, cx| popup.update_notifications_feed(state, cx));
+            } else if let Some(handle) = self.titlebar_popup_window {
+                let _ = handle.update(cx, |popup, window, cx| {
+                    popup.update_notifications_feed(state, cx);
+                    window.refresh();
+                });
+            }
             if !unseen_machines.is_empty() {
                 self.gx_store_mark_machines_notifications_seen(unseen_machines, cx);
             }
@@ -961,29 +1014,13 @@ impl GhostexGpuiApp {
                 icon_color,
             ))
             .when(badge_count > 0, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(px(1.0 * scale))
-                        .right(px(1.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .min_w(px(14.0 * scale))
-                        .h(px(14.0 * scale))
-                        .px(px(3.0 * scale))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(titlebar_background())
-                        .bg(rgb(badge_color))
-                        .text_size(px(
-                            crate::app::window::native_modal_kit::UI_TEXT_BELL_COUNT * scale
-                        ))
-                        .line_height(px(12.0 * scale))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(notification_badge_text_color(badge_color, appearance.light))
-                        .child(notification_feed_badge_label(badge_count)),
-                )
+                this.child(top_row_count_bubble(
+                    notification_feed_badge_label(badge_count),
+                    badge_color,
+                    crate::app::window::native_modal_kit::UI_TEXT_BELL_COUNT,
+                    appearance.light,
+                    scale,
+                ))
             })
             .into_any_element()
     }

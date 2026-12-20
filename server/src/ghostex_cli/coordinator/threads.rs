@@ -277,9 +277,31 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             Some(text) => super::thread_account::parse_cap(&text).map_err(CliError::Other)?,
             None => super::thread_account::setup_cap(&local_flags),
         };
-        let choice = thread_account_choice(&agent_rows[0], &agent_id, &project_id, cap, &flags)?;
-        if let super::thread_account::Choice::Picked { number, .. } = &choice {
-            create["account"] = json!(number);
+        // The coordinator's own Manual (rigid) account is read on this computer, and passed on
+        // only to a thread that runs here too (thread_account.rs `coordinator_rigid`).
+        let coordinator_session = remote_server_id
+            .is_none()
+            .then(|| coordinator_session_ids(&coordinator_row))
+            .flatten();
+        let choice = thread_account_choice(
+            &agent_rows[0],
+            &agent_id,
+            &project_id,
+            cap,
+            coordinator_session.as_ref(),
+            &flags,
+        )?;
+        match &choice {
+            super::thread_account::Choice::Picked { number, .. } => {
+                create["account"] = json!(number);
+            }
+            super::thread_account::Choice::Coordinator { number, .. } => {
+                create["account"] = json!(number);
+                // A manual account is refused unless the user chose it; the user chose it by
+                // setting it to Manual (rigid) for this coordinator (accounts/launch.rs).
+                create["accountUserNamed"] = json!(true);
+            }
+            _ => {}
         }
         super::thread_account::receipt(&choice, cap)
     } else {
@@ -297,13 +319,23 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     }
     // The brief's send id: its delivery watch keeps it, and the confirmation below names it.
     let brief_send_id = uuid::Uuid::new_v4().to_string();
-    // An OpenCode thread's `--model`/`--effort` reach it as a `/model provider/model [variant]`
-    // line ahead of the brief, set for this session only, as a coordinator create does (GitHub
-    // #747; the create below checks them, agents/launch_plan.rs).
-    let model_line = agent_rows
+    // An OpenCode thread's `--model`/`--effort` are set for this session only by a deferred model
+    // pick the queue applies before the brief (GitHub #747 and #1845; the create below checks
+    // them, agents/launch_plan.rs). A ZCode thread's `--model` goes in as a `/model <model>` line
+    // ahead of the brief (GitHub #1698), and so does an OpenCode thread's on a connected
+    // computer, whose relay does not pass model picks (connected_computers/scope.rs).
+    let family = agent_rows
         .first()
-        .and_then(crate::coordinators::coordinator_launcher_family)
-        .filter(|family| *family == "opencode")
+        .and_then(crate::coordinators::coordinator_launcher_family);
+    let model_selection = family
+        .filter(|_| remote_server_id.is_none())
+        .and_then(|family| {
+            create
+                .as_object()
+                .and_then(|create| crate::coordinators::coordinator_model_selection(family, create))
+        });
+    let model_line = family
+        .filter(|_| model_selection.is_none())
         .and_then(|family| {
             create
                 .as_object()
@@ -476,11 +508,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     };
     let explicit_item = flag_text(&parsed.flags, "item");
     let explicit_from = flag_text(&parsed.flags, "from");
+    let explicit_parent = flag_text(&parsed.flags, "parent");
+    let explicit_target = flag_text(&parsed.flags, "target");
+    let explicit_done_when = flag_text(&parsed.flags, "doneWhen");
     let no_item = parsed.flags.truthy("noItem");
     let linked = match &remote_server_id {
-        Some(server_id) => call_gxserver_rpc(
-            "/api/linkRemoteCoordinatorThread",
-            &json!({
+        Some(server_id) => {
+            let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
                 "coordinatorSessionId": coordinator["sessionId"],
                 "serverId": server_id,
@@ -491,9 +525,31 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 // The Live page it makes, for the user's Being built list (coming_pages.rs).
                 "page": flag_text(&parsed.flags, "page"),
                 "pageAsk": flag_text(&parsed.flags, "pageAsk"),
-            }),
-            &local_flags,
-        )?,
+            });
+            body[crate::coordinators::STARTED_BY_COORDINATOR_KEY] = json!(true);
+            if let Some(ref item_ref) = explicit_item {
+                body["item"] = json!(item_ref);
+            }
+            if let Some(ref from_ref) = explicit_from {
+                body["from"] = json!(from_ref);
+            }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
+            }
+            if !explicit_links.is_empty() {
+                body["links"] = json!(explicit_links);
+            }
+            if no_item {
+                body["noItem"] = json!(true);
+            }
+            call_gxserver_rpc("/api/linkRemoteCoordinatorThread", &body, &local_flags)?
+        }
         None => {
             let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
@@ -515,6 +571,15 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if let Some(ref from_ref) = explicit_from {
                 body["from"] = json!(from_ref);
+            }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
             }
             if !explicit_links.is_empty() {
                 body["links"] = json!(explicit_links);
@@ -571,6 +636,16 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 )));
             }
         }
+    }
+    if let Some(mut selection) = model_selection {
+        selection["globalRef"] = json!(reference);
+        selection["projectId"] = json!(project_id);
+        selection["sessionId"] = json!(session_id);
+        call_gxserver_rpc("/api/selectSessionChatModel", &selection, &flags).map_err(|error| {
+            CliError::Other(format!(
+                "Started thread {reference}, but its model was not set ({error}), so its task was not sent. Resolve it with ghostex coordinator resolve {reference} and start it again."
+            ))
+        })?;
     }
     if let Some(line) = model_line {
         call_gxserver_rpc(
@@ -685,11 +760,28 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
 /// the agent's accounts fresh on the computer the thread runs on (`flags`) and picks one
 /// (thread_account.rs). An agent that is not Claude or Codex, or runs on its own login, has
 /// nothing to pick.
+/// The coordinator's project and session ids: its row's own fields, else its `S..:P..:G..` ref.
+fn coordinator_session_ids(row: &Value) -> Option<(String, String)> {
+    let project = agents::text(row, "projectId");
+    let session = agents::text(row, "sessionId");
+    if !project.is_empty() && !session.is_empty() {
+        return Some((project.to_string(), session.to_string()));
+    }
+    let mut parts = agents::text(row, "globalRef").split(':').skip(1);
+    match (parts.next(), parts.next()) {
+        (Some(project), Some(session)) if !project.is_empty() && !session.is_empty() => {
+            Some((project.to_string(), session.to_string()))
+        }
+        _ => None,
+    }
+}
+
 fn thread_account_choice(
     agent_row: &Value,
     agent_id: &str,
     project_id: &str,
     cap: Option<f64>,
+    coordinator: Option<&(String, String)>,
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<super::thread_account::Choice> {
     use super::thread_account::Choice;
@@ -709,6 +801,19 @@ fn thread_account_choice(
     } else {
         "Codex"
     };
+    if let Some((coordinator_project, coordinator_session)) = coordinator {
+        let params = json!({
+            "operation": "session",
+            "projectId": coordinator_project,
+            "sessionId": coordinator_session,
+        });
+        if let Some(choice) = call_gxserver_rpc("/api/agentAccounts", &params, flags)
+            .ok()
+            .and_then(|reply| super::thread_account::coordinator_rigid(provider, label, &reply))
+        {
+            return Ok(choice);
+        }
+    }
     // A reading older than two minutes is read again (accounts/runtime.rs `refresh`); if that
     // fails, the last one kept.
     let mut params = json!({ "operation": "roster" });

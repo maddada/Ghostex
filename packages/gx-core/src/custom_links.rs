@@ -2,7 +2,7 @@
 //! becomes a page address, and the menu rows the rail's ⋯ menu draws for them.
 //!
 //! CDXC:Sidebar 2026-11-22 DECISION:
-//! User: "add the ability inside the 3 dots in the sidebar for the user to add any link they want. when they add it and click on that link then we show the browser expanded with that link open (almost exactly like we do for grok bot embed extension, only difference is we show the address bar like we do in the browser in the side panel and we don't hide it). useful for someone to add for example a link to their CLIProxyAPI and view it easily from inside ghostex ... not as part of any project since it's more meta". Follow-up same day: "Don't show links here, only in the 3 dots in the rail." The links are the computer's own, not a project's: `customLinks` in the settings file, each `{ "id", "name", "url" }`, in no Settings > Sync category, so a `localhost:8317` link stays on the computer it points at. The rail's ⋯ menu lists them under its own Links heading (favicon or globe, the name or else the address's host) with Add link… under them; the sidebar's ☰ main menu does not show them. A row opens its page in the sessions column's place the way Grok Bot's opens (apps/desktop/src/app/claude_web/takeover.rs), with the Browser toolbar always shown above it; its hover ⋯ and right-click open Edit…, Pin to rail / Unpin from rail, and Remove, the way the Unified filter's rows open their menus (`rowMenu`).
+//! User: "add the ability inside the 3 dots in the sidebar for the user to add any link they want. when they add it and click on that link then we show the browser expanded with that link open (almost exactly like we do for grok bot embed extension, only difference is we show the address bar like we do in the browser in the side panel and we don't hide it). useful for someone to add for example a link to their CLIProxyAPI and view it easily from inside ghostex ... not as part of any project since it's more meta". Follow-up same day: "Don't show links here, only in the 3 dots in the rail." The links are the computer's own, not a project's: `customLinks` in the settings file, each `{ "id", "name", "url" }`, in no Settings > Sync category, so a `localhost:8317` link stays on the computer it points at. The rail's ⋯ menu lists them under its own Links heading (favicon or globe, the name or else the address's host) with Add link… at the menu's end (2026-12-19); the sidebar's ☰ main menu does not show them. A row opens its page in the sessions column's place the way Grok Bot's opens (apps/desktop/src/app/claude_web/takeover.rs), with the Browser toolbar always shown above it; its hover ⋯ and right-click open Edit…, Pin to rail / Unpin from rail, and Remove, the way the Unified filter's rows open their menus (`rowMenu`).
 //! SEE-ALSO: apps/desktop/src/app/custom_links/ (opening, the page, its bar), apps/desktop/src/app/window/custom_link_modal.rs (the Add link and Edit link dialog), apps/desktop/src/app/sidebar_rail/menu.rs.
 
 use serde_json::{json, Map, Value};
@@ -212,12 +212,13 @@ fn command(op: &str, id: Option<&str>) -> MenuCommand {
 }
 
 /// The ⋯ menu's rows for `links`: one per link (its chosen app icon if set, else its favicon as a
-/// `data:` image where `favicon` has one, else the globe), then Add link….
+/// `data:` image where `favicon` has one, else the globe). Add link… is the host's own row, at the
+/// menu's end (sidebar_rail.rs `RAIL_MENU_GROUPS`).
 pub fn custom_link_menu_rows(
     links: &[CustomLink],
     favicon: impl Fn(&CustomLink) -> Option<String>,
 ) -> Vec<Value> {
-    let mut rows: Vec<Value> = links
+    links
         .iter()
         .map(|link| {
             let label = link.label();
@@ -243,9 +244,7 @@ pub fn custom_link_menu_rows(
             });
             row
         })
-        .collect();
-    rows.push(MenuItem::row("Add link…", "plus", command("add", None)).to_json());
-    rows
+        .collect()
 }
 
 /// What a link row's hover ⋯ and right-click open: Edit…, Change icon…, Pin to rail or Unpin from

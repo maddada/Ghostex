@@ -100,7 +100,13 @@ impl CoordinatorsTab {
         });
         setting_row(
             p,
-            SharedString::from(format!("coordinatorWork-{kind}")),
+            // Another computer's rows carry another id, so this computer's "From <main>" line
+            // (fields/primary_line.rs) stays off them.
+            SharedString::from(if self.machine.is_some() {
+                format!("coordinatorWork-{kind}-remote")
+            } else {
+                format!("coordinatorWork-{kind}")
+            }),
             RowSpec::new(title),
             None,
             field.into_any_element(),

@@ -58,6 +58,8 @@ struct CheckOptions {
     text_scale: Option<f64>,
     light: bool,
     out: Option<PathBuf>,
+    /// `--screens`: also check every named screen of the page's working example. Pages only.
+    screens: bool,
 }
 
 fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
@@ -65,6 +67,7 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
     let mut width = None;
     let mut text_scale = None;
     let mut light = false;
+    let mut screens = false;
     let mut out = None;
     let mut index = 0;
     while index < args.len() {
@@ -77,6 +80,7 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
         match arg {
             "-h" | "--help" => return Ok(None),
             "--light" => light = true,
+            "--screens" => screens = true,
             "--dark" => light = false,
             "--width" => {
                 let text = value(index)?;
@@ -134,6 +138,7 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
         text_scale,
         light,
         out,
+        screens,
     }))
 }
 
@@ -147,7 +152,7 @@ fn read_source(file: &str) -> CliResult<(String, bool)> {
             .read_to_end(&mut bytes)
             .map_err(|error| CliError::Other(format!("Could not read stdin: {error}")))?;
     } else {
-        fs::File::open(file)
+        super::named_files::open(std::path::Path::new(file))
             .and_then(|handle| handle.take(limit).read_to_end(&mut bytes))
             .map_err(|error| CliError::Other(format!("Could not read {file}: {error}")))?;
     }
@@ -445,6 +450,7 @@ fn check_command(args: &[String]) -> CliResult<()> {
             options.text_scale,
             options.light,
             options.out,
+            options.screens,
         );
     }
     let (source, fenced_as_questions) = read_source(&options.file)?;

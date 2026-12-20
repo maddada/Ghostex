@@ -7,22 +7,14 @@
 mod access;
 #[cfg(all(target_os = "linux", feature = "pulseaudio"))]
 mod audio;
-#[cfg(target_os = "linux")]
-#[path = "capture.rs"]
-mod x11_capture;
+mod audio_out;
 mod convert;
 #[cfg(target_os = "linux")]
 mod corners;
-#[cfg(target_os = "linux")]
-#[path = "desktop.rs"]
-mod x11_desktop;
 mod encoder;
 mod files;
 mod help;
 mod hub;
-#[cfg(target_os = "linux")]
-#[path = "input.rs"]
-mod x11_input;
 #[cfg(target_os = "linux")]
 mod linux;
 mod login;
@@ -31,15 +23,24 @@ mod mac;
 mod mic;
 mod mp4;
 mod record;
-#[cfg(target_os = "linux")]
-#[path = "screen.rs"]
-mod x11_screen;
 mod server;
 mod tls;
 mod video;
 mod wait;
 #[cfg(windows)]
 mod win;
+#[cfg(target_os = "linux")]
+#[path = "capture.rs"]
+mod x11_capture;
+#[cfg(target_os = "linux")]
+#[path = "desktop.rs"]
+mod x11_desktop;
+#[cfg(target_os = "linux")]
+#[path = "input.rs"]
+mod x11_input;
+#[cfg(target_os = "linux")]
+#[path = "screen.rs"]
+mod x11_screen;
 
 // Each OS provides capture, desktop, input and screen with the same interfaces.
 #[cfg(target_os = "linux")]
@@ -84,6 +85,46 @@ fn range_max(v: Option<&String>, default: f64) -> f64 {
 pub(crate) fn truthy(v: Option<&String>, default: bool) -> bool {
     v.map(|s| matches!(s.as_str(), "true" | "1" | "yes" | "on"))
         .unwrap_or(default)
+}
+
+/// What sound is captured unless `--audio-device-name` says otherwise: on Linux whatever the
+/// default output plays (the two other systems read this name as their default output).
+const DEFAULT_AUDIO_DEVICE: &str = if cfg!(target_os = "linux") {
+    "@DEFAULT_MONITOR@"
+} else {
+    "output.monitor"
+};
+
+/// The running server's hub, for `allow_audio`.
+static HUB: std::sync::OnceLock<std::sync::Arc<hub::Hub>> = std::sync::OnceLock::new();
+
+/// Whether viewers may hear this computer, for a program that embeds the server. It may change
+/// while they watch: off ends the capture and every viewer's sound at once, and the viewers'
+/// page hides or shows its sound control. Viewers have no way to change it.
+pub fn allow_audio(on: bool) {
+    let Some(hub) = HUB.get() else {
+        audio_out::set_allowed(on);
+        return;
+    };
+    // Changed and told under the client lock, see `Hub::send_hello`.
+    let clients = hub.clients.lock();
+    if !audio_out::set_allowed(on) || hub.hello_extra.lock().get("audio") != Some(&true.into()) {
+        return; // No change, or no sound to offer on this computer.
+    }
+    for c in clients.iter() {
+        if !on {
+            c.audio
+                .store(audio_out::OFF, std::sync::atomic::Ordering::Relaxed);
+        }
+        c.send(hub::Out::Text(format!("{{\"t\":\"audio\",\"on\":{on}}}")));
+    }
+}
+
+/// The most frames a second while big areas of the screen change (scrolling, a moved window), for
+/// a program that embeds the server; 0 (or the stream's own `--framerate` or more) means no
+/// limit. It may change while viewers watch (`--motion-framerate` sets it at start).
+pub fn set_motion_framerate(fps: u32) {
+    video::MOTION_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Runs the server with these command-line flags (without the program name) until it's
@@ -185,6 +226,9 @@ async fn serve(a: HashMap<String, String>) {
         adaptive_threads: truthy(a.get("adaptive-threads"), false),
         coalesce: std::time::Duration::from_micros(range_max(a.get("coalesce-us"), 0.0) as u64),
     };
+    if let Some(fps) = a.get("motion-framerate") {
+        set_motion_framerate(range_max(Some(fps), 0.0) as u32);
+    }
     let clip = a
         .get("enable-clipboard")
         .map(|s| s.as_str())
@@ -199,8 +243,15 @@ async fn serve(a: HashMap<String, String>) {
         log::info!("desktop audio off: this voxl was built without PulseAudio");
         false
     };
+    #[cfg(all(target_os = "linux", feature = "pulseaudio"))]
+    let audio_on = audio_on
+        && (audio::available() || {
+            log::info!("desktop audio off: libpulse-simple.so.0 is not installed");
+            false
+        });
 
     let hub = hub::Hub::new();
+    let _ = HUB.set(hub.clone());
     // --read-only: the viewer watches the desktop, it does not drive it. Only the
     // commands watching needs are accepted (see server::READ_ONLY_COMMANDS), uploads
     // are refused, and the page hides the controls that would send anything else.
@@ -277,7 +328,7 @@ async fn serve(a: HashMap<String, String>) {
         let dev = a
             .get("audio-device-name")
             .cloned()
-            .unwrap_or_else(|| "output.monitor".into());
+            .unwrap_or_else(|| DEFAULT_AUDIO_DEVICE.into());
         let br = range_max(a.get("audio-bitrate"), 128000.0) as i32;
         audio::spawn(dev, br, hub.clone());
     }

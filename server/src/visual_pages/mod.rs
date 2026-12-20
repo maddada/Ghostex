@@ -6,6 +6,7 @@
 mod answers;
 mod assets;
 mod autofix;
+mod broadcast_mask;
 mod builtin;
 mod delivery;
 mod draft_carry;
@@ -33,6 +34,7 @@ mod scroll;
 mod serve;
 mod serve_lane;
 mod shared;
+mod size_report;
 mod source;
 mod status_page;
 mod store;
@@ -61,9 +63,10 @@ pub(crate) use exported::{
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
-    forward_unpasted_thread_pages, forwarded_note,
-    handle_read_http as handle_read_visual_page_http, has_page_blocks, note_forwarded_thread_pages,
-    page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
+    forward_thread_pages, forward_unpasted_thread_pages, forwarded_note,
+    handle_read_http as handle_read_visual_page_http, has_page_blocks,
+    is_full_path_on_some_computer, note_forwarded_thread_pages, page_blocks, page_question_tags,
+    read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use guards::{
@@ -84,13 +87,14 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
-    rewrite_stored_page_tags, visual_block_for_published_page,
+    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
+    published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
+    visual_block_for_published_page, PublishedPageSummaryRead,
     PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
-    written_questions,
+    stored_page_tags, written_questions,
 };
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
@@ -99,6 +103,7 @@ pub(crate) use retire::{
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
 pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
@@ -107,8 +112,9 @@ pub(crate) use source::{
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
     note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
-    page_purpose, page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
-    repoint_page_session, source_key_of, ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
+    page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
+    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
+    VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

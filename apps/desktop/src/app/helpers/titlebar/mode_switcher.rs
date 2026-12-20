@@ -72,6 +72,7 @@ fn build_gpui_custom_views() -> Vec<GpuiCustomView> {
         .chain(std::iter::once(crate::app::claude_web::claude_web_view()))
         .chain(std::iter::once(crate::app::claude_web::grok_web_view()))
         .chain(std::iter::once(crate::app::claude_web::codex_web_view()))
+        .chain(std::iter::once(crate::app::claude_web::hermes_web_view()))
         .chain(std::iter::once(
             crate::app::custom_links::custom_link_web_view(),
         ))

@@ -288,7 +288,7 @@ fn rows(
         s,
         "markComputerYouAreOn",
         "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
+        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
         false,
         cx,
     ) {
@@ -777,7 +777,7 @@ pub(in super::super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return Vec::new();
     }
     let rows = rows(page, g, window, cx);

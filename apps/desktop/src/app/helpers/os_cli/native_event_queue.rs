@@ -137,8 +137,15 @@ pub(crate) fn queue_gpui_sparkle_update_download_progress_changed(progress: Opti
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn gpui_spawn_completion_sound_player(path: &Path) -> Result<(), String> {
+pub(crate) fn gpui_spawn_completion_sound_player(
+    path: &Path,
+    volume: SoundVolume,
+) -> Result<(), String> {
+    if volume.is_silent() {
+        return Ok(());
+    }
     std::process::Command::new("/usr/bin/afplay")
+        .args(volume.afplay_args())
         .arg(path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -151,7 +158,13 @@ pub(crate) fn gpui_spawn_completion_sound_player(path: &Path) -> Result<(), Stri
 /// Linux and Windows have no system player that is sure to decode the bundled MP3s (paplay/pw-play need an MP3-enabled libsndfile, Windows has no afplay), so the sound is decoded and played in-process through rodio on the cpal/ALSA (Linux) or WASAPI (Windows) output the packages already depend on.
 /// The file is decoded before returning so a broken asset still reports a failure to Settings; the output stream lives on its own thread until the sound ends.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(crate) fn gpui_spawn_completion_sound_player(path: &Path) -> Result<(), String> {
+pub(crate) fn gpui_spawn_completion_sound_player(
+    path: &Path,
+    volume: SoundVolume,
+) -> Result<(), String> {
+    if volume.is_silent() {
+        return Ok(());
+    }
     let file = std::fs::File::open(path)
         .map_err(|_| "Could not open the bundled completion sound asset.".to_string())?;
     let source = rodio::Decoder::new(std::io::BufReader::new(file))
@@ -165,6 +178,7 @@ pub(crate) fn gpui_spawn_completion_sound_player(path: &Path) -> Result<(), Stri
             // Dropping it after the sound ended is expected, so it must not print a warning.
             device.log_on_drop(false);
             let player = rodio::Player::connect_new(device.mixer());
+            player.set_volume(volume.rodio_gain());
             player.append(source);
             player.sleep_until_end();
         })
@@ -173,7 +187,10 @@ pub(crate) fn gpui_spawn_completion_sound_player(path: &Path) -> Result<(), Stri
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub(crate) fn gpui_spawn_completion_sound_player(_path: &Path) -> Result<(), String> {
+pub(crate) fn gpui_spawn_completion_sound_player(
+    _path: &Path,
+    _volume: SoundVolume,
+) -> Result<(), String> {
     Err("GPUI sound preview is not available on this platform yet.".to_string())
 }
 
@@ -190,6 +207,7 @@ unsafe extern "C" {
     pub(crate) fn GhostexGpuiDeliverSessionAttentionNotification(
         session_id: *const std::ffi::c_char,
         title: *const std::ffi::c_char,
+        subtitle: *const std::ffi::c_char,
         body: *const std::ffi::c_char,
         icon_data_url: *const std::ffi::c_char,
     ) -> i32;

@@ -150,6 +150,16 @@ impl AccountsTab {
         .detach();
     }
 
+    /// Folds or unfolds the CLIProxyAPI card, remembered for this run.
+    fn toggle_cliproxy_card(&mut self, cx: &mut Context<Self>) {
+        self.cliproxy_card_collapsed = !self.cliproxy_card_collapsed;
+        CLIPROXY_CARD_EXPANDED_THIS_RUN.store(
+            !self.cliproxy_card_collapsed,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        cx.notify();
+    }
+
     /// Collapsible card in Settings > Accounts explaining when CLIProxyAPI is better than
     /// built-in account management, with one-click enable, setup instructions, and machine
     /// switching / hub connection controls.
@@ -193,22 +203,65 @@ impl AccountsTab {
             "modals/settings/chevron-down.svg"
         };
 
-        let header = h_flex()
+        // CDXC:AgentProviders 2026-12-13 DECISION: User: "how can we not have 2 buttons that kind of mean the same thing next to each other". The card has one main action, Set up (Manage hub once a hub is added); the manual steps sit inside the card under "Or set it up by hand". The button sits beside the toggle area, not inside it, so pressing it never folds the card. Later the same day, of the card's top row: "the chevron must be on the far right side and the call to action is Setup"; Set up opens the hub wizard (`hub_wizard.rs`) and the chevron is last, folding the card as the row does.
+        let setup_status = self.hub_setup.status.clone();
+        let main_action = if setup_status == super::hub_setup::SetupStatus::Running {
+            settings_sized_button(
+                p,
+                "accounts-cliproxy-setup-running",
+                "Setting up…",
+                Some("modals/settings/server.svg"),
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| page.open_hub_setup(cx),
+                cx,
+            )
+        } else if let Some(hub_id) = first_hub_id.clone() {
+            settings_sized_button(
+                p,
+                "accounts-cliproxy-open-hub",
+                "Manage hub",
+                Some("modals/settings/server.svg"),
+                None,
+                SizedButtonVariant::Primary,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                move |page: &mut Self, _window, cx| page.select_pane(Pane::Hub(hub_id.clone()), cx),
+                cx,
+            )
+        } else {
+            settings_sized_button(
+                p,
+                "accounts-cliproxy-set-up",
+                "Set up",
+                Some("modals/settings/server.svg"),
+                None,
+                SizedButtonVariant::Primary,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| page.open_hub_wizard(cx),
+                cx,
+            )
+        };
+
+        let toggle = h_flex()
             .id("accounts-cliproxy-card-toggle")
-            .w_full()
-            .px(px(14.0))
+            .flex_1()
+            .min_w_0()
+            .pl(px(14.0))
+            .pr(px(8.0))
             .py(px(11.0))
             .gap(px(10.0))
             .items_center()
             .cursor_pointer()
             .hover(|this| this.bg(hsla(p.foreground_alpha(0.03))))
             .on_click(cx.listener(|page, _: &ClickEvent, _window, cx| {
-                page.cliproxy_card_collapsed = !page.cliproxy_card_collapsed;
-                CLIPROXY_CARD_EXPANDED_THIS_RUN.store(
-                    !page.cliproxy_card_collapsed,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                cx.notify();
+                page.toggle_cliproxy_card(cx)
             }))
             .child(settings_icon("modals/settings/server.svg", 16.0, p.foreground))
             .child(
@@ -230,12 +283,32 @@ impl AccountsTab {
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
-                                .child(ghostex_i18n::tr("One always-on machine holds your Claude and Codex logins so other machines stop re-logging in.")),
+                                .child(ghostex_i18n::tr("Ghostex can set a hub up for you, or point at one you already run.")),
                         )
                     }),
             )
-            .child(badge)
+            .child(badge);
+        let chevron = h_flex()
+            .id("accounts-cliproxy-card-chevron")
+            .flex_none()
+            .size(px(28.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .hover(|this| this.bg(hsla(p.foreground_alpha(0.06))))
+            .on_click(
+                cx.listener(|page, _: &ClickEvent, _window, cx| page.toggle_cliproxy_card(cx)),
+            )
             .child(settings_icon(chevron, 14.0, p.muted));
+        let header = h_flex()
+            .w_full()
+            .items_center()
+            .pr(px(10.0))
+            .gap(px(4.0))
+            .child(toggle)
+            .child(main_action)
+            .child(chevron);
 
         let mut card = v_flex()
             .id("accounts-cliproxy-card")
@@ -278,51 +351,25 @@ impl AccountsTab {
                 },
                 Some("modals/settings/server.svg"),
                 None,
-                SizedButtonVariant::Primary,
+                SizedButtonVariant::Outline,
                 SizedButtonSize::Sm,
                 busy,
                 None,
                 |page: &mut Self, _window, cx| page.enable_cliproxy_extension(cx),
                 cx,
             ));
-        } else if let Some(hub_id) = first_hub_id {
-            let open_id = hub_id.clone();
-            actions.push(settings_sized_button(
-                p,
-                "accounts-cliproxy-open-hub",
-                "Manage hub",
-                Some("modals/settings/server.svg"),
-                None,
-                SizedButtonVariant::Primary,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    page.select_pane(Pane::Hub(open_id.clone()), cx)
-                },
-                cx,
-            ));
-            actions.push(settings_sized_button(
-                p,
-                "accounts-cliproxy-add-another-hub",
-                "Point at another hub",
-                Some("modals/settings/plus.svg"),
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.select_pane(Pane::AddHub, cx),
-                cx,
-            ));
         } else {
             actions.push(settings_sized_button(
                 p,
                 "accounts-cliproxy-add-hub",
-                "Point at a CLIProxyAPI hub",
+                if hub_count > 0 {
+                    "Point at another hub"
+                } else {
+                    "Point at a hub you run"
+                },
                 Some("modals/settings/plus.svg"),
                 None,
-                SizedButtonVariant::Primary,
+                SizedButtonVariant::Outline,
                 SizedButtonSize::Sm,
                 false,
                 None,
@@ -409,7 +456,20 @@ impl AccountsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("Run CLIProxyAPI on one always-on machine (it acts as your account server) and point every Ghostex machine at it. You sign in to Claude and Codex once there instead of re-logging in on every computer.")),
+                        .child(ghostex_i18n::tr("Set up asks whether you already run a hub. If not, Ghostex installs CLIProxyAPI on this or a connected computer (or takes over the one running there) and connects your computers to it.")),
+                )
+                .child(
+                    div()
+                        .pt(px(2.0))
+                        .text_size(px(12.5))
+                        .line_height(px(18.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground))
+                        .child(ghostex_i18n::tr(if hub_count > 0 {
+                            "Other hubs"
+                        } else {
+                            "Or set it up by hand"
+                        })),
                 )
                 .child(h_flex().w_full().flex_wrap().gap(px(8.0)).children(actions)),
         );
@@ -544,6 +604,13 @@ impl AccountsTab {
             cx,
         );
 
+        let setup_cmd = self.copy_command_block(
+            p,
+            "cliproxy-guide-setup".into(),
+            "ghostex accounts hub setup --computer <name>",
+            cx,
+        );
+
         let body = vec![
             warning_box,
             step(vec![
@@ -554,6 +621,13 @@ impl AccountsTab {
                 paragraph(
                     "If you only have 1 to 2 accounts on 1 to 2 machines, Ghostex's built-in account management is simpler and needs no extra server.",
                 ),
+            ]),
+            step(vec![
+                heading("Or let Ghostex set it up"),
+                paragraph(
+                    "On Linux and macOS, run this in a terminal outside Ghostex, with the always-on machine's name as Settings > Devices shows it (leave out --computer to use this machine). It installs CLIProxyAPI there and keeps it running, or takes over the one already running, and connects both machines to it. Then skip to step 5, or sign accounts in from the terminal with ghostex accounts hub sign-in claude or codex.",
+                ),
+                setup_cmd,
             ]),
             step(vec![
                 heading("1. Install CLIProxyAPI on your always-on machine"),

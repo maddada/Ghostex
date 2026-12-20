@@ -54,9 +54,13 @@ pub struct PlainAsk {
     pub question: String,
     /// What Approve lets it do: "It can then open your chats and terminals on M7-Desktop."
     pub body: Option<String>,
-    /// The words both screens show; empty when there are none to check.
+    /// 4-character match PIN both screens show (CDXC:Security 2026-12-17, Q1837); `None` when no
+    /// PIN applies or when reading a legacy pre-PIN request.
+    pub pin: Option<String>,
+    /// Legacy match words from older gxservers or un-updated 11.2.1+ phones; empty whenever `pin`
+    /// is present.
     pub words: Vec<String>,
-    /// "Approve only if m7-arch shows the same words."
+    /// "Approve only if m7-arch shows the same PIN."
     pub check: Option<String>,
 }
 
@@ -81,7 +85,12 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
     match request.action {
         SensitiveAction::PairingApproveDevice => {
             let name = quoted_name(summary)?;
-            let words = detail_words(request.detail.as_deref());
+            let pin = request_pin(request);
+            let words = if pin.is_some() {
+                Vec::new()
+            } else {
+                detail_words(request.detail.as_deref())
+            };
             if summary.starts_with("Pair ") {
                 // gxserver ends an SSH phone's sentence with this; the phone's own name sits
                 // before it, so a name saying "signs in over SSH" can't make a new phone read as
@@ -95,11 +104,18 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                         "It can then use Ghostex on {computer} from anywhere, and approve asks like this one."
                     )
                 };
+                let check = if pin.is_some() {
+                    Some("Approve only if your phone shows the same PIN.".to_string())
+                } else if !words.is_empty() {
+                    Some("Approve only if your phone shows the same words.".to_string())
+                } else {
+                    None
+                };
                 return Some(PlainAsk {
                     question: format!("Add {name} to {computer}?"),
                     body: Some(body),
-                    check: (!words.is_empty())
-                        .then(|| "Approve only if your phone shows the same words.".to_string()),
+                    pin,
+                    check,
                     words,
                 });
             }
@@ -115,23 +131,37 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                     .filter(|known| !known.is_empty())
                     .map(|known| format!(" Ghostex on {computer} already knows that server as {known}."))
                     .unwrap_or_default();
+                let check = if pin.is_some() {
+                    Some(format!("Approve only if {name} shows the same PIN."))
+                } else if !words.is_empty() {
+                    Some(format!("Approve only if {name} shows the same words."))
+                } else {
+                    None
+                };
                 return Some(PlainAsk {
                     question: format!("Let {name} link its agents with {computer}?"),
                     body: Some(format!(
                         "Agents on {name} can then start, message and read agents on {computer}, and the two keep your synced settings the same. It gets no sign-in to {computer}.{known}"
                     )),
-                    check: (!words.is_empty())
-                        .then(|| format!("Approve only if {name} shows the same words.")),
+                    pin,
+                    check,
                     words,
                 });
             }
+            let check = if pin.is_some() {
+                Some(format!("Approve only if {name} shows the same PIN."))
+            } else if !words.is_empty() {
+                Some(format!("Approve only if {name} shows the same words."))
+            } else {
+                None
+            };
             Some(PlainAsk {
                 question: format!("Let {name} connect to {computer}?"),
                 body: Some(format!(
                     "It can then open your chats and terminals on {computer}."
                 )),
-                check: (!words.is_empty())
-                    .then(|| format!("Approve only if {name} shows the same words.")),
+                pin,
+                check,
                 words,
             })
         }
@@ -140,6 +170,7 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             body: Some(format!(
                 "Someone ran ghostex computer-code on {computer}. Approve if it was you."
             )),
+            pin: None,
             words: Vec::new(),
             check: None,
         }),
@@ -159,8 +190,13 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 (None, None) => return None,
             };
             let asker = one_line(&app_name(label));
-            let words = key_words(summary);
-            if asker.is_empty() || words.is_empty() {
+            let pin = request_pin(request);
+            let words = if pin.is_some() {
+                Vec::new()
+            } else {
+                key_words(summary)
+            };
+            if asker.is_empty() || (pin.is_none() && words.is_empty()) {
                 return None;
             }
             let body = match does {
@@ -171,10 +207,16 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                     format!("{asker} can then do everything you can do on {computer}.")
                 }
             };
+            let check = if pin.is_some() {
+                Some(format!("Approve only if {asker} shows the same PIN."))
+            } else {
+                Some(format!("Approve only if {asker} shows the same words."))
+            };
             Some(PlainAsk {
                 question: format!("Let {asker} manage {computer}?"),
                 body: Some(body),
-                check: Some(format!("Approve only if {asker} shows the same words.")),
+                pin,
+                check,
                 words,
             })
         }
@@ -219,6 +261,25 @@ fn one_line(name: &str) -> String {
     let mut cut: String = flat.chars().take(NAME_MAX_CHARS).collect();
     cut.push('…');
     cut
+}
+
+/// The 4-character PIN on `request`, from its structured `pin` field only.
+/// Never parse caller-controlled text (`summary` / `detail`) for a PIN marker (CWE-451):
+/// a legacy caller could put `(PIN: K7M4)` in its device name and spoof a verification PIN.
+fn request_pin(request: &ApprovalRequest) -> Option<String> {
+    request
+        .pin
+        .as_deref()
+        .map(str::trim)
+        .filter(|pin| is_valid_pin(pin))
+        .map(str::to_string)
+}
+
+fn is_valid_pin(pin: &str) -> bool {
+    pin.len() == crate::pairing::PAIRING_PIN_LENGTH
+        && pin
+            .bytes()
+            .all(|byte| crate::pairing::PAIRING_PIN_ALPHABET.contains(&byte))
 }
 
 /// The three words in `… the same three words: a · b · c. …`.

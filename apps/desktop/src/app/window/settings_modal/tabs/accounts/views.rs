@@ -1,20 +1,17 @@
-//! Settings › Accounts' other tabs (Privacy, Tools, Hubs, Rules) and the focused stages that
-//! only add an account (Track usage only, Install & sign in). The Overview and the focused pane
-//! are in overview.rs (CDXC:Settings 2026-12-12 there).
+//! Settings › Accounts' other tabs (Privacy, Tools, Hubs, Rules) and Install & sign in on Add
+//! account's second step. The Overview and the focused pane are in overview.rs (CDXC:Settings
+//! 2026-12-12 there).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_section, settings_sized_button,
-    tooltip_text,
+    SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button, tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, helper_label, provider_label};
-use super::overview::{destination, focused_stage};
-use super::widgets::{TagTone, account_logo, status_tag};
+use super::data::{AccountsState, helper_label, provider_label};
 use super::{AccountsTab, Pane};
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -286,13 +283,19 @@ impl AccountsTab {
         data: Option<&AccountsState>,
         cx: &mut Context<Self>,
     ) -> Vec<(String, AnyElement)> {
-        let mut sections = vec![(
-            "accounts-cliproxy".to_string(),
-            self.render_cliproxy_card(p, cx),
-        )];
+        let mut sections = vec![
+            (
+                "accounts-hubs-intro".to_string(),
+                super::hubs_intro::render_hubs_intro(p),
+            ),
+            (
+                "accounts-cliproxy".to_string(),
+                self.render_cliproxy_card(p, cx),
+            ),
+        ];
         if let Some(data) = data {
             let hide = self.hide_emails(cx);
-            let pane = self.pane.clone().unwrap_or(Pane::AddPick);
+            let pane = self.pane.clone().unwrap_or(Pane::AddWizard);
             let list = self.render_hub_list(p, data, &pane, hide, cx);
             if !list.is_empty() {
                 sections.push((
@@ -380,61 +383,15 @@ impl AccountsTab {
         ]
     }
 
-    /// Picking Track usage only: the usage-only meters this computer can read.
-    pub(crate) fn render_add_usage_pick(
-        &mut self,
-        p: &SettingsPalette,
-        data: &AccountsState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let place = self.helper_place(cx);
-        let mut cards: Vec<AnyElement> = Vec::new();
-        for provider in self.offered_usage_providers(cx) {
-            let existing = data.listed(provider).first().map(Account::id);
-            let note = match (provider, &existing) {
-                (_, Some(_)) => "Manage usage".to_string(),
-                ("grok", _) => "Check this computer or finish in Terminal".to_string(),
-                ("cursor", _) => "Sign in through the browser".to_string(),
-                ("antigravity", _) => "Check Antigravity or sign in with Google".to_string(),
-                ("copilot", _) => "Enter a code on GitHub".to_string(),
-                _ => String::new(),
-            };
-            let pick_data = data.clone();
-            cards.push(destination(
-                p,
-                SharedString::from(format!("accounts-usage-pick-{provider}")),
-                account_logo(p, provider, 20.0),
-                provider_label(provider).to_string(),
-                Some(note),
-                cx.listener(
-                    move |page, _: &ClickEvent, _window, cx| match existing.clone() {
-                        Some(id) => page.select_pane(Pane::Account(id), cx),
-                        None => page.pick_provider(provider, &pick_data, cx),
-                    },
-                ),
-            ));
-        }
-        focused_stage(
-            p,
-            "accounts-usage-pick",
-            settings_icon("modals/settings/chart-bar.svg", 24.0, p.foreground).into_any_element(),
-            "Track usage only".to_string(),
-            Some(format!(
-                "Follow usage on {place} without adding an account that chats switch to."
-            )),
-            cards,
-            Vec::new(),
-        )
-    }
-
-    /// Add account for an agent whose Claude Swap or Codex Swap is missing: one Install & sign in
-    /// that installs it and then opens the browser by itself (Q3 "Install and open").
-    pub(crate) fn render_install_and_sign_in(
+    /// Add account's second step for an agent whose Claude Swap or Codex Swap is missing: one
+    /// Install & sign in that installs it and then opens the browser by itself (Q3 "Install and
+    /// open"). What the step says, and its buttons.
+    pub(crate) fn install_and_sign_in_parts(
         &mut self,
         p: &SettingsPalette,
         provider: &'static str,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let name = helper_label(provider);
         let label = provider_label(provider);
         let place = self.helper_place(cx);
@@ -451,24 +408,39 @@ impl AccountsTab {
         let waiting = self.install_then_sign_in.contains(provider);
         let failed = tool.as_ref().and_then(|tool| tool.failed_install());
         let unavailable = tool.as_ref().and_then(|tool| tool.unavailable_reason());
-        let (title, note) = if installing {
-            (
-                format!("Installing {name}"),
+        let mut body: Vec<AnyElement> = Vec::new();
+        if installing {
+            body.push(super::sign_in_code_box::waiting_line(
+                p,
+                format!("accounts-{provider}-installing"),
+                format!("Installing {name}\u{2026}"),
                 if waiting {
                     "Your browser opens when it's ready.".to_string()
                 } else {
                     format!("Then sign in to add a {label} account.")
                 },
-            )
+            ));
         } else if let Some((reason, _)) = &failed {
-            (format!("{name} didn't install"), reason.clone())
+            body.push(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(px(17.0))
+                    .text_color(hsla(p.destructive))
+                    .child(format!("{name} didn't install. {reason}"))
+                    .into_any_element(),
+            );
         } else {
-            (
-                format!("Set up {name}"),
-                format!("Ghostex needs this tool on {place} to save and switch {label} accounts."),
-            )
-        };
-        let mut body: Vec<AnyElement> = Vec::new();
+            body.push(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(px(18.0))
+                    .text_color(hsla(p.muted))
+                    .child(format!(
+                        "Ghostex needs {name} on {place} to save and switch {label} accounts."
+                    ))
+                    .into_any_element(),
+            );
+        }
         if !installing {
             body.push(
                 v_flex()
@@ -495,8 +467,6 @@ impl AccountsTab {
                     )
                     .into_any_element(),
             );
-        } else {
-            body.push(spinner_line(p, "Installing…"));
         }
         let mut buttons: Vec<AnyElement> = Vec::new();
         if !installing {
@@ -515,7 +485,7 @@ impl AccountsTab {
                 Some("modals/settings/download.svg"),
                 None,
                 SizedButtonVariant::Primary,
-                SizedButtonSize::Default,
+                SizedButtonSize::Sm,
                 unavailable.is_some() || tool.is_none(),
                 unavailable.clone().map(SharedString::from),
                 move |page: &mut Self, _window, cx| {
@@ -543,12 +513,14 @@ impl AccountsTab {
             None,
             None,
             SizedButtonVariant::Outline,
-            SizedButtonSize::Default,
+            SizedButtonSize::Sm,
             false,
             None,
             |page: &mut Self, _window, cx| page.leave_focused(cx),
             cx,
         ));
+        // Cancel stands left of the primary button, as in the wizard's other steps.
+        buttons.reverse();
         // The install's own trouble (curl and certificates for Codex Swap's installer, Copy
         // details) stays in the setup row this page already has.
         if failed.is_some() || tool.as_ref().is_some_and(|tool| tool.needs_system_tools()) {
@@ -556,15 +528,7 @@ impl AccountsTab {
                 body.push(self.render_helper_setup_row(p, provider, &tool, 0, cx));
             }
         }
-        focused_stage(
-            p,
-            &format!("accounts-{provider}-install"),
-            account_logo(p, provider, 26.0),
-            title,
-            Some(note),
-            body,
-            buttons,
-        )
+        (body, buttons)
     }
 
     /// After Install & sign in's install ends: the account list is read again (it carries the
@@ -598,14 +562,4 @@ impl AccountsTab {
             cx,
         );
     }
-}
-
-/// A quiet "working" line.
-fn spinner_line(p: &SettingsPalette, text: &str) -> AnyElement {
-    h_flex()
-        .w_full()
-        .justify_center()
-        .gap(px(8.0))
-        .child(status_tag(p, text.to_string(), TagTone::Plain))
-        .into_any_element()
 }

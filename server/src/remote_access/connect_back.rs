@@ -51,6 +51,8 @@ use super::repository::{PairedDeviceStatus, RemotePairingRepository};
 
 pub const SIGN_CONNECT_BACK_ENDPOINT: &str = "/api/signComputerConnectBack";
 pub const CONNECT_BACK_ENDPOINT: &str = "/api/connectBackToComputer";
+/// [`owner_connect_back`]: the same ask, from the owner through an app that manages this computer.
+pub const OWNER_CONNECT_BACK_ENDPOINT: &str = "/api/ownerConnectBackToComputer";
 
 /// How old a signed ask may be when it arrives.
 const ASK_MAX_AGE_MS: u64 = 5 * 60 * 1000;
@@ -137,6 +139,64 @@ fn port(params: &Value, key: &str) -> Option<u16> {
         .filter(|port| *port > 0)
 }
 
+/// The other computer's code in an ask to connect back: where to connect, the user to sign in
+/// as and its SSH port.
+fn asked_code(params: &Value) -> Result<(ComputerPairingCode, String, u16)> {
+    let code = ComputerPairingCode {
+        address: text(params, "address"),
+        port: port(params, "port").unwrap_or(0),
+        secret: text(params, "secret"),
+        name: text(params, "name"),
+    };
+    let user = text(params, "user");
+    let ssh_port = port(params, "sshPort").unwrap_or(22);
+    if code.address.is_empty() || code.port == 0 || code.secret.is_empty() || user.is_empty() {
+        bail!("The other computer's code is missing its address, user or secret.");
+    }
+    if code.name.is_empty()
+        || code.name.chars().count() > 80
+        || code.name.chars().any(char::is_control)
+    {
+        bail!("The other computer's name is not valid.");
+    }
+    if user.starts_with('-') || user.chars().any(char::is_control) {
+        bail!("The other computer's user is not valid.");
+    }
+    Ok((code, user, ssh_port))
+}
+
+/// Pairs this computer with the computer behind `code` and has this computer's app add it once
+/// that computer approves.
+fn pair_and_add(
+    paths: &GxserverPaths,
+    code: ComputerPairingCode,
+    user: String,
+    ssh_port: u16,
+) -> Result<Value> {
+    let mut answer = start_computer_pairing(paths, code, Some(AddMachine { user, ssh_port }))?;
+    answer["addsMachine"] = json!(true);
+    Ok(answer)
+}
+
+/*
+CDXC:RemotePairing 2026-12-17 DECISION:
+User (W578, after Settings › Devices' Connect both ways on Macbook 16 failed for macbook 14 with "Only a computer connected to this one through Easy Connect can ask it to connect back", and Link these computers from a third computer changed no arrow): "i'm still not able to connect computers to each other from a 3rd computer ... i should be able to do this!!!!". The signed ask proves only a computer this one paired with through Easy Connect, and a computer reached over SSH never paired here, so nothing could prove its ask. This route takes the ask from the owner instead, the way `/api/connectBackToComputer` takes it from a paired phone: the owner session of a Ghostex app that manages this computer (its own app, or another computer's app this computer let act as you with one Approve, CDXC:Security 2026-11-16 at `is_door_call` in apps/desktop/src/app/owner_security/mod.rs), or a paired phone. The token file and agents still can't start one (CDXC:RemotePairing 2026-11-14 above), on a computer with no owner either. Nothing is let in by this alone: the computer named in the code still approves this one's pairing with its three words (the app that asked approves it there with its own owner power, as the phone does). It is a route of its own, not the owner session on `/api/connectBackToComputer`, because a computer from before this refuses a door session on any route it doesn't list (401), which would also make the app drop its owner session there; this route answers that computer as unknown, and the app says to update it.
+SEE-ALSO: apps/desktop/src/app/connect_computer_lifecycle.rs (Connect both ways), apps/desktop/src/app/native_sidebar/device_checks/link_pair.rs (Link these computers), server/src/security/policy.rs (`DOOR_SESSION_ENDPOINTS`).
+*/
+/// `/api/ownerConnectBackToComputer`: the owner has this computer pair with the computer behind
+/// the code and add it to this computer's sidebar once that computer approves.
+pub fn owner_connect_back(
+    paths: &GxserverPaths,
+    params: &Value,
+    caller: &Principal,
+) -> Result<Value> {
+    if !matches!(caller, Principal::Owner { .. } | Principal::Device { .. }) {
+        bail!("Only Ghostex on a computer that manages this one, or a phone paired with it, can ask it to connect to another computer.");
+    }
+    let (code, user, ssh_port) = asked_code(params)?;
+    pair_and_add(paths, code, user, ssh_port)
+}
+
 /// `/api/connectBackToComputer`: a computer paired with this one asks it to pair back with that
 /// computer's code and add it to this computer's sidebar once approved there. Answers what
 /// `/api/pairComputer` answers, plus `addsMachine`.
@@ -158,31 +218,10 @@ pub fn connect_back(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let signature = text(params, "signature");
-    let code = ComputerPairingCode {
-        address: text(params, "address"),
-        port: port(params, "port").unwrap_or(0),
-        secret: text(params, "secret"),
-        name: text(params, "name"),
-    };
-    let user = text(params, "user");
-    let ssh_port = port(params, "sshPort").unwrap_or(22);
-    if code.address.is_empty() || code.port == 0 || code.secret.is_empty() || user.is_empty() {
-        bail!("The other computer's code is missing its address, user or secret.");
-    }
-    if code.name.is_empty()
-        || code.name.chars().count() > 80
-        || code.name.chars().any(char::is_control)
-    {
-        bail!("The other computer's name is not valid.");
-    }
-    if user.starts_with('-') || user.chars().any(char::is_control) {
-        bail!("The other computer's user is not valid.");
-    }
+    let (code, user, ssh_port) = asked_code(params)?;
     // A paired phone has proven itself with its device token (CDXC:RemotePairing 2026-11-14 above).
     if matches!(caller, Principal::Device { .. }) {
-        let mut answer = start_computer_pairing(paths, code, Some(AddMachine { user, ssh_port }))?;
-        answer["addsMachine"] = json!(true);
-        return Ok(answer);
+        return pair_and_add(paths, code, user, ssh_port);
     }
     // Otherwise only a computer paired with this one may ask, proven by its pairing device key.
     let asker = RemotePairingRepository::new(db)
@@ -198,7 +237,13 @@ pub fn connect_back(
                     .is_some_and(|key| !public_key.is_empty() && key.public_key == public_key)
         })
         .ok_or_else(|| {
-            anyhow!("Only a computer connected to this one through Easy Connect can ask it to connect back.")
+            // An app from before `owner_connect_back` asks this way for a computer it reaches over
+            // SSH too; a newer one asks that route instead.
+            anyhow!(
+                "{} isn't connected to this computer through Easy Connect, so it can't ask it to connect back. Update Ghostex on {}, then try again.",
+                code.name,
+                code.name
+            )
         })?;
     let now = crate::security::now_ms();
     let fresh = timestamp_ms + ASK_MAX_AGE_MS >= now && timestamp_ms <= now + ASK_MAX_AGE_MS;
@@ -249,7 +294,5 @@ pub fn connect_back(
         }
         last.insert(public_key.clone(), timestamp_ms);
     }
-    let mut answer = start_computer_pairing(paths, code, Some(AddMachine { user, ssh_port }))?;
-    answer["addsMachine"] = json!(true);
-    Ok(answer)
+    pair_and_add(paths, code, user, ssh_port)
 }

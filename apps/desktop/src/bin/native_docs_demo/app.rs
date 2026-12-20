@@ -49,3 +49,41 @@ pub(crate) mod helpers;
 pub(crate) mod native_docs;
 #[path = "window.rs"]
 pub(crate) mod window;
+
+/// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
+#[allow(dead_code)]
+pub(crate) mod screenshot_mode {
+    pub(crate) fn screenshot_mode_on() -> bool {
+        false
+    }
+
+    pub(crate) fn mask_for_screen(text: &str) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Borrowed(text)
+    }
+
+    pub(crate) fn masked_string(text: impl Into<String>) -> String {
+        text.into()
+    }
+
+    pub(crate) fn tooltip(
+        text: impl Into<gpui_component::text::Text>,
+    ) -> gpui_component::tooltip::Tooltip {
+        gpui_component::tooltip::Tooltip::new(text)
+    }
+}
+
+/// Broadcast mode's private values (app/broadcast_known_values.rs): the preview registers none.
+#[allow(dead_code)]
+pub(crate) mod broadcast_known_values {
+    pub(crate) fn contribute(
+        _source: &'static str,
+        _values: impl IntoIterator<Item = ghostex_gx_chat_core::screen_mask::KnownValue>,
+    ) {
+    }
+
+    pub(crate) fn values<'a>(
+        _texts: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<ghostex_gx_chat_core::screen_mask::KnownValue> {
+        Vec::new()
+    }
+}

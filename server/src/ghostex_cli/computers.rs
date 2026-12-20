@@ -48,7 +48,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     );
     if computers.is_empty() {
         println!(
-            "No computer is connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect one."
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one."
         );
         return Ok(());
     }
@@ -86,7 +86,7 @@ A live channel can read the session list and exchange a temporary diagnostic mes
 It never starts a model, writes to a chat or changes a connection.
 
 Names this computer and its server id (the start of its session refs), then lists the computers
-this one is connected to (Settings > Remote > Remote machines on either
+this one is connected to (Settings > Devices > Saved computers on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its
 Agent access switch is off.
@@ -97,10 +97,10 @@ your own terminal. You approve in Ghostex or on your phone, once for each comput
 other's agents in; when the Ghostex app you approve the first one in owns both computers, that one
 Approve links both ways. A terminal can't approve a link, so a computer with no owner yet (no
 Ghostex app enrolled, no phone paired) can't take one: add says so at once, before anything waits,
-and says to connect it from your other computer's Settings > Remote > Connect a Computer with its
+and says to connect it from your other computer's Settings > Devices > Connect a Computer with its
 code instead. The link stays up while both computers run gxserver. It gives no sign-in to either
 computer. ghostex computers remove <name> ends it on both, and so does removing the computer from
-either one's paired devices (Settings > Remote, or your phone). While a link still waits for your
+either one's paired devices (Settings > Devices, or your phone). While a link still waits for your
 approval, remove leaves it alone and says so; --force cancels it, and its code stops working.
 
   ghostex sessions --computer <name>                     Its sessions and projects (with ids)
@@ -250,7 +250,7 @@ pub(crate) fn pick_computer<'a>(
     match matches.as_slice() {
         [one] => Ok(Some(one)),
         [] => Err(CliError::Other(if computers.is_empty() {
-            "No computer is connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
         } else {
             format!(
                 "No connected computer is called \"{wanted}\". Connected: {}.",
@@ -298,12 +298,12 @@ fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
     }
     if super::server_links_cli::is_server_link(&computer.server_id) {
         return Err(CliError::Other(format!(
-            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or in Settings > Remote > Paired computers.",
+            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or in Settings > Devices > Paired computers.",
             name = computer.name
         )));
     }
     Err(CliError::Other(format!(
-        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on with the Agent access switch in {name}'s Edit dialog (Settings > Remote > Remote machines) on the computer that connected to the other.",
+        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on with the Agent access switch in {name}'s Edit dialog (Settings > Devices > Saved computers) on the computer that connected to the other.",
         name = computer.name
     )))
 }
@@ -697,7 +697,7 @@ mod tests {
             .to_string();
         assert!(error.contains("more than one"), "{error}");
         let error = pick_computer(&[], "omarchy", None).unwrap_err().to_string();
-        assert!(error.contains("Settings > Remote"), "{error}");
+        assert!(error.contains("Settings > Devices"), "{error}");
     }
 
     /// `findSessions` answers: Windows (S7a) has P7:G9, this computer (S9l) and Omarchy do not.

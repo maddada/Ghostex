@@ -16,7 +16,6 @@ use gpui::{
     Styled as _, Window, div, px, rgb,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
 
 /// What the form box `key` sends as it changes (`question_form.rs` `sync_form_inputs`).
 fn change_action(key: &str, text: &str) -> Option<Value> {
@@ -86,20 +85,14 @@ impl NativeChatView {
         if let Some((modal, input)) = drawn.filter(|_| !paths.is_empty()) {
             let current = input.read(cx).value().to_string();
             let others = self.form_others_text(&key, modal, cx);
-            let result = self.runtime.as_ref().and_then(|runtime| {
-                runtime.query(
-                    "insertAnswerAttachments",
-                    vec![
-                        json!(current),
-                        json!(paths),
-                        json!(original),
-                        json!(start),
-                        json!(end),
-                        json!(others),
-                    ],
-                    Duration::from_millis(500),
-                )
-            });
+            let result = super::clipboard::insert_answer_attachments(&[
+                json!(current),
+                json!(paths),
+                json!(original),
+                json!(start),
+                json!(end),
+                json!(others),
+            ]);
             match result.as_ref().and_then(|result| result["text"].as_str()) {
                 Some(text) => {
                     let units = result.as_ref().unwrap()["caret"].as_u64().unwrap_or(0);
@@ -153,11 +146,15 @@ impl NativeChatView {
         let p = ChatAppearance::current(&self.snapshot);
         for entry in self.inputs_mut(modal).values_mut() {
             let text = entry.input.read(cx).value().to_string();
-            if entry.reference_draft.as_deref() == Some(text.as_str()) {
+            let mask = composer_references::mask_key();
+            if entry.reference_draft.as_deref() == Some(text.as_str())
+                && entry.reference_mask == mask
+            {
                 continue;
             }
             entry.references = composer_references::parse_draft(&text);
             entry.reference_draft = Some(text);
+            entry.reference_mask = mask;
             let replacements = composer_references::replacements(&entry.references, &p, 13.5);
             entry.input.update(cx, |input, cx| {
                 input.set_inline_replacements(replacements, cx)

@@ -139,6 +139,18 @@ impl GhostexGpuiApp {
         height: Pixels,
         appearance: &crate::app::native_sidebar::appearance::SidebarAppearance,
     ) -> AnyElement {
+        // Broadcast mode covers the block's page until it is allowed: the page is not painted, so
+        // the frame's end hides it (app/broadcast_cover.rs).
+        let cover_key = crate::app::broadcast_cover::CoverKey::WebBlock(format!(
+            "{}/{}/{}/{}",
+            key.extension_id,
+            key.surface,
+            key.session.as_deref().unwrap_or_default(),
+            key.block_id
+        ));
+        if crate::app::broadcast_cover::broadcast_covers(&cover_key) {
+            return render_covered_web_block(cover_key, height, appearance);
+        }
         let page = self
             .extension_web_blocks
             .pages
@@ -252,7 +264,7 @@ impl GhostexGpuiApp {
                                     }),
                             ),
                     ),
-                    None => notice.child(error),
+                    None => notice.child(crate::app::screenshot_mode::masked_string(error)),
                 })
             })
             .into_any_element()
@@ -470,4 +482,47 @@ impl GhostexGpuiApp {
         }
         keys
     }
+}
+
+/// A web block's place while Broadcast mode covers its page: one line and Show.
+fn render_covered_web_block(
+    key: crate::app::broadcast_cover::CoverKey,
+    height: Pixels,
+    appearance: &crate::app::native_sidebar::appearance::SidebarAppearance,
+) -> AnyElement {
+    let scale = appearance.scale;
+    let element_id = {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        hasher.finish()
+    };
+    div()
+        .w_full()
+        .h(height)
+        .rounded(px(6.0 * scale))
+        .bg(appearance.foreground.opacity(0.04))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0 * scale))
+        .px(px(8.0 * scale))
+        .text_size(px(11.5 * scale))
+        .text_color(appearance.muted)
+        .child(ghostex_i18n::tr("Hidden while broadcasting"))
+        .child(
+            div()
+                .id(("extension-web-block-broadcast-show", element_id))
+                .cursor_pointer()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(appearance.foreground)
+                .underline()
+                .hover(|this| this.opacity(0.8))
+                .child(ghostex_i18n::tr("Show"))
+                .on_click(move |_, window, _| {
+                    crate::app::broadcast_cover::allow_broadcast_cover_key(key.clone());
+                    window.refresh();
+                }),
+        )
+        .into_any_element()
 }

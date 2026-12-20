@@ -451,9 +451,10 @@ impl NativeChatView {
         } else {
             Some(("titlebar/check.svg", p.success()))
         };
+        let disclosure_row = self.current_disclosure_row();
         let trigger = trigger
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx);
+                view.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx);
             }))
             .when(added + removed > 0, |this| {
                 this.child(counts(added, removed, &palette, s))
@@ -461,7 +462,8 @@ impl NativeChatView {
             .when_some(status_mark, |this, (path, color)| {
                 this.child(icon(path, 13.0 * s, color))
             });
-        let review_paths: Vec<String> = summary["paths"]
+        // Review all opens the files at their real paths; Broadcast mode masks only what is drawn.
+        let review_paths: Vec<String> = real_paths(summary)
             .as_array()
             .into_iter()
             .flatten()
@@ -521,6 +523,7 @@ impl NativeChatView {
                 2.0,
                 key.to_string(),
                 "Collapse edited files",
+                disclosure_row,
                 entry_rows,
                 cx,
             );
@@ -621,9 +624,12 @@ impl NativeChatView {
             .when(failed, |this| this.bg(p.error().opacity(0.06)))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.03)))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -705,6 +711,7 @@ impl NativeChatView {
             4.0,
             key.clone(),
             format!("Collapse {filename}"),
+            self.current_disclosure_row(),
             [framed],
             cx,
         );
@@ -759,7 +766,7 @@ impl NativeChatView {
         let share = summary["addShare"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         let changed =
             summary["added"].as_u64().unwrap_or(0) + summary["removed"].as_u64().unwrap_or(0);
-        let paths = summary["paths"].clone();
+        let paths = real_paths(summary).clone();
         let ratio_width = 90.0 * s;
         div()
             .flex()
@@ -878,9 +885,12 @@ impl NativeChatView {
             .border_color(palette.hairline)
             .chat_cursor_pointer()
             .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -954,6 +964,23 @@ impl NativeChatView {
     /// `review`, when given, adds Review all for those paths to the footer.
     #[allow(clippy::too_many_arguments)]
     fn file_change_diff(
+        &mut self,
+        key: &str,
+        file: &Value,
+        detail: &Value,
+        review: Option<Vec<String>>,
+        palette: &Palette,
+        border_top: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let diff =
+            self.file_change_diff_unscoped(key, file, detail, review, palette, border_top, p, cx);
+        self.detail_scope_row(key, diff, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn file_change_diff_unscoped(
         &mut self,
         key: &str,
         file: &Value,
@@ -1157,9 +1184,12 @@ impl NativeChatView {
                             text(file, "showAllLabel")
                         },
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_disclosure(&toggle_all, cx);
-                    })),
+                    .on_click({
+                        let disclosure_row = self.current_disclosure_row();
+                        cx.listener(move |view, _, _, cx| {
+                            view.toggle_disclosure(&toggle_all, disclosure_row, cx);
+                        })
+                    }),
                 )
             })
             .child(div().flex_1())
@@ -1217,4 +1247,13 @@ impl NativeChatView {
             });
         well.child(footer).into_any_element()
     }
+}
+
+/// A file card's `paths` as they are on disk: the real twin Broadcast mode keeps beside the masked
+/// list while it is on.
+fn real_paths(summary: &serde_json::Value) -> &serde_json::Value {
+    summary
+        .get("realPaths")
+        .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+        .unwrap_or(&summary["paths"])
 }

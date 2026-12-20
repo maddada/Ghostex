@@ -307,7 +307,9 @@ pub(crate) async fn send(
         "images": validated_images,
         "interrupt": interrupt,
     });
-    let timeout = if interrupt {
+    // Background compaction may first move the chat onto its summary, which restarts the agent as
+    // an interrupt can.
+    let timeout = if interrupt || super::driver_claude::background_compaction_enabled() {
         Duration::from_secs(45)
     } else {
         Duration::from_secs(20)
@@ -1395,6 +1397,21 @@ pub(crate) async fn switch_to_cli(
     if let Some(reason) = hub_refusal {
         return Err(DomainStateError::bad_request(reason));
     }
+    if let Some(channel) = crate::pi_chat_channel::live(project_id, session_id)
+        .filter(|channel| channel.agent.starts_with("acp:") && !channel.supports("switch_to_cli"))
+    {
+        /*
+        CDXC:SessionChat 2026-12-17 WHY:
+        A running Native host that does not offer the switch (an agent that runs only in Chat View, or a host started by an older Ghostex that is still running) used to fall through to the offline path and answer "The Native host is starting or reconnecting" while the chat worked fine (#1744). Say what is true instead, before the switching flag goes up, so no client shows a switch that never happened.
+        */
+        let family = channel.agent.trim_start_matches("acp:");
+        let message = if super::family_options::supports_terminal_switch(family) {
+            "This chat started before Ghostex was updated, so it can't switch to Terminal yet. Restart the chat, then try again.".to_string()
+        } else {
+            "This agent runs only in Chat View.".to_string()
+        };
+        return Err(DomainStateError::bad_request(message));
+    }
     super::pending_switch::cancel(project_id, session_id);
     let _switch_guard = session_switch_lock(project_id, session_id)
         .lock_owned()
@@ -2317,6 +2334,7 @@ struct PriorSwitchFields {
     acp_mode: Option<Value>,
     acp_family: Option<Value>,
     approval_level: Option<Value>,
+    approval_level_kept: Option<Value>,
     model_pin: Option<Value>,
 }
 
@@ -2525,6 +2543,9 @@ pub(crate) async fn execute_switch_to_acp(
             approval_level: runtime_settings
                 .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)
                 .cloned(),
+            approval_level_kept: runtime_settings
+                .get(super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
+                .cloned(),
             model_pin: runtime_settings
                 .get(crate::agent_model_pins::SESSION_PIN_KEY)
                 .cloned(),
@@ -2596,22 +2617,31 @@ pub(crate) async fn execute_switch_to_acp(
             );
         }
         let force_ask = crate::coordinators::is_read_only_thread(Some(&runtime_settings))
-            || crate::side_chats::parent_of(&session).is_some()
             || crate::agents::is_gbot_api_chat(Some(&runtime_settings));
         let has_stored_level = runtime_settings
             .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)
             .and_then(Value::as_str)
             .and_then(super::AcpApprovalLevel::parse)
             .is_some();
+        // Both levels below are kept at later starts instead of following the level settings
+        // (CDXC:NativeApprovals 2026-12-18 in `approval.rs` `saved_level_counts`).
         if force_ask || (!caller_is_user_device && !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(super::AcpApprovalLevel::Ask.as_str()),
             );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
+            );
         } else if let Some(level) = detected_terminal_level.filter(|_| !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(level.as_str()),
+            );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
             );
         }
         runtime_settings.insert(super::SESSION_NON_CLI_ACTIVE_KEY.to_string(), json!(true));
@@ -2683,6 +2713,11 @@ pub(crate) async fn execute_switch_to_acp(
                             &mut rs,
                             super::SESSION_ACP_APPROVAL_LEVEL_KEY,
                             prior.approval_level,
+                        );
+                        restore(
+                            &mut rs,
+                            super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+                            prior.approval_level_kept,
                         );
                         restore(
                             &mut rs,

@@ -66,6 +66,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionTitleGenerationModel", J::Str("")),
     ("sessionTitleGenerationEffort", J::Str("")),
     ("customSessionTitleGenerationCommand", J::Str("")),
+    ("backgroundModelAutoNameSessions", J::Bool(true)),
+    ("backgroundModelNameBoardItems", J::Bool(true)),
+    ("backgroundModelGbotMemory", J::Bool(true)),
+    ("backgroundModelCommitMessages", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -81,6 +85,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("webLinkOpenTarget", J::Str("internal-browser")),
     // CDXC:SessionLinks 2026-10-24 DECISION: User: "user can pick to open in embedded or external browser in settings (default to embedded)".
     ("sessionLinkOpenTarget", J::Str("embedded")),
+    // CDXC:SessionLinks 2026-12-17 DECISION: Watch pull requests automatically starts Off for everyone (user, Q1768: "Keep Off"), so Watch stays opt in per PR (Q5405) until someone turns this on.
+    ("autoWatchPullRequests", J::Str("off")),
     ("browserPagesInViewRow", J::Bool(false)),
     // CDXC:Browser 2026-11-16 WHY: reloading the open project's Browser tabs on launch came with the file:// tab restore (PR #624); it is an Advanced toggle, off by default, because web panes sleep until clicked so launch never loads a page nobody asked for (model/project_editor_shell.rs).
     ("reloadBrowserTabsOnStartup", J::Bool(false)),
@@ -101,8 +107,15 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // SEE-ALSO: server/src/work_mode/settings.rs (gxserver reads both), server/src/work_mode/presentation.rs (`work_display_title`, `offerCleanup`).
     ("titleSessionsByBranch", J::Bool(false)),
     ("offerCleanupWhenPrMerges", J::Bool(true)),
-    // CDXC:WorkMode 2026-11-20 SEE-ALSO: server/src/server/work_cleanup_threads.rs (the user decision, Q4286, and the rules a thread must pass); off by default, as the page the user picked from said ("a setting, Ask by default"): the banner asks until it is turned on.
+    // CDXC:WorkMode 2026-11-20 SEE-ALSO: server/src/server/work_cleanup_threads.rs (the user decision, Q4286, and the rules a thread must pass); off by default, as the page the user picked from said ("a setting, Ask by default"): the banner asks until it is turned on. Since 2026-12-16 it is Settings > Storage's Auto clean worktrees, same key and default (pages/storage.rs).
     ("cleanUpMergedThreads", J::Bool(false)),
+    // CDXC:Storage 2026-12-16 SEE-ALSO: the Storage extension's cleanups (pages/storage.rs; gxserver's passes in server/src/storage_extension). Everything that deletes is off by default; the low-space notice is on.
+    ("storageWorktreeIdleDays", J::Str("30")),
+    ("storageClearBuildOutput", J::Bool(false)),
+    ("storageBuildOutputIdleDays", J::Str("14")),
+    ("storageRemoveTestCopies", J::Bool(false)),
+    ("storageClearAgentTemp", J::Bool(false)),
+    ("storageLowSpaceWarning", J::Bool(true)),
     // CDXC:Navigation 2026-10-17 SEE-ALSO: these replace markdownFileOpenView, htmlFileOpenView and imageFileOpenTarget, which still decide until documentFileOpenTarget is saved (file_opening.rs).
     ("documentFileOpenTarget", J::Str("files")),
     // CDXC:SessionChat 2026-12-05 SEE-ALSO: HTML, SVG and PDF open in the browser by default for everyone, existing users included (the user's pick, server/src/project_docs/browser_link.rs); documentFileOpenTarget keeps Markdown and pictures.
@@ -231,6 +244,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("claudeWebHidden", J::Bool(true)),
     // CDXC:Extensions 2026-12-11 DECISION: Codex Web is off by default, like Claude (official_extensions.rs).
     ("codexWebHidden", J::Bool(true)),
+    // CDXC:Extensions 2026-12-13 DECISION: Hermes Web is off by default, like Claude (official_extensions.rs).
+    ("hermesWebHidden", J::Bool(true)),
     // CDXC:Extensions 2026-11-09 DECISION: Grok is off by default, like Claude (official_extensions.rs).
     ("grokWebHidden", J::Bool(true)),
     // CDXC:GrokBot 2026-11-19 DECISION: Grok Bot Integration is a built-in extension, on by default (official_extensions.rs).
@@ -245,12 +260,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
+    ("computerLoadWarningsEnabled", J::Bool(false)),
     ("debuggingHidden", J::Bool(false)),
     // CDXC:VoiceMode 2026-10-25 DECISION: the voice agent is a built-in extension, on by default (official_extensions.rs).
     ("voiceAgentHidden", J::Bool(false)),
     // CDXC:Chief 2026-11-24 DECISION: User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub is always on and cannot be turned off; `mainHubHidden` is retired and ignored (supersedes the 2026-11-08 and 2026-11-21 Main Hub switch decisions).
     // CDXC:Chief 2026-11-08 DECISION: User (Q1910): New Chat asks first, with a Don't ask again box that turns this off.
-    ("chiefConfirmNewChat", J::Bool(true)),
     // CDXC:Chief 2026-11-08 DECISION: User: the home row "should remain top of the space that it's a part of ... not show on top of all spaces like we have now (make this a setting, default off, 'Show on all spaces')".
     ("chiefShowOnAllSpaces", J::Bool(false)),
     // CDXC:Chief 2026-11-08 DECISION: User (Q1915): agents Ghostex starts in the home folder are kept out of secret folders (server/src/agents/home_secret_folders.rs). Paths start with ~/ or are absolute; a missing one costs nothing.
@@ -326,11 +341,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // New installs ship every Global Default empty so project resolution stays
     // byte-for-byte identical to the pre-feature behavior until a user fills one in.
     ("globalWorktreeCommand", J::Str("")),
+    ("globalWorktreesFolder", J::Str("")),
     ("globalBeadsDisplayKey", J::Str("")),
     ("globalBeadsDirectory", J::Str("")),
     ("globalDocsDirectory", J::Str("")),
     // Empty keeps Add Project opening at the home folder, as before the setting existed.
     ("defaultProjectsFolder", J::Str("")),
+    // Empty keeps No project chats starting in the home folder, as before the setting existed.
+    ("noProjectChatsFolder", J::Str("")),
     // CDXC:Git 2026-05-15-14:33:
     // Project-header git stats should hide the changed-file count by default and
     // show only added/removed line counts. Users can opt back into the file
@@ -346,6 +364,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ),
     ("completionSound", J::Str("two-tone-1")),
     ("needsYouSound", J::Str("same")),
+    // CDXC:Notifications 2026-12-19 DECISION:
+    // User: "allow setting the volume for the notification sounds in ghostex", "it needs to be like 30% by default and user can set it to whatever he wants". One volume for every sound Ghostex plays on the computer; people who never set it get 30% too. 100% is the file's own loudness, as it played before this setting.
+    ("notificationSoundVolume", J::Num(30.0)),
     // CDXC:Clipboard 2026-09-15 DECISION:
     // User: play the copy sound everywhere in the app when copying, but "make it disabled by default for now". This supersedes the earlier enabled default; this switch is the only gate the copy sound has.
     ("copySound", J::Bool(false)),
@@ -420,9 +441,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
     ("highlightPendingQuestions", J::Bool(false)),
     ("hideAccountEmails", J::Bool(false)),
-    // CDXC:ScreenshotMode 2026-11-20 DECISION in apps/desktop/src/app/screenshot_mode.rs: off by
-    // default, and in no Settings > Sync category, so it stays on this computer.
+    // CDXC:ScreenshotMode 2026-12-16 DECISION in apps/desktop/src/app/screenshot_mode.rs: Broadcast
+    // mode (the key keeps its first name), off by default and synced everywhere; the marker is ""
+    // unless Broadcast mode turned itself on, and then names what turned it on.
     ("screenshotMode", J::Bool(false)),
+    ("screenshotModeAuto", J::Str("")),
+    ("broadcastAutoOn", J::Bool(true)),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
     // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.
@@ -482,6 +506,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("resumeSessionsAfterRestart", J::Bool(false)),
     ("memoryGuardEnabled", J::Bool(true)),
     ("memoryGuardNotify", J::Bool(true)),
+    // CDXC:KeepAwake 2026-12-19 DECISION in apps/desktop/src/app/os_integration/keep_awake_always.rs: on for everyone.
+    ("keepAwakeAlways", J::Bool(true)),
+    ("keepAwakeScreenUnlocked", J::Bool(false)),
     ("keepAwakeActivateOnExternalDisplay", J::Bool(false)),
     ("keepAwakeActivateOnLaunch", J::Bool(false)),
     ("keepAwakeAllowDisplaySleep", J::Bool(false)),
@@ -581,6 +608,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("claude"),
             J::Str("grok"),
             J::Str("remote"),
+            J::Str("storage"),
+            J::Str("docs"),
             J::Str("usage"),
             J::Str("settings"),
         ]),
@@ -628,6 +657,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncSoundsAndNotifications", J::Bool(false)),
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
+    ("syncAutopilot", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
@@ -681,6 +711,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatEnterSends", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
+    // CDXC:AgentProviders 2026-12-17 SEE-ALSO: Background compaction, off by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
+    ("backgroundCompactionEnabled", J::Bool(false)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
@@ -709,6 +741,19 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:VoiceMode 2026-10-20 WHY:
     // xAI is the default provider: Grok Voice is billed per minute at a known price, and Grok dictation already needs the xAI key. Each provider keeps its own voice; the API keys are not settings (gxserver seals them, see server/src/voice_agent/keys.rs).
     ("voiceAgentProvider", J::Str("xai")),
+    // CDXC:Freefall 2026-12-15 SEE-ALSO: Freefall's settings (pages/freefall.rs; gxserver reads them in server/src/freefall/brain.rs). Off by default, on a Mac, Linux and Windows; it starts in Live (the user's Q1656) and acts in Background, so it never moves the real pointer until Allow Drive is on. The keys are not settings.
+    ("freefallEnabled", J::Bool(false)),
+    ("freefallStartIn", J::Str("live")),
+    ("freefallLiveModel", J::Str("gemini-live:gemini-4-live")),
+    (
+        "freefallModel",
+        J::Str("openrouter:google/gemini-3.1-flash-lite"),
+    ),
+    ("freefallCustomModel", J::Str("")),
+    ("freefallDecider", J::Str("openai:gpt-6-luna")),
+    ("freefallInputMode", J::Str("background")),
+    ("freefallAllowDrive", J::Bool(false)),
+    ("freefallTargetApp", J::Str("")),
     ("voiceAgentXaiVoice", J::Str("lux")),
     ("voiceAgentOpenaiVoice", J::Str("marin")),
     ("voiceAgentSpeed", J::Str("1")),
@@ -770,6 +815,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatQuietViewCoordinators", J::Bool(true)),
     // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
     ("coordinatorUseV2", J::Bool(false)),
+    ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
@@ -1236,6 +1282,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteTailscaleEnabled", J::Bool(true)),
     // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
     ("remoteScreenEnabled", J::Bool(false)),
+    ("remoteScreenSound", J::Bool(true)),
+    // CDXC:RemoteScreen 2026-12-18: big moves at up to 30 frames a second (server/src/remote_screen/gate.rs `Quality`).
+    ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

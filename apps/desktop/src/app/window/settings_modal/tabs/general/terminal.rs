@@ -278,7 +278,7 @@ fn terminal_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("terminal", g.power_visible) {
+    if !g.search.subsection_visible("terminal") {
         return None;
     }
     let s = "terminal";
@@ -592,10 +592,7 @@ fn behavior_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("terminalBehavior", g.power_visible)
-    {
+    if !g.search.subsection_visible("terminalBehavior") {
         return None;
     }
     let s = "terminalBehavior";
@@ -693,10 +690,7 @@ fn scrolling_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("terminalScrolling", g.power_visible)
-    {
+    if !g.search.subsection_visible("terminalScrolling") {
         return None;
     }
     let s = "terminalScrolling";

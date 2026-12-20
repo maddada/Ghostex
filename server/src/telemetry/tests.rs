@@ -260,7 +260,7 @@ fn opt_out_queues_nothing_and_opt_in_queues_the_event() {
 // closed tables, that must never reach PostHog.
 
 use super::settings_snapshot::{self as snapshot, AccountsReport, BoostsReport, SnapshotFacts};
-use super::taxonomy::{EVENT_BOOSTS_USED, EVENT_SETTINGS_SNAPSHOT};
+use super::taxonomy::{EVENT_BOOSTS_USED, EVENT_BOOST_USED, EVENT_SETTINGS_SNAPSHOT};
 
 #[test]
 fn snapshot_rejects_typed_values_unknown_labels_keys_and_plans() {
@@ -299,26 +299,131 @@ fn snapshot_rejects_typed_values_unknown_labels_keys_and_plans() {
 
 #[test]
 fn boosts_used_names_only_ghostex_boosts() {
-    for id in ["custom-1", "my-secret-boost"] {
-        let properties = [("boosts", PropertyValue::EnumList(vec![id]))];
+    for id in ["custom", "custom-1", "my-secret-boost"] {
+        let list_properties = [("boosts", PropertyValue::EnumList(vec![id]))];
         assert!(
-            taxonomy::validate(EVENT_BOOSTS_USED, &properties).is_err(),
-            "{id} must not be sendable"
+            taxonomy::validate(EVENT_BOOSTS_USED, &list_properties).is_err(),
+            "{id} must not be sendable on boosts.used"
+        );
+        let single_properties = [
+            ("boost", PropertyValue::Enum(id)),
+            ("category", PropertyValue::Enum("work")),
+        ];
+        assert!(
+            taxonomy::validate(EVENT_BOOST_USED, &single_properties).is_err(),
+            "{id} must not be sendable on boost.used"
         );
     }
-    let ghostex = [
-        (
-            "boosts",
-            PropertyValue::EnumList(vec!["live-page", "chart"]),
-        ),
-        (
-            "custom_boost_count",
-            PropertyValue::Enum(taxonomy::count_bucket(1)),
-        ),
+    // Custom category and custom_boost_count are rejected on usage events: custom Boosts are
+    // never tracked at all.
+    let custom_category = [
+        ("boost", PropertyValue::Enum("live-page")),
+        ("category", PropertyValue::Enum("custom")),
     ];
-    assert!(taxonomy::validate(EVENT_BOOSTS_USED, &ghostex).is_ok());
+    assert!(taxonomy::validate(EVENT_BOOST_USED, &custom_category).is_err());
+    let custom_count_bucket = [(
+        "custom_boost_count",
+        PropertyValue::Enum(taxonomy::count_bucket(1)),
+    )];
+    assert!(taxonomy::validate(EVENT_BOOSTS_USED, &custom_count_bucket).is_err());
     let raw_count = [("custom_boost_count", PropertyValue::Number(1.0))];
     assert!(taxonomy::validate(EVENT_BOOSTS_USED, &raw_count).is_err());
+
+    // Every built-in Ghostex Boost passes boost.used validation with its mapped category.
+    for boost in ghostex_gx_chat_core::extras::boosts::BOOSTS {
+        let category = super::capture::boost_category(boost.id)
+            .expect("every built-in Boost maps to a known telemetry category");
+        let single = [
+            ("agent", PropertyValue::Enum("claude")),
+            ("source", PropertyValue::Enum("chat")),
+            ("boost", PropertyValue::Enum(boost.id)),
+            ("category", PropertyValue::Enum(category)),
+        ];
+        assert!(
+            taxonomy::validate(EVENT_BOOST_USED, &single).is_ok(),
+            "built-in boost {} must validate",
+            boost.id
+        );
+    }
+    let ghostex = [(
+        "boosts",
+        PropertyValue::EnumList(vec!["live-page", "chart", "image-gen", "video-gen"]),
+    )];
+    assert!(taxonomy::validate(EVENT_BOOSTS_USED, &ghostex).is_ok());
+}
+
+#[test]
+fn custom_boosts_emit_no_usage_events_and_only_builtin_boosts_track() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+    std::fs::create_dir_all(&paths.app_state_dir).unwrap();
+    std::fs::write(
+        paths.app_state_dir.join("boosts.json"),
+        serde_json::to_string(&json!({
+            "on": true,
+            "custom": [{
+                "id": "custom-secret123",
+                "label": "My Private Workflow",
+                "icon": "sparkles",
+                "prompt": "Run my internal secret checklist"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let telemetry = super::queue::telemetry_for_test(paths.clone());
+    let now = SystemTime::now() - Duration::from_secs(60);
+    write_settings(&paths, json!({ "analyticsEnabled": true }), now);
+    let session = json!({ "agentId": "claude" });
+
+    // 1. A message with ONLY a user-created Boost expands normally for the agent, but queues
+    //    strictly 0 PostHog events (not even an anonymous or hashed one).
+    let custom_only = "[My Private Workflow](boost:custom-secret123) please review this";
+    let (built_in, expanded) = crate::boosts::expand_and_built_in(&paths, custom_only, custom_only);
+    assert!(expanded.contains("Run my internal secret checklist"));
+    assert!(built_in.is_empty());
+    let events = super::capture::boost_usage_events(&session, "chat", &built_in);
+    assert!(events.is_empty());
+    for (event, properties) in events {
+        telemetry.enqueue(event, &properties);
+    }
+    assert!(telemetry.queued_for_test().is_empty());
+
+    // 2. Even if a caller passes a custom ID directly to boost_usage_events, nothing is emitted.
+    assert!(
+        super::capture::boost_usage_events(&session, "chat", &["custom", "custom-secret123"])
+            .is_empty()
+    );
+
+    // 3. A message with BOTH a built-in Boost and a user-created Boost emits ONLY the built-in
+    //    Boost events and never mentions or counts the custom Boost.
+    let mixed = "[Image Gen](boost:image-gen) [My Private Workflow](boost:custom-secret123) go";
+    let (built_in, expanded) = crate::boosts::expand_and_built_in(&paths, mixed, mixed);
+    assert!(expanded.contains("Run my internal secret checklist"));
+    assert_eq!(built_in, vec!["image-gen"]);
+    for (event, properties) in super::capture::boost_usage_events(&session, "chat", &built_in) {
+        telemetry.enqueue(event, &properties);
+    }
+    let queued = telemetry.queued_for_test();
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[0].0, EVENT_BOOST_USED);
+    assert_eq!(queued[0].1["boost"], json!("image-gen"));
+    assert_eq!(queued[0].1["category"], json!("work"));
+    assert_eq!(queued[1].0, EVENT_BOOSTS_USED);
+    assert_eq!(queued[1].1["boosts"], json!(["image-gen"]));
+    let serialized = serde_json::to_string(&queued).unwrap();
+    for forbidden in [
+        "custom-secret123",
+        "My Private Workflow",
+        "custom_boost_count",
+        "\"custom\"",
+    ] {
+        assert!(
+            !serialized.contains(forbidden),
+            "custom boost data {forbidden} must never appear in usage events: {serialized}"
+        );
+    }
 }
 
 #[test]

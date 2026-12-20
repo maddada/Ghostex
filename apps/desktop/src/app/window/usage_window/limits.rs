@@ -265,7 +265,11 @@ impl UsageWindowRoot {
             crate::app::titlebar::account_usage::account_display_name(account).into();
         let machine = text(account, "titlebarMachine");
         let mut sub = crate::app::titlebar::account_usage::provider_label(provider).to_string();
-        let plan = text(account, "plan");
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the plan inventory found plans and usage bars still
+        // showing in Broadcast mode; an account's plan and how much it has used say who it is, so
+        // both are left out while it is on.
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        let plan = if broadcast { "" } else { text(account, "plan") };
         if !plan.is_empty() {
             sub = format!("{sub} · {plan}");
         }
@@ -297,7 +301,16 @@ impl UsageWindowRoot {
             )
             .child(div().flex_1())
             .child(label(sub, 11.5, p.muted).flex_shrink_0());
-        let body = if limits.limits.is_empty() {
+        let body = if broadcast {
+            div()
+                .mt(px(12.0))
+                .child(label(
+                    ghostex_i18n::tr("Usage is hidden while Broadcast mode is on.").to_string(),
+                    12.0,
+                    p.muted,
+                ))
+                .into_any_element()
+        } else if limits.limits.is_empty() {
             self.unread_limits(account, limits.try_again, p, cx)
         } else {
             v_flex()

@@ -1,0 +1,107 @@
+//! A Claude chat on the computer's own login (no saved account in Settings > Accounts) whose
+//! Claude reported a sign-in error: whether it is such a chat, and whether Claude on this computer
+//! reads signed in again.
+//!
+//! CDXC:AgentProviders 2026-12-15 WHY: GitHub #1629: a Claude chat on the computer's own login
+//! answered "Not logged in · Please run /login", and every message the user sent afterwards, a typed
+//! `/login` included, waited behind "account recovery", which never acts on a chat without a saved
+//! account, so the long prompt waited two days without a word. Such a chat's messages wait for the
+//! sign-in instead and say so (session_chat_queue_runtime/scheduler.rs), a typed `/login` reaches
+//! a Terminal-based Claude (session_chat_send/send_http.rs), and once Claude reads signed in again
+//! (the user ran `/login`, or signed in anywhere else on the computer) the old error stops holding
+//! the chat (session_chat_notice_progress.rs), so the waiting messages go out.
+//! SEE-ALSO: session_chat_account_sign_in.rs (the card's Sign in on such a chat types `/login`),
+//! agent_sign_in.rs (`read_signed_in`, the `claude auth status --json` read).
+
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+
+use crate::accounts::model::Provider;
+use crate::domain::DomainRepository;
+
+/// How long one `claude auth status` read is trusted; a stale one is read again in the background.
+const READ_FRESH_FOR: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct OwnLogin {
+    read_at: Option<Instant>,
+    signed_in: Option<bool>,
+    /// When a read first said signed in after none, or after one said signed out, in milliseconds.
+    signed_in_since: Option<i64>,
+    reading: bool,
+}
+
+static OWN_LOGIN: Mutex<OwnLogin> = Mutex::new(OwnLogin {
+    read_at: None,
+    signed_in: None,
+    signed_in_since: None,
+    reading: false,
+});
+
+/// Whether the session is a Claude chat with no saved account behind it (a plain `claude` on the
+/// computer's login, or a command with its own profile), the chats whose sign-in card offers
+/// Sign in rather than an account's Sign in again (session_chat_account_sign_in.rs).
+pub(crate) fn uses_own_claude_login(repository: &DomainRepository<'_>, session: &Value) -> bool {
+    let Some(project_id) = session["projectId"].as_str() else {
+        return false;
+    };
+    let Ok(Some(project)) = repository.get_project(project_id) else {
+        return false;
+    };
+    crate::accounts::launch::provider(&project, session) == Some(Provider::Claude)
+        && crate::session_chat_account_sign_in::session_account(
+            repository.db,
+            Provider::Claude,
+            session,
+        )
+        .is_none()
+}
+
+/// Since when Claude on this computer's own login reads signed in, in milliseconds, or `None`
+/// while it reads signed out or has not been read yet. Never waits on Claude: a stale reading is
+/// renewed on a thread of its own and the kept one is answered meanwhile.
+pub(crate) fn claude_signed_in_since() -> Option<i64> {
+    let mut book = OWN_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = book
+        .read_at
+        .is_none_or(|read_at| read_at.elapsed() >= READ_FRESH_FOR);
+    if stale && !book.reading {
+        book.reading = true;
+        std::thread::spawn(|| {
+            let signed_in =
+                crate::agent_sign_in::read_signed_in(&crate::resume_lookup::home_dir(), "claude");
+            let mut book = OWN_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+            book.reading = false;
+            book.read_at = Some(Instant::now());
+            match signed_in {
+                Some(true) => {
+                    if book.signed_in != Some(true) {
+                        book.signed_in_since = Some(chrono::Utc::now().timestamp_millis());
+                    }
+                }
+                Some(false) => book.signed_in_since = None,
+                // Unreadable keeps what the last read said.
+                None => return,
+            }
+            book.signed_in = signed_in;
+        });
+    }
+    book.signed_in
+        .filter(|signed_in| *signed_in)
+        .and(book.signed_in_since)
+}
+
+/// Whether the session's Claude runs on the computer's default login, the one
+/// [`claude_signed_in_since`] reads: no saved account, and no command of its own that points
+/// Claude at another profile.
+pub(crate) fn runs_default_claude_login(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+) -> bool {
+    uses_own_claude_login(repository, session)
+        && !crate::accounts::launch::session_uses_own_login(Provider::Claude, session)
+}

@@ -593,14 +593,16 @@ impl Render for CollabSharePanel {
         let measured = div().w(px(SHARE_POPOVER_WIDTH)).child(popover).on_prepaint(
             move |bounds, window, cx| {
                 let height = bounds.size.height.as_f32().clamp(80.0, MAX_HEIGHT);
+                let reveal_app = main_app.clone();
                 super::popup_frame::fit_popup_window_to_content(
                     height,
                     ready,
                     &hold,
+                    &main_app,
                     window,
                     cx,
                     move |cx| {
-                        let _ = main_app.update(cx, |app, cx| {
+                        let _ = reveal_app.update(cx, |app, cx| {
                             app.reveal_titlebar_popup(GpuiTitlebarPopupKind::CollabShare, cx)
                         });
                     },

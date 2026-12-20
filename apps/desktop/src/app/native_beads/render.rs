@@ -546,12 +546,11 @@ impl Render for BeadsView {
                 .pt(px(14.0))
                 .children(empty)
                 .when(self.load_error.is_some(), |this| {
-                    this.child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(p.muted)
-                            .child(self.load_error.clone().unwrap_or_default()),
-                    )
+                    this.child(div().text_size(px(13.0)).text_color(p.muted).child(
+                        crate::app::screenshot_mode::masked_string(
+                            self.load_error.clone().unwrap_or_default(),
+                        ),
+                    ))
                 })
                 .into_any_element()
         } else if tree_layout {

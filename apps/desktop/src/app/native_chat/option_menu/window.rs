@@ -137,6 +137,10 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) armed: Option<(usize, web_time::Instant)>,
     /// The (i)'s modes card is open beside this menu (`hover_switch_modes`).
     pub(super) switch_modes_open: bool,
+    /// The row whose hint card is open beside this menu, and the wait before one opens
+    /// (row_hints.rs).
+    pub(super) row_hint: Option<usize>,
+    pub(super) row_hint_wait: Option<(usize, gpui::Task<()>)>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -658,17 +662,25 @@ impl ChatOptionMenu {
                 return;
             }
         };
-        let height = px((metrics.chrome()
+        let preferred_height = px((metrics.chrome()
             + heights.iter().sum::<f32>()
             + metrics.gap * (rows.len().saturating_sub(1)) as f32)
-            * scale)
-        .min(available.size.height - px(24.0 * scale));
+            * scale);
+        let height = preferred_height.min(available.size.height - px(24.0 * scale));
         let margin = px(12.0 * scale);
         // A composer menu that opens upward keeps to the room above its trigger, so a tall one
         // (the Approvals menu with a long command) scrolls inside instead of dropping over the
         // chat box and its pills. Only when that room is too small does it open below.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + margin);
-        let height = if side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale) {
+        // A model picker needs room for its fixed rows plus at least one model. If the
+        // space above the composer is smaller, use the same placement as other short panes.
+        let min_room = if rows.first().is_some_and(|row| row["modelMenu"].is_object()) {
+            (preferred_height - px(super::model_menu::LIST_SHRINK * scale))
+                .max(px(MIN_ROOM_ABOVE * scale))
+        } else {
+            px(MIN_ROOM_ABOVE * scale)
+        };
+        let height = if side.is_some() && room_above >= min_room {
             height.min(room_above)
         } else {
             height
@@ -983,6 +995,8 @@ impl ChatOptionMenu {
                                 opens_animated: fade_in,
                                 armed: None,
                                 switch_modes_open: false,
+                                row_hint: None,
+                                row_hint_wait: None,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,

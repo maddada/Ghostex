@@ -279,9 +279,10 @@ impl CefSurface {
             }));
         }
         {
-            // Windows: the page taking focus is the click in it that GPUI never sees, which closes
-            // the popups drawn in this window (popup_dismissal::PagePointerPress). Only Windows
-            // calls this (`receive_native_page_focus`).
+            // Windows: a left press in the page or the page taking focus is the click in it that
+            // GPUI never sees, which closes the popups drawn in this window
+            // (popup_dismissal::PagePointerPress). Only Windows calls this
+            // (`receive_native_page_press`, `receive_native_page_focus`).
             let surface = cx.entity().downgrade();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
@@ -1205,6 +1206,21 @@ impl CefElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // A page on screen arms the check that pages draw at all this way here (CDXC:CefRuntime
+        // 2026-12-17 in cef/windowless_pages.rs).
+        // Only these app pages count: a chat extension slot's frames say nothing about them.
+        let view = self.browser.offscreen_view();
+        if view.frames().drew_page() {
+            crate::cef::note_windowless_frame();
+        }
+        if bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+            let view = view.clone();
+            crate::cef::arm_blank_page_watchdog(
+                cx,
+                move || view.frames().drew_page(),
+                crate::app::windowless_switch_back::web_pages_stayed_blank,
+            );
+        }
         // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
         // Elsewhere the page takes the work area card's inner corners where it meets them
         // (element/work_area_frame.rs).
@@ -1346,7 +1362,6 @@ impl Element for CefElement {
             self.browser.set_visible(true);
             return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
         }
-        crate::app::element::page_cover::begin_frame(window);
         let parent = self.parent.read(cx);
         if !parent.visible {
             self.browser.set_visible(false);

@@ -254,6 +254,19 @@ fn codex_paths(folders: &[String]) -> Vec<String> {
     paths
 }
 
+/// The real path of everything on the list that exists now.
+pub(crate) fn home_secret_paths() -> Vec<std::path::PathBuf> {
+    let home = crate::accounts::launch::home().ok();
+    codex_paths(&home_secret_folders())
+        .iter()
+        .filter_map(|path| match path.strip_prefix("~/") {
+            Some(rest) => Some(home.as_ref()?.join(rest)),
+            None => Some(std::path::PathBuf::from(path)),
+        })
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
 /// `folders` as the paths a Codex permission profile denies: [`codex_paths`], and on Linux only
 /// the ones that exist, each by its real path.
 ///
@@ -329,6 +342,12 @@ fn expand_star(pattern: &str) -> Vec<String> {
         },
         None => (None, pattern.to_string()),
     };
+    // `C:\…` starts with its drive, everything else that isn't in the home folder with `/`.
+    let root = if rest.as_bytes().get(1) == Some(&b':') {
+        ""
+    } else {
+        "/"
+    };
     let mut found = vec![String::new()];
     for segment in rest
         .split(['/', '\\'])
@@ -339,7 +358,7 @@ fn expand_star(pattern: &str) -> Vec<String> {
             if segment.contains('*') {
                 let base = match &home {
                     Some(home) => home.join(prefix),
-                    None => std::path::PathBuf::from(format!("/{prefix}")),
+                    None => std::path::PathBuf::from(format!("{root}{prefix}/")),
                 };
                 for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
@@ -358,7 +377,7 @@ fn expand_star(pattern: &str) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(|path| match home {
             Some(_) => format!("~/{path}"),
-            None => format!("/{path}"),
+            None => format!("{root}{path}"),
         })
         .collect()
 }

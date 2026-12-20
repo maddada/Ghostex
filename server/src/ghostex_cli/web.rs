@@ -68,6 +68,8 @@ pub fn web_command(args: &[String]) -> CliResult<()> {
     }
     config.web.dist_dir = Some(dist_dir.canonicalize()?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(8)
         .enable_all()
         .build()?;
     runtime.block_on(serve(config, port, open_browser))

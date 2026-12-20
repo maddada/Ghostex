@@ -351,7 +351,8 @@ impl GhostexGpuiApp {
             .and_then(|key| self.session_popup_shell_session(key))
             .and_then(|id| self.agents_workspace.session(id))
             .and_then(|session| session.agent_icon);
-        window.set_window_title(&title);
+        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
         // The selected session's Work panel, from the popup's own header.
         let work = active
             .as_ref()
@@ -588,6 +589,7 @@ impl GhostexGpuiApp {
         button: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let heading = crate::app::screenshot_mode::masked_string(heading);
         let ink = chrome_ink();
         let row = row_id.to_string();
         div()
@@ -795,7 +797,9 @@ impl GhostexGpuiApp {
             .map(SessionKey::to_sidebar_session_id)
             .unwrap_or_default();
         let back_row = row_id;
-        let title = self.agents_workspace_tab_display_title(session_id);
+        let title = crate::app::screenshot_mode::masked_string(
+            self.agents_workspace_tab_display_title(session_id),
+        );
         div()
             .id(format!("session-popup-placeholder-{}", session_id.0))
             .flex_1()
@@ -906,7 +910,7 @@ impl GhostexGpuiApp {
                     ),
                 )
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -944,5 +948,5 @@ fn header_button(
         .when(active, |button| button.bg(titlebar_button_hover_color()))
         .hover(|button| button.bg(titlebar_button_hover_color()))
         .child(titlebar_svg_icon(icon, 14.0, color))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(tooltip).build(window, cx))
 }

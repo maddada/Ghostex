@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, SystemTime},
 };
@@ -70,7 +70,7 @@ impl FileStamp {
 
 struct CachedSettings {
     stamp: FileStamp,
-    value: Value,
+    value: Arc<Value>,
 }
 
 static SETTINGS_CACHE: OnceLock<Mutex<Option<CachedSettings>>> = OnceLock::new();
@@ -84,19 +84,23 @@ pub(crate) fn shared_settings_path(paths: &GxserverPaths) -> std::path::PathBuf 
     paths.app_config_dir.join(SETTINGS_FILE_NAME)
 }
 
+/// The settings as a shared JSON object (`Arc<Value>`), avoiding cloning the whole settings map on
+/// hot read paths like `readSessionChat`.
+pub(crate) fn read_shared_settings_arc(paths: &GxserverPaths) -> Option<Arc<Value>> {
+    read_checked_arc(&paths.app_config_dir, || paths.clone()).unwrap_or(None)
+}
+
 /// The settings as a JSON object. `None` means nothing is configured, which callers read as their
 /// shipped defaults: no settings file, or the system refused the read (logged once per process).
 pub(crate) fn read_shared_settings(paths: &GxserverPaths) -> Option<Value> {
-    read(&paths.app_config_dir, || paths.clone())
+    read_shared_settings_arc(paths).map(|value| (*value).clone())
 }
 
 /// [`read_shared_settings`] for a caller that holds only the config folder.
 pub(crate) fn read_shared_settings_in(app_config_dir: &Path) -> Option<Value> {
-    read(app_config_dir, || get_gxserver_paths(None))
-}
-
-fn read(app_config_dir: &Path, log_paths: impl FnOnce() -> GxserverPaths) -> Option<Value> {
-    read_checked(app_config_dir, log_paths).unwrap_or(None)
+    read_checked_arc(app_config_dir, || get_gxserver_paths(None))
+        .unwrap_or(None)
+        .map(|value| (*value).clone())
 }
 
 /// [`read_shared_settings`] that tells a refused read (`Err`) from a missing file (`Ok(None)`),
@@ -104,22 +108,25 @@ fn read(app_config_dir: &Path, log_paths: impl FnOnce() -> GxserverPaths) -> Opt
 pub(crate) fn read_shared_settings_checked(
     paths: &GxserverPaths,
 ) -> Result<Option<Value>, std::io::Error> {
-    read_checked(&paths.app_config_dir, || paths.clone())
+    read_checked_arc(&paths.app_config_dir, || paths.clone())
+        .map(|maybe| maybe.map(|value| (*value).clone()))
 }
 
-fn read_checked(
+fn read_checked_arc(
     app_config_dir: &Path,
     log_paths: impl FnOnce() -> GxserverPaths,
-) -> Result<Option<Value>, std::io::Error> {
+) -> Result<Option<Arc<Value>>, std::io::Error> {
     let path = app_config_dir.join(SETTINGS_FILE_NAME);
-    let stamp_before = std::fs::metadata(&path)
-        .ok()
-        .map(|metadata| FileStamp::from_metadata(path.clone(), &metadata));
+    let stamp_before = match std::fs::metadata(&path) {
+        Ok(metadata) => Some(FileStamp::from_metadata(path.clone(), &metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => None,
+    };
     if let Some(stamp) = stamp_before.as_ref().filter(|s| s.is_safe_to_reuse()) {
         if let Ok(guard) = settings_cache().lock() {
             if let Some(cached) = guard.as_ref() {
                 if &cached.stamp == stamp {
-                    return Ok(Some(cached.value.clone()));
+                    return Ok(Some(Arc::clone(&cached.value)));
                 }
             }
         }
@@ -142,7 +149,7 @@ fn read_checked(
                 ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
                 // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
                 ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
-                Value::Object(object)
+                Arc::new(Value::Object(object))
             });
             if read.problems.is_empty() {
                 if let (Some(value), Some(stamp_before)) = (value.as_ref(), stamp_before) {
@@ -153,7 +160,7 @@ fn read_checked(
                         if let Ok(mut guard) = settings_cache().lock() {
                             *guard = Some(CachedSettings {
                                 stamp: stamp_before,
-                                value: value.clone(),
+                                value: Arc::clone(value),
                             });
                         }
                     }

@@ -189,7 +189,7 @@ pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
     },
     DefaultSidebarAgent {
         agent_id: "rovodev",
-        command: "acli rovodev run",
+        command: "rovo run",
         hidden_by_default: true,
         icon: "rovo-dev",
         name: "Rovo Dev",

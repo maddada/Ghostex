@@ -742,7 +742,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.1)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(svg().path(icon).size(px(13.0 * s)).text_color(p.card_muted))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -907,7 +907,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()

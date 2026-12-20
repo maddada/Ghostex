@@ -533,6 +533,24 @@ fn zmx_process_identity_parser_keeps_omp_terminal_name() {
 }
 
 #[test]
+fn zmx_process_identity_parser_recognizes_the_rovo_cli_binary() {
+    // `rovo run` typed into the session's shell runs as the binary the `rovo` launchers exec.
+    let session_name = "S90-P3lv0-G0r0v".to_string();
+    let identities = parse_zmx_session_process_identities(
+        r#"
+100     1 ttys006 /bundle/zmx run S90-P3lv0-G0r0v -d --initial-command /bin/zsh -li
+101   100 ttys006 /bin/zsh -li
+102   101 ttys006 /Users/person/.local/share/rovo/generations/rovo-202612.17.1-4a60199bbddf/atlassian_cli_rovodev run
+"#
+        .trim(),
+        std::slice::from_ref(&session_name),
+        &format!("  name={session_name}\tpid=100\tclients=1\tcreated=1781219985\tstart_dir=/repo"),
+    );
+    let identity = identities.get(&session_name).expect("identity");
+    assert_eq!(identity.agent_id.as_deref(), Some("rovodev"));
+}
+
+#[test]
 fn omp_terminal_record_resolves_exact_transcript_identity() {
     let temp = tempfile::tempdir().expect("tempdir");
     let agent_dir = temp.path().join(".omp").join("agent");

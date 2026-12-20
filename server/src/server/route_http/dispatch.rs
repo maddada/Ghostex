@@ -296,6 +296,23 @@ async fn route_http_unboxed(
         .await;
     }
 
+    // Authenticated binary GET `/api/media/file/<id>[?thumb=1]` for Media Gen images & videos.
+    if method == Method::GET && path.starts_with(crate::media::MEDIA_FILE_ROUTE_PREFIX) {
+        let authorized = is_authorized_headers(&parts.headers, &state.auth_token)
+            || bearer_token(&parts.headers).is_some_and(|token| {
+                state.security.session_tokens.resolve(token).is_some()
+                    || state.device_api_tokens.entry_for(token).is_some()
+            });
+        if !authorized {
+            return routed_json(
+                Some(crate::media::MEDIA_FILE_ROUTE_PREFIX.to_string()),
+                StatusCode::UNAUTHORIZED,
+                rpc_error("unauthorized", "Authorization required.", Some(request_id)),
+            );
+        }
+        return crate::media::serve_media_file(state.clone(), &path, parts.uri.query()).await;
+    }
+
     let endpoint = endpoint_for(&path);
 
     /*
@@ -418,7 +435,7 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."
+                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
                 ),
                 request_id,
             );
@@ -584,9 +601,56 @@ async fn route_http_unboxed(
         json!({})
     };
     let mut body_json = body_json;
+    // CDXC:Coordinators 2026-12-13 FIX: a connected computer can relay ordinary workers.
+    // Require the sending relay's own user mark for management, never a body flag.
+    if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove("allowWakeRetired");
+    }
+    let op = body_json
+        .pointer("/params/op")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let manages = match endpoint.path.as_str() {
+        "/api/roleAddresses" => !matches!(op, "resolve" | "list" | ""),
+        "/api/roleHandoff" | "/api/cleanup" | "/api/cleanupGrants" => true,
+        "/api/importCoordinatorWork" => ["carryNotes", "carryNotesRef", "handoffId"]
+            .iter()
+            .any(|key| body_json["params"].get(key).is_some()),
+        _ => false,
+    };
+    if manages {
+        if let Principal::Peer { server_id, .. } = &caller {
+            if !crate::connected_computers::owner_issued(server_id)
+                || parts
+                    .headers
+                    .get(crate::coordinators::RELAYED_MANAGEMENT_HEADER)
+                    .is_none_or(|v| v.as_bytes() != b"1")
+            {
+                return crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Run this from your own device on a connected computer.".into(),
+                    request_id,
+                );
+            }
+        }
+        if matches!(caller, Principal::LocalAgent) && !caller.is_users_own_caller() {
+            return crate::connected_computers::peer_refusal(
+                "forbidden",
+                "Use the chat's own credentials.".into(),
+                request_id,
+            );
+        }
+    }
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
     drop_unrelayed_card_answer(&caller, &parts.headers, &mut body_json);
     crate::machine_extensions::mark_relayed_from_user(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
+    crate::coordinators::mark_relayed_rename_authority(
         &caller,
         &endpoint.path,
         &parts.headers,
@@ -866,6 +930,14 @@ async fn route_http_unboxed(
         Ok(response) => return response,
         Err(request) => request,
     };
+    let request = match route_ghostex_tools_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_media_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
     let request = match route_secrets_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
@@ -906,6 +978,7 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
     match path {
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
         crate::coordinators::RENAME_THREAD_ENDPOINT
+        | crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT
         | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => &["coordinatorProjectId"],
         crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT => {
             &["coordinatorProjectId", "previousCoordinatorProjectId"]

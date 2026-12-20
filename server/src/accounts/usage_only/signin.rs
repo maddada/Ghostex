@@ -124,16 +124,23 @@ pub(crate) fn start(
     let paths = paths.clone();
     std::thread::spawn(move || {
         let progress = Progress { job: job.clone() };
+        let mut first_reading = None;
         let result = match provider {
             UsageProvider::Cursor => super::cursor::sign_in(&progress),
             UsageProvider::Copilot => super::copilot::sign_in(&progress),
             UsageProvider::Antigravity => super::antigravity::sign_in(&paths, &progress),
-            UsageProvider::Grok => super::grok::sign_in(&progress),
+            UsageProvider::Grok => super::grok::sign_in(&progress).map(|(account, reading)| {
+                first_reading = Some(reading);
+                account
+            }),
             UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
         .and_then(|signed_in| save(&paths, provider, account_id, signed_in))
         .inspect(|id| {
-            if provider == UsageProvider::Antigravity {
+            if let Some(reading) = first_reading {
+                // Show the verified quota immediately without launching Grok again.
+                super::keep_reading(id, reading);
+            } else if provider == UsageProvider::Antigravity {
                 super::antigravity::keep_first_reading(id);
             }
         });
@@ -172,7 +179,8 @@ fn save(
     if let Some(again) = again {
         if again != id {
             return Err(Failure::Unavailable(
-                "That's a different account. Sign in to this one, or use Add account.".into(),
+                "That's a different account. Sign in to this one, or remove it and add the other."
+                    .into(),
             ));
         }
     }
@@ -185,6 +193,8 @@ fn save(
                 if follow_name {
                     account.name = super::antigravity::display_name("", &account.email);
                 }
+            } else if provider == UsageProvider::Grok {
+                super::grok::sync_identity(account, &signed_in.name, &signed_in.email);
             } else if !signed_in.email.is_empty() {
                 account.email = signed_in.email;
             }

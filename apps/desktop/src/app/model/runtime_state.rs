@@ -65,6 +65,9 @@ pub(crate) struct GpuiRemoteGxserverCapabilities {
     /// The daemon has Remote screen's calls (`remoteScreen`); whether it is turned on there is
     /// its `/api/remoteScreenStatus` (app/remote_screen_state.rs).
     pub(crate) remote_screen: bool,
+    /// The daemon lets you turn its Remote screen on or off from here (`remoteScreenSwitch`,
+    /// server/src/remote_screen/switch.rs), so its card offers Turn on while it is off there.
+    pub(crate) remote_screen_switch: bool,
     /// The `protocolVersion` the daemon answers health with, `None` when it does not say.
     pub(crate) protocol_version: Option<u64>,
     /// The running daemon (server id, process id and start time), `None` when the answer does not
@@ -89,6 +92,9 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     pub(crate) capabilities: GpuiRemoteGxserverCapabilities,
     pub(crate) code_server_component_platform: Option<String>,
     pub(crate) execution_target: GpuiRemoteExecutionTarget,
+    /// Unique monotonic id for this connection instance across all workspace windows, used to
+    /// track connected-computer holders independently of `local_port`.
+    pub(crate) holder_id: u64,
     pub(crate) local_port: u16,
     pub(crate) presentation_stream_cancel: Option<Arc<AtomicBool>>,
     pub(crate) presentation_stream_generation: Option<u64>,
@@ -109,6 +115,9 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     /// The way back for the machine's agents to reach this computer (helpers/remote/reverse_tunnel.rs),
     /// opened after connecting (remote_conn/connected_computers.rs).
     pub(crate) reverse_tunnel: Option<crate::app::helpers::GpuiRemoteReverseTunnel>,
+    /// Process-wide reservation of `local_port`, kept after `child`/`forward` so drop releases the
+    /// port only after the tunnel listener is gone.
+    pub(crate) port_guard: Option<crate::app::helpers::GpuiRemoteTunnelPortGuard>,
 }
 
 impl GpuiRemoteGxserverConnection {
@@ -127,6 +136,7 @@ impl GpuiRemoteGxserverConnection {
         if let Some(cancel) = self.presentation_stream_cancel.as_ref() {
             cancel.store(true, Ordering::SeqCst);
         }
+        crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
@@ -137,6 +147,9 @@ impl GpuiRemoteGxserverConnection {
         if let Some(mut reverse) = self.reverse_tunnel.take() {
             reverse.terminate();
         }
+        // Release the port reservation only after ssh has exited and any shared forward was
+        // cancelled, so no other window can claim this port before it is actually free.
+        self.port_guard = None;
     }
 }
 

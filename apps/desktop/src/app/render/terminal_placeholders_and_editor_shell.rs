@@ -195,7 +195,7 @@ impl GhostexGpuiApp {
                             .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(workspace_terminal_placeholder_session_color())
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
                     .child(
                         div()

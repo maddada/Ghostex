@@ -21,7 +21,7 @@ USAGE
   status lists every agent CLI Ghostex knows (installed version, latest version,
   path), or one agent in detail with its install methods. install uses the
   official installer by default (PowerShell on Windows); --method picks another
-  listed method such as npm, brew, winget, or mise. update uses the method that
+  listed method such as npm, brew or winget. update uses the method that
   installed the CLI, or the CLI's own updater (such as copilot update) when
   Ghostex cannot tell. Both wait and print the installer's output unless --no-wait.
   On Linux, update of a CLI the system's package manager installed (pacman, apt,
@@ -241,6 +241,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 const GREEN: &str = "\x1b[32m";
 const RED: &str = "\x1b[31m";
 const DIM: &str = "\x1b[2m";
+const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
 /// Runs an agent update that needs the password in this terminal: gxserver gives the steps (read
@@ -291,6 +292,7 @@ fn password_update(
                 step["shown"].as_str().unwrap_or_default()
             );
         }
+        print_password_hint(&argv_of(&started["validate"]));
         let code = run_program(&argv_of(&started["validate"]), None);
         if code != 0 {
             let ended = request(json!({
@@ -422,6 +424,7 @@ fn switch_install(
             "{DIM}${RESET} {}",
             remove["shown"].as_str().unwrap_or_default()
         );
+        print_password_hint(&argv_of(&started["validate"]));
         let code = run_program(&argv_of(&started["validate"]), None);
         if code != 0 {
             let ended = request(json!({
@@ -469,6 +472,26 @@ fn argv_of(value: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect()
+}
+
+/// Said right before sudo asks: many people don't know a Linux password stays hidden as it is typed.
+/// Nothing is said when sudo still remembers the password and won't ask.
+fn print_password_hint(validate: &[String]) {
+    let remembered = validate.first().is_some_and(|sudo| {
+        std::process::Command::new(sudo)
+            .args(["-n", "-v"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    if remembered {
+        return;
+    }
+    println!(
+        "{BOLD}Type your computer password below and press Enter.{RESET} {DIM}Nothing shows while you type; that's normal.{RESET}"
+    );
 }
 
 /// "Press Enter to try again."; `false` when the input ended.

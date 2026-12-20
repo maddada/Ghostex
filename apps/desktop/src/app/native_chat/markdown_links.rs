@@ -79,6 +79,11 @@ impl PresentationsCache {
         self.entries.insert(key, built.clone());
         built
     }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 #[derive(Deserialize)]

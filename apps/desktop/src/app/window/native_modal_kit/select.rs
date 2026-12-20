@@ -196,7 +196,10 @@ pub(crate) fn modal_select_trigger<V: 'static>(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .when(value.is_none(), |this| this.text_color(hsla(p.muted)))
-                .child(value.unwrap_or_else(|| placeholder.to_string())),
+                .child(match value {
+                    Some(value) => crate::app::screenshot_mode::masked_string(value),
+                    None => placeholder.to_string(),
+                }),
         )
         .child(
             div()
@@ -303,7 +306,9 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(tr_text(item.label.clone())),
+                        .child(crate::app::screenshot_mode::masked_string(tr_text(
+                            item.label.clone(),
+                        ))),
                 )
                 .when_some(item.suffix.clone(), |this, suffix| {
                     this.child(
@@ -311,7 +316,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                             .flex_shrink_0()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child(suffix),
+                            .child(crate::app::screenshot_mode::masked_string(suffix)),
                     )
                 })
         });
@@ -446,7 +451,9 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(tr_text(item.label.clone())),
+                    .child(crate::app::screenshot_mode::masked_string(tr_text(
+                        item.label.clone(),
+                    ))),
             )
             .when_some(item.suffix.clone(), |this, suffix| {
                 this.child(
@@ -454,7 +461,7 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                         .flex_shrink_0()
                         .text_size(px(12.0))
                         .text_color(hsla(p.muted))
-                        .child(suffix),
+                        .child(crate::app::screenshot_mode::masked_string(suffix)),
                 )
             })
     });
@@ -673,13 +680,9 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
                         on_choose(this, index, window, cx);
                     }))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(row.label.clone()),
-            )
+            .child(div().flex_1().min_w_0().overflow_hidden().child(
+                crate::app::screenshot_mode::masked_string(row.label.clone()),
+            ))
     });
     // CDXC:Theming 2026-11-20: under glass the popup is the dialog's theme colour lifted
     // (`lifted_menu_fill`), never the near-black theme chrome; the filter composites over it.

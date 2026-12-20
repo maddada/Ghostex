@@ -123,6 +123,7 @@ fn policy_approval(
         replaced_by: None,
         decided_by_kind: Some("policy".to_string()),
         decided_understanding: Vec::new(),
+        pin: action.pin.clone(),
     }
 }
 

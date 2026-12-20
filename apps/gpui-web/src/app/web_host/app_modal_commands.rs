@@ -35,9 +35,18 @@ impl GhostexGpuiApp {
         };
         let text = |key: &str| command.get(key).and_then(Value::as_str).map(str::to_string);
         match command_type.as_str() {
+            "reviewRemoteRemoval" => {
+                if let Some(id) = command.get("machineId").and_then(serde_json::Value::as_str) {
+                    self.review_remote_removal(id, cx);
+                }
+            }
             "openRemoteGraph" => {
-                self.close_app_modal_from_bridge(cx);
-                self.open_remote_graph(cx);
+                let request =
+                    crate::app::window::settings_modal::SettingsOpenRequest::from_open_message(
+                        "settings",
+                        &serde_json::Value::Object(command.clone()),
+                    );
+                self.route_remote(request, cx);
             }
             "focusSession" => {
                 let Some(session_id) = text("sessionId") else {

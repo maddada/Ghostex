@@ -98,6 +98,7 @@ pub(crate) fn create_agent_session_params_for_project(
     // client-supplied `runtimeSettings` (so a caller cannot override `acceptAllMode: "disabled"`).
     runtime_settings.remove(crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY);
     runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
+    runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
     // Autopilot's supervisor starts without asking; the mark is read once and never kept, so a
     // copy of the session starts as its agent's setting says.
     let supervisor_launch = runtime_settings
@@ -219,12 +220,16 @@ pub(crate) fn create_agent_session_params_for_project(
             json!(true),
         );
     }
-    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs); only
-    // that param sets the marker, so a copy of a thread is the user's own session. A lead's
-    // session gets its own marker from its link, never from a create (lead_links `link`), so a
-    // copy of one starts without it.
+    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs), and
+    // `ghostex lead start` / `agents create --lead --worktree|--computer` marks a lead worker via
+    // the top-level param so worktree and remote creates start lean on turn 1. Only those top-level
+    // params set the markers, so a copy or fork of a session starts without them.
     let coordinator_thread = params
         .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+        .and_then(Value::as_bool)
+        == Some(true);
+    let lead_worker = params
+        .get(super::codex_lean::LEAD_WORKER_KEY)
         .and_then(Value::as_bool)
         == Some(true);
     runtime_settings.remove(super::codex_lean::COORDINATOR_THREAD_KEY);
@@ -234,6 +239,9 @@ pub(crate) fn create_agent_session_params_for_project(
             super::codex_lean::COORDINATOR_THREAD_KEY.to_string(),
             json!(true),
         );
+    }
+    if lead_worker {
+        runtime_settings.insert(super::codex_lean::LEAD_WORKER_KEY.to_string(), json!(true));
     }
     let thread_marked_handovers =
         params.get("markedHandovers").and_then(Value::as_bool) == Some(true);
@@ -549,6 +557,7 @@ pub(crate) fn create_agent_session_params_for_project(
                         launch_level,
                     ),
                     icon: agent_icon.clone(),
+                    extra_folders: super::extra_folders::launch_extra_folders(db, project),
                 },
                 coordinator,
                 workspace_note.as_ref(),
@@ -1015,6 +1024,9 @@ pub(crate) fn create_agent_session_params_for_project(
                                 fam,
                                 owner_notice_command.as_deref(),
                             ),
+                            project_extra_folders: super::extra_folders::launch_extra_folders(
+                                db, project,
+                            ),
                             claude_config_dir: crate::acp::claude_config_dir::from_owner_command(
                                 fam,
                                 owner_notice_command.as_deref(),
@@ -1287,7 +1299,7 @@ fn apply_requested_agent_model(
         })
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
+                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's or its thread's model, and OpenCode only a coordinator's or its thread's model and variant.",
             )
         })?;
     if family == "empryo" {
@@ -1306,19 +1318,26 @@ fn apply_requested_agent_model(
         return Ok((command, Some(session_id)));
     }
     if family == "zcode" {
-        // CDXC:Coordinators 2026-10-04 WHY:
+        // CDXC:Coordinators 2026-12-16 WHY:
         // ZCode has no launch model flag, so a coordinator create's chosen model reaches the
-        // session as a `/model` line the create flow queues before the first request. There is
-        // no such delivery for a spawned thread yet, so a thread's model request stays refused
-        // rather than silently dropped, and ZCode takes no effort choice at all.
+        // session as a `/model` line the create flow queues before the first request, and since
+        // GitHub #1698 a coordinator's ZCode thread gets the same line ahead of its brief from
+        // `start-thread` (ghostex_cli/coordinator/threads.rs). Other
+        // creates have no such delivery and stay refused rather than silently dropped, and ZCode
+        // takes no effort choice at all. Supersedes the 2026-10-04 refusal of every thread model.
         if effort.is_some() {
             return Err(DomainStateError::bad_request(
                 "ZCode agents take no effort choice.",
             ));
         }
-        if crate::coordinators::coordinator_create_request(params)?.is_none() {
+        let coordinator_thread = params
+            .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !coordinator_thread && crate::coordinators::coordinator_create_request(params)?.is_none()
+        {
             return Err(DomainStateError::bad_request(
-                "A ZCode thread keeps its configured model; only a coordinator's own model can be set.",
+                "A ZCode session keeps its configured model; only a coordinator's model, or its thread's, can be set.",
             ));
         }
         return Ok((command, None));
@@ -1326,14 +1345,15 @@ fn apply_requested_agent_model(
     if family == "opencode" {
         // CDXC:Coordinators 2026-11-02 WHY:
         // OpenCode 2's terminal app has no launch model flag, so a coordinator create's model and
-        // variant reach the session as a `/model provider/model [variant]` line the create flow
-        // queues before the first message (`start_orchestrator_role`), which the OpenCode send
-        // path applies through OpenCode's server like the chat's model pill.
+        // variant reach the session as a deferred session-only model pick the create flow queues
+        // before the first message (`start_orchestrator_role`; since GitHub #1845 instead of a
+        // `/model` line, `coordinators::coordinator_model_selection`), applied through OpenCode's
+        // server like the chat's model pill.
         // CDXC:Coordinators 2026-11-25 DECISION:
         // GitHub #747: `coordinator start-thread --agent opencode --model provider/model
         // [--effort <variant>]` was refused, so research threads started on OpenCode's saved
         // default, which any click in a model picker changes. `start-thread` now queues the same
-        // `/model` line ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
+        // model pick ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
         // scope session, so OpenCode's saved default never changes. Other creates (create-agent,
         // board start-work, automations) have no such delivery and stay refused.
         let coordinator_thread = params
@@ -1736,6 +1756,8 @@ pub(crate) struct AgentLaunchInput {
     pub(crate) first_user_message: Option<String>,
     pub(crate) global_accept_all_enabled: bool,
     pub(crate) icon: Option<String>,
+    /// The project's extra folders (extra_folders.rs), behind the agent's own flag.
+    pub(crate) extra_folders: Vec<String>,
 }
 
 /// Attach the workspace instructions to the launch command when available.
@@ -1757,6 +1779,7 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         input.full_gbot,
         coordinator,
         workspace,
+        &input.extra_folders,
     );
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
@@ -2002,6 +2025,7 @@ pub(crate) fn resolve_session_launch_command(
         false,
         coordinator,
         None,
+        &[],
     )
 }
 
@@ -2015,6 +2039,7 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     full_gbot: bool,
     coordinator: bool,
     workspace: Option<&WorkspaceNoteContext>,
+    extra_folders: &[String],
 ) -> String {
     let is_auto = accept_all_mode == Some("auto");
     let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
@@ -2037,6 +2062,7 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
         command
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
+    let command = super::extra_folders::with_extra_folders(agent_id, icon, &command, extra_folders);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
     // A coordinator starts without its agent's own question tool or native subagent tools where
     // the agent can turn them off (CDXC:Coordinators 2026-12-03 & 2026-12-09 in

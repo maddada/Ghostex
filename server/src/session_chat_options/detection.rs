@@ -175,7 +175,9 @@ pub fn detect_session_chat_selection(
                 SessionChatOptionAgent::Codex => {
                     if found.model.is_none() && found.effort.is_none() {
                         if let Some(mut selection) = match_codex_segment(segment) {
-                            if codex_plan_mode {
+                            if codex_plan_mode
+                                || codex_plan_in_shortcuts(&scanned_lines[index + 1..])
+                            {
                                 selection.mode = Some(codex_plan_mode_choice());
                             }
                             found = selection;
@@ -547,6 +549,26 @@ fn acp_terminal_notice(
         notice.detected_at = created_at.to_string();
     }
     Some(notice)
+}
+
+/// CDXC:AgentScreenDetection 2026-12-13 WHY:
+/// Codex 0.177.3 can put Plan on the shortcuts row below the model, with a warning to its
+/// right. Otherwise the map switches mode but Ghostex retries /plan and reports Off. Accept
+/// only the final row immediately after a recognized model and the exact shortcuts prefix.
+fn codex_plan_in_shortcuts(after_model: &[String]) -> bool {
+    let [line] = after_model else {
+        return false;
+    };
+    let line = line.trim_start();
+    let shortcuts = line.strip_prefix("← for agents · ").unwrap_or(line);
+    let Some(status) = shortcuts.strip_prefix("? for shortcuts  ") else {
+        return false;
+    };
+    let marker = status.split('·').next().unwrap_or_default().trim();
+    matches!(
+        marker,
+        "Plan mode (shift+tab to cycle)" | "Plan mode (⇧tab to cycle)"
+    )
 }
 
 /// Bottom-most Codex composer prompt row (`›` or `»`), so footer detection never climbs into chat
@@ -1342,46 +1364,39 @@ pub fn detect_session_chat_terminal_state(
             let mut detection = SessionChatTerminalDetection::default();
             detection.options = options;
             let mut startup_failed = false;
-            let mut notice = if let Some(err) =
-                crate::acp::startup_error::get(project_id, session_id)
-            {
-                startup_failed = true;
-                Some(crate::acp::startup_error::startup_error_notice(&err))
-            } else {
-                acp_terminal_notice(None, Some(&session)).or_else(|| {
-                    // A brand-new Native host is still spawning inside its shell right after
-                    // create/start; return launch options immediately instead of blocking on a
-                    // zmx socket capture (explicit `startupError` above still surfaces at once).
-                    if crate::acp::startup_error::launch_recently_started(project_id, session_id) {
-                        return None;
-                    }
-                    // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
-                    // `zmxSessionName`, which no session row has (the field is `zmxName`), so
-                    // a Native host that never ran left the chat at "starting" for good.
-                    let zmx_name = crate::zmx::provider_zmx_session_name(&session).ok()?;
-                    if crate::acp::host_process_running(&zmx_name) {
-                        return None;
-                    }
-                    let on_screen = crate::zmx::read_zmx_session_history_capture(
-                        repository, project_id, session_id,
-                    )
-                    .ok()
-                    .and_then(|capture| {
-                        crate::session_chat_start_failure::detect_agent_start_failure(
-                            repository,
-                            project_id,
-                            session_id,
-                            &capture.text,
-                        )
-                    });
-                    let found = on_screen.or_else(|| {
-                        crate::acp::startup_error::never_started(project_id, session_id)
-                            .map(|err| crate::acp::startup_error::startup_error_notice(&err))
-                    })?;
+            let mut notice =
+                if let Some(err) = crate::acp::startup_error::get(project_id, session_id) {
                     startup_failed = true;
-                    Some(found)
-                })
-            };
+                    Some(crate::acp::startup_error::startup_error_notice(&err))
+                } else {
+                    acp_terminal_notice(None, Some(&session)).or_else(|| {
+                        // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
+                        // `zmxSessionName`, which no session row has (the field is `zmxName`), so
+                        // a Native host that never ran left the chat at "starting" for good.
+                        let zmx_name = crate::zmx::provider_zmx_session_name(&session).ok()?;
+                        if crate::acp::host_process_running(&zmx_name) {
+                            return None;
+                        }
+                        let on_screen = crate::zmx::read_zmx_session_history_capture(
+                            repository, project_id, session_id,
+                        )
+                        .ok()
+                        .and_then(|capture| {
+                            crate::session_chat_start_failure::detect_agent_start_failure(
+                                repository,
+                                project_id,
+                                session_id,
+                                &capture.text,
+                            )
+                        });
+                        let found = on_screen.or_else(|| {
+                            crate::acp::startup_error::never_started(project_id, session_id)
+                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                        })?;
+                        startup_failed = true;
+                        Some(found)
+                    })
+                };
             if let Some(notice) = notice.as_mut() {
                 crate::session_chat_account_sign_in::enrich_notice(
                     repository, project_id, session_id, notice,
@@ -1843,6 +1858,18 @@ pub fn detect_session_chat_terminal_state(
         ),
         None => crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id),
     };
+    // A crash that printed its words reads as an exit notice of its own, which is hidden once the
+    // same words were answered before: the card of a spent restart takes its place.
+    if agent_gone && notice.as_ref().is_none_or(|notice| notice.plain_exit()) {
+        if let Some(again) = crate::session_chat_start_failure::agent_exited_again(
+            repository,
+            project_id,
+            session_id,
+            screen.map(|capture| capture.text.as_str()),
+        ) {
+            notice = Some(again);
+        }
+    }
     let attempted = capture.is_none()
         || options.is_some()
         || notice.is_some()

@@ -386,6 +386,12 @@ pub(crate) struct ToggleBrowserDevTools {
     pub(crate) pane_id: u64,
 }
 
+/// The Browser toolbar ⋯ menu's "Page looks wrong?" row, shown while Windowless web views draws
+/// the pages: asks to turn it off and restart (app/windowless_switch_back.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct UseOlderPageDrawing;
+
 /// The Browser toolbar ⋯ menu's History row (titlebar/browser_menu.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]
@@ -549,6 +555,14 @@ pub(crate) struct RunGpuiTitlebarGitRemoteSync;
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct RunGpuiTitlebarHelpQuestion {
     pub(crate) question_index: u64,
+}
+
+/// A row of the Broadcasting pill's menu: turns Broadcast mode off, and with `stop_automatic` also
+/// turns off Turn on Broadcast mode automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = ghostex_gpui, no_json)]
+pub(crate) struct TurnOffGpuiBroadcastMode {
+    pub(crate) stop_automatic: bool,
 }
 
 /// A row of the top bar's Updates list: Update all, or open Settings > Updates.

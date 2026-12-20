@@ -282,8 +282,10 @@ impl SessionChatTranscriptGate {
             &path,
             SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
             None,
-        ) {
-            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle,
+        )
+        .as_deref()
+        {
+            Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
             _ => None,
         }
     }
@@ -301,14 +303,16 @@ impl SessionChatTranscriptGate {
             cached.path == path && cached.stamp == stamp && cached.limit == limit
         });
         if !fresh {
-            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None) {
+            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
+                .as_deref()
+            {
                 Ok(SessionChatTailPage::Page {
                     lifecycle,
                     messages,
                     ..
                 }) => TranscriptTail {
-                    lifecycle,
-                    messages,
+                    lifecycle: lifecycle.clone(),
+                    messages: messages.clone(),
                 },
                 _ => return None,
             };
@@ -647,29 +651,41 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         }
+        // A failed selection holds nothing (CDXC:SessionChat 2026-12-15 in
+        // session_chat_model_selection_alert.rs): waiting prompts go through the message gates
+        // below on the model the agent runs now. While one waits, the screen-read backoff still
+        // checks for a late Codex confirmation without typing anything, which clears the red dot.
+        let observe_failed =
+            |selection: &crate::session_chat_model_selection::PendingModelSelection| {
+                snapshot.deliverable_head().is_some()
+                    && selection.can_confirm_from_codex(&session)
+                    && !crate::session_chat_model_selection::agent_turn_running(
+                        &session,
+                        generated_at,
+                    )
+                    && self
+                        .composer_holds
+                        .failed_pick_read_due(key, &selection.id, now)
+            };
         if let Some(selection) = snapshot
             .pending_model_selection
             .as_ref()
             .filter(|_| !pick_waits_for_host)
+            .filter(|selection| selection.state != "failed" || observe_failed(selection))
         {
             let head = snapshot.deliverable_head();
-            // A failed selection still holds every waiting prompt. When one is waiting, use
-            // the existing screen-read backoff to check for a late confirmation without
-            // typing anything. The next tick applies all normal delivery gates.
+            let deliver_selection = || {
+                Assessment::Deliver(ReadyDelivery {
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                    prompt_id: String::new(),
+                    startup_send: false,
+                    model_selection: Some(selection.clone()),
+                    input_box_reload: false,
+                })
+            };
             if selection.state == "failed" {
-                self.reset_gate(key);
-                let Some(head) = head else {
-                    return Assessment::Skip;
-                };
-                if !selection.can_confirm_from_codex(&session)
-                    || crate::session_chat_model_selection::agent_turn_running(
-                        &session,
-                        generated_at,
-                    )
-                    || !self.composer_holds.screen_read_due(key, &selection.id, now)
-                {
-                    return hold(head, WaitReason::ModelChangeFailed);
-                }
+                return deliver_selection();
             }
             // CDXC:SessionChat 2026-11-18 WHY: GitHub #666 review of 0c9d9f2c9: Codex hides its
             // working row while its answer streams, so a pick retried then went in mid-turn and
@@ -681,8 +697,12 @@ impl SessionChatQueueRuntime {
             let agent_working =
                 crate::session_chat_model_selection::agent_turn_running(&session, generated_at);
             if agent_working
-                && crate::session_chat_composer::session_chat_composer_agent_id(&session).as_deref()
-                    == Some("codex")
+                && matches!(
+                    crate::session_chat_composer::session_chat_composer_agent_id(&session)
+                        .as_deref(),
+                    // Command Code refuses slash commands while it works (GitHub #1749).
+                    Some("codex" | "command-code")
+                )
                 && !crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
             {
                 crate::session_chat_model_selection::saw_agent_working(&selection.id);
@@ -709,14 +729,7 @@ impl SessionChatQueueRuntime {
             {
                 return head.map_or(Assessment::Skip, |head| hold(head, WaitReason::ModelChange));
             }
-            return Assessment::Deliver(ReadyDelivery {
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-                prompt_id: String::new(),
-                startup_send: false,
-                model_selection: Some(selection.clone()),
-                input_box_reload: false,
-            });
+            return deliver_selection();
         }
         // CDXC:SessionChat 2026-09-09 SEE-ALSO:
         // sendSessionChatMessage accepts new-chat sends before the provider exists. Probe startup independently of activity and require positive input-box evidence before the first delivery.
@@ -792,6 +805,10 @@ impl SessionChatQueueRuntime {
                 } else {
                     WaitReason::StartFailed
                 }
+            } else if crate::acp::agent_updating::updating(project_id, session_id).is_some() {
+                // GitHub #1648: the host waits for the agent's own update to end and starts it
+                // again (acp/agent_updating.rs).
+                WaitReason::AgentUpdating
             } else {
                 WaitReason::Starting
             };
@@ -848,6 +865,9 @@ impl SessionChatQueueRuntime {
         {
             (self.waker)(project_id, session_id, &head.id);
         }
+        // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
+        let agent_gone =
+            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
         // A panel the send closes itself (Claude's rating survey, an Escape-safe offer) holds a
         // startup send no longer than an ordinary row: it goes on to the gates below, and out as
         // soon as the input box is back (mid-turn too, GitHub #591 below).
@@ -869,6 +889,19 @@ impl SessionChatQueueRuntime {
                 (self.notice_reader)(project_id, session_id).and_then(|n| startup_notice_wait(&n))
             {
                 return hold(head, reason);
+            }
+            // No input box comes back to a shell, so this is not the input-box ladder's: the wake
+            // check above restarts the agent as soon as it may, and until then its card does.
+            if agent_gone {
+                let spent = automatic_restart_spent(project_id, session_id);
+                return hold(
+                    head,
+                    if spent {
+                        WaitReason::AgentExited
+                    } else {
+                        WaitReason::Starting
+                    },
+                );
             }
             if draft
                 || composer.screen_tail.is_empty()
@@ -936,9 +969,6 @@ impl SessionChatQueueRuntime {
         let approval_waits =
             crate::session_approval::session_awaits_approval(&session, generated_at);
         let prompt_waits = question_waits || approval_waits;
-        // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
-        let agent_gone =
-            crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
         let startup_composer_ready = awaiting_startup && composer_ready;
         /*
         CDXC:SessionChat 2026-11-13 DECISION:
@@ -966,10 +996,18 @@ impl SessionChatQueueRuntime {
             {
                 (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
             }
+            // CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a signed-out Claude ends the turn with
+            // "Not logged in · Please run /login" and rings attention, so a message sent next said
+            // "Needs your answer" though no question was asked; it waits for the sign-in.
+            let sign_in = (!prompt_waits)
+                .then(|| (self.notice_reader)(project_id, session_id))
+                .flatten()
+                .filter(|notice| notice.sign_in_error())
+                .and_then(|notice| sign_in_wait(repository, &session, &notice));
             let reason = if working {
                 WaitReason::Working
             } else {
-                WaitReason::Answer
+                sign_in.unwrap_or(WaitReason::Answer)
             };
             return hold(head, reason);
         }
@@ -1018,10 +1056,22 @@ impl SessionChatQueueRuntime {
         is one keypress from continuing, which says nothing about whether a
         prompt sent meanwhile survives.
         */
-        if let Some(notice) = (self.notice_reader)(project_id, session_id) {
-            if crate::accounts::recovery::holds_queue(repository, &session, &notice) {
+        let notice = (self.notice_reader)(project_id, session_id);
+        // An agent that exited again while its automatic restart is spent: the row waits behind the
+        // card's Restart, and goes to the send path's own restart once the window has passed.
+        if (agent_gone || notice.as_ref().is_some_and(|notice| notice.exited_again()))
+            && automatic_restart_spent(project_id, session_id)
+        {
+            self.reset_gate(key);
+            if self.composer_holds.screen_read_due(key, &head.id, now) {
+                (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
+            }
+            return hold(head, WaitReason::AgentExited);
+        }
+        if let Some(notice) = notice {
+            if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
-                return hold(head, WaitReason::AccountRecovery);
+                return hold(head, reason);
             }
             // An agent that could not start on an account without a saved login: the row waits
             // behind the card and goes out once the user's fix starts the agent (CDXC:SessionChat
@@ -1344,10 +1394,32 @@ fn startup_notice_wait(
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
+    } else if notice.exited_again() {
+        Some(WaitReason::AgentExited)
     } else if notice.blocks_input() && (notice.passes_keys_through() || notice.is_answerable()) {
         Some(WaitReason::Answer)
     } else {
         None
+    }
+}
+
+/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
+/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
+/// 2026-12-15 in session_chat_own_login.rs).
+fn sign_in_wait(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    notice: &crate::session_chat_notice::SessionChatTerminalNotice,
+) -> Option<WaitReason> {
+    if !crate::accounts::recovery::holds_queue(repository, session, notice) {
+        return None;
+    }
+    if notice.sign_in_error()
+        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
+    {
+        Some(WaitReason::MissingLogin)
+    } else {
+        Some(WaitReason::AccountRecovery)
     }
 }
 

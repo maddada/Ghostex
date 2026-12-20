@@ -450,10 +450,7 @@ impl IntegrationsTab {
     /// Follows the machine picker: another machine drops the last one's answers and reads the new
     /// machine's integrations and Tools. Says whether the machine changed.
     fn follow_machine(&mut self, cx: &mut Context<Self>) -> bool {
-        // Only Integrations has the machine picker; Browser Use and Computer Use show this computer.
-        if self.tab != SettingsTabId::Integrations {
-            return false;
-        }
+        // Integrations, Browser Use and Computer Use all have the computer picker (issue #1814).
         let choice = machine_picker::picked_machine_choice(&self.store, cx);
         let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
         self.shown_machine_name = choice.map(|choice| choice.name);
@@ -1493,7 +1490,7 @@ impl IntegrationsTab {
             "Floating Capture",
             Some(
                 format!(
-                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Experimental."
+                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta."
                 )
                 .into(),
             ),
@@ -1545,6 +1542,8 @@ impl Render for IntegrationsTab {
             )));
         }
         match tab {
+            SettingsTabId::ComputerUse | SettingsTabId::BrowserUse
+                if self.picked_machine_blocks(&p, &search, tab, &mut blocks, window, cx) => {}
             SettingsTabId::ComputerUse => {
                 self.computer_use_blocks(&p, &search, status, checking, &mut blocks, cx)
             }
@@ -1562,6 +1561,60 @@ impl Render for IntegrationsTab {
 }
 
 impl IntegrationsTab {
+    /// The computer picker at the top of Browser Use and Computer Use, and, with another computer
+    /// picked, that computer's sections of this page from its integrations answer
+    /// (remote_machine.rs). Says whether another computer is shown.
+    fn picked_machine_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        tab: SettingsTabId,
+        blocks: &mut Vec<PageBlock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !search.tab.is_searching
+            && let Some(picker) = machine_picker::render_machine_picker(
+                self,
+                p,
+                &self.store.clone(),
+                if tab == SettingsTabId::BrowserUse {
+                    "browser tools"
+                } else {
+                    "computer use tools"
+                },
+                window,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if self.shown_machine.is_none() {
+            return false;
+        }
+        let wanted: &[&str] = if tab == SettingsTabId::BrowserUse {
+            &["embeddedBrowser"]
+        } else {
+            &["computerBrowserUse", "hiddenScreen"]
+        };
+        for (anchor, element) in self.remote_sections(p, cx) {
+            if wanted.contains(&anchor)
+                || matches!(anchor, "remoteError" | "remoteLoading" | "remoteGhostexOld")
+            {
+                blocks.push(PageBlock::section(anchor, element));
+            }
+        }
+        if tab == SettingsTabId::BrowserUse {
+            let name = self.shown_machine_label();
+            blocks.push(PageBlock::plain(super::super::fields::static_note(
+                p,
+                format!("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}."),
+                false,
+            )));
+        }
+        true
+    }
+
     /// Settings > Computer Use: Fast Computer Use and SpaceO, each with its install rows
     /// and its macOS permissions (tool_sections.rs).
     fn computer_use_blocks(

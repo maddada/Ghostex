@@ -37,6 +37,13 @@ pub const READ_ALOUD: &str = "readAloud";
 /// calls while it is off, and the phone learns it from `builtInFeaturesOff`. Dictate is not part
 /// of it.
 pub const VOICE_AGENT: &str = "voiceAgent";
+/// Low memory and disk warnings (the sidebar notice, its bell rows and phone pushes); off by
+/// default. gxserver reports nothing low while it is off (server/src/computer_load.rs).
+pub const COMPUTER_LOAD_WARNINGS: &str = "computerLoadWarnings";
+/// Freefall (a voice and screen agent Ghostex installs and runs: the rail's Freefall button, its
+/// panel, Settings > Freefall). macOS, Linux (Hyprland and sway) and Windows, off by default; gxserver refuses to install or start it
+/// while it is off (server/src/freefall/feature.rs).
+pub const FREEFALL: &str = "freefall";
 /// GBots, Ghostex's own bots under Ask Ghostex AI in Main Hub; off by default. gxserver refuses
 /// `/api/gbots` and `ghostex gbots` while it is off (server/src/gbots/feature.rs).
 pub const GBOTS: &str = "gbots";
@@ -45,6 +52,9 @@ pub const GBOTS: &str = "gbots";
 pub const CLAUDE_WEB: &str = "claudeWeb";
 /// Codex Web, opened from the desktop sidebar rail. Off by default.
 pub const CODEX_WEB: &str = "codexWeb";
+
+/// Hermes Web opens the local Hermes Desktop workspace. Off by default.
+pub const HERMES_WEB: &str = "hermesWeb";
 /// Grok (grok.com in the same place as Claude, opened from its own header button, with a bar to
 /// switch between Grok logins, each with its own browser profile). Off by default.
 pub const GROK_WEB: &str = "grokWeb";
@@ -390,7 +400,7 @@ pub fn settings_gates(platform: Platform) -> Vec<SettingsGate> {
 pub fn off_search_line(id: &str, page: bool) -> String {
     let state =
         if entry(id).and_then(|entry| entry.get("category")) == Some(&J::Str("experimental")) {
-            "Experimental and off"
+            "Beta and off"
         } else {
             "Off"
         };

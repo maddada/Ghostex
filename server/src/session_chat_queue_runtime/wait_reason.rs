@@ -64,10 +64,15 @@ pub(super) enum WaitReason {
     Asleep,
     Closed,
     ModelChange,
-    ModelChangeFailed,
     AccountRecovery,
     MissingLogin,
     StartFailed,
+    /// The agent exited again and Ghostex may not restart it on its own yet: its card offers
+    /// Restart (`agent_exited_again` in session_chat_start_failure.rs).
+    AgentExited,
+    /// A Native agent refused to start because it is updating itself; its host starts it again
+    /// once the update is done (acp/agent_updating.rs). Only Hermes says so today.
+    AgentUpdating,
     Starting,
     Compacting,
     Working,
@@ -90,12 +95,15 @@ impl WaitReason {
             Self::Asleep => "Waiting for the session to wake up.",
             Self::Closed => "Waiting for the session to be opened again.",
             Self::ModelChange => "Sends once the model change is done.",
-            Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_REASON,
             Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
             Self::MissingLogin => "Sends once you're signed in.",
             Self::StartFailed => "Waiting: the agent couldn't start. Start it again to send this.",
+            Self::AgentExited => "Waiting: the agent exited. Restart it to send this.",
+            Self::AgentUpdating => {
+                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
+            }
             Self::Starting => "Waiting for the agent to start.",
             Self::Compacting => "Waiting for the agent to finish compacting the conversation.",
             Self::Working => "Delivers when the current reply ends.",
@@ -127,10 +135,11 @@ impl WaitReason {
             Self::Asleep => "Asleep",
             Self::Closed => "Closed",
             Self::ModelChange => "Changing model",
-            Self::ModelChangeFailed => crate::session_chat_queue::MODEL_CHANGE_FAILED_WAIT_LABEL,
             Self::AccountRecovery => "Account not ready",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn't start",
+            Self::AgentExited => "Agent exited",
+            Self::AgentUpdating => "Hermes updating",
             Self::Starting => "Starting",
             Self::Compacting => "Compacting",
             Self::Working => "Agent working",
@@ -150,10 +159,11 @@ impl WaitReason {
             Self::Asleep => "asleep",
             Self::Closed => "closed",
             Self::ModelChange => "modelChange",
-            Self::ModelChangeFailed => "modelChangeFailed",
             Self::AccountRecovery => "accountRecovery",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
+            Self::AgentExited => "agentExited",
+            Self::AgentUpdating => "agentUpdating",
             Self::Starting => "starting",
             Self::Compacting => "compacting",
             Self::Working => "working",
@@ -162,6 +172,19 @@ impl WaitReason {
             Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning => "inputBox",
             Self::FirstMessage => "firstMessage",
         }
+    }
+
+    /// CDXC:SessionChat 2026-12-15 WHY: GitHub #1629: a Claude chat lost its sign-in and the
+    /// user's long message waited two days with nothing on screen saying so. A wait on a sign-in or
+    /// on the account is never a turn ending normally, so the row says so as soon as it waits,
+    /// instead of after [`WAIT_REASON_SHOWN_AFTER_MS`]. Neither is an agent updating itself
+    /// (GitHub #1648), a wait of several minutes the user would otherwise read as a stuck send,
+    /// nor an agent that exited and waits for its card's Restart (GitHub #1794).
+    pub(super) fn shown_at_once(&self) -> bool {
+        matches!(
+            self,
+            Self::MissingLogin | Self::AccountRecovery | Self::AgentUpdating | Self::AgentExited
+        )
     }
 
     /// Part of the input-box ladder, whose clock must survive the send path's retry spacing.
@@ -223,9 +246,11 @@ impl HeadWait {
             wait.watchdog_logged = false;
             wait.stuck_reported = false;
         }
-        (now.signed_duration_since(wait.first_seen)
-            .num_milliseconds()
-            >= WAIT_REASON_SHOWN_AFTER_MS)
+        (reason.shown_at_once()
+            || now
+                .signed_duration_since(wait.first_seen)
+                .num_milliseconds()
+                >= WAIT_REASON_SHOWN_AFTER_MS)
             .then(|| reason.text())
     }
 
@@ -373,6 +398,25 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_update_shows_at_once_and_never_escalates() {
+        let mut wait = None;
+        let updating = WaitReason::AgentUpdating;
+        assert_eq!(
+            HeadWait::observe(&mut wait, "Q1", &updating, at(0)),
+            Some(
+                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
+            )
+        );
+        assert_eq!(updating.label(), "Hermes updating");
+        assert!(!updating.escalates());
+        assert!(!updating.is_input_box());
+        assert_eq!(
+            wait.as_ref().unwrap().stuck_minutes(&updating, at(1_200)),
+            None
+        );
+    }
+
+    #[test]
     fn a_row_stuck_on_the_input_box_says_what_the_terminal_shows() {
         let mut wait = None;
         let anyway = WaitReason::InputBox(InputBoxStep::SendingAnyway);
@@ -430,7 +474,6 @@ mod tests {
             WaitReason::Closed,
             WaitReason::Starting,
             WaitReason::MissingLogin,
-            WaitReason::ModelChangeFailed,
         ] {
             assert!(!reason.escalates(), "{reason:?}");
         }

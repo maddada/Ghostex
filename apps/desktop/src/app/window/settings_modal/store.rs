@@ -283,13 +283,13 @@ impl SettingsValues {
     /// contents: the normalizers hand back the default's own array when a list is empty, and the
     /// rows that care about a list's order pass their own comparison.
     pub(crate) fn is_modified(&self, key: &str) -> bool {
-        let Some(default) = settings_catalog().default_value(key) else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return false;
         };
         let value = self.value(key);
-        match (&value, default) {
+        match (&value, &default) {
             (Value::Number(left), Value::Number(right)) => left.as_f64() != right.as_f64(),
-            _ => value != *default,
+            _ => value != default,
         }
     }
 }
@@ -367,6 +367,8 @@ pub(crate) struct SettingsStore {
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
+    /// A page switch the app asked for (`show_tab_quietly`), which must not ask it again.
+    quiet_switch: bool,
 }
 
 impl EventEmitter<SettingsStoreEvent> for SettingsStore {}
@@ -427,6 +429,7 @@ impl SettingsStore {
             row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
             content_epoch: 0,
+            quiet_switch: false,
         };
         store.picked_machine = store.request.initial_machine_id.clone();
         // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
@@ -479,7 +482,10 @@ impl SettingsStore {
             .to_string();
         store.search_query = query;
         store.refresh_search();
-        REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
+        // The embedded Remote view must not change where ordinary Settings reopens.
+        if store.active_tab != SettingsTabId::Remote {
+            REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
+        }
         store
     }
 
@@ -655,6 +661,9 @@ impl SettingsStore {
         } else {
             patch
         };
+        if source == "settings:control" && self.refuses_while_main_offline(&patch, cx) {
+            return;
+        }
         if patch.contains_key("sidebarTheme") {
             self.end_setup_preview(cx);
         }
@@ -684,6 +693,22 @@ impl SettingsStore {
         );
     }
 
+    /// A Settings edit of a setting that follows the main computer while it is offline: refused
+    /// (the page's banner says why) (CDXC:SettingsSync 2026-12-19 in fields/primary_line.rs).
+    fn refuses_while_main_offline(
+        &mut self,
+        patch: &Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keys: Vec<&str> = patch.keys().map(String::as_str).collect();
+        // The page's banner already says why (Q1979: no toast on every click).
+        if super::fields::primary_line::followed_while_main_offline(&keys, cx).is_none() {
+            return false;
+        }
+        self.notify_content(cx);
+        true
+    }
+
     /// `updateDraftDebounced(key, value)`: shows the value now and saves it after 180ms without
     /// further edits.
     pub(crate) fn update_setting_debounced(
@@ -693,6 +718,11 @@ impl SettingsStore {
         cx: &mut Context<Self>,
     ) {
         let key = ghostex_settings_catalog::setups::setup_key(key, self.setup_light());
+        let mut probe = Map::new();
+        probe.insert(key.to_string(), Value::Null);
+        if self.refuses_while_main_offline(&probe, cx) {
+            return;
+        }
         self.settings.set(key, value.clone());
         self.setup_view_cache.borrow_mut().take();
         self.pending_patch
@@ -707,7 +737,7 @@ impl SettingsStore {
         }));
     }
 
-    fn flush_pending_patch(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn flush_pending_patch(&mut self, cx: &mut Context<Self>) {
         self.pending_patch_task = None;
         let Some(patch) = self.pending_patch.take() else {
             return;
@@ -759,7 +789,7 @@ impl SettingsStore {
 
     /// `resetSetting(key)`: back to `DEFAULT_ghostex_SETTINGS[key]`.
     pub(crate) fn reset_setting(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(default) = settings_catalog().default_value(key).cloned() else {
+        let Some(default) = settings_catalog().reset_value(key) else {
             return;
         };
         self.update_setting(key, default, cx);
@@ -1045,6 +1075,7 @@ impl SettingsStore {
         if super::tabs::general::web_runtime::built_in_browser_removed() {
             hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
         }
+        hidden_keys.extend(self.hidden_keep_awake_keys());
         let tab_hidden_keys = hidden_keys.clone();
         let debugging_mode = self.bool("debuggingMode");
         let collab_installed = self.collab_installed();
@@ -1084,8 +1115,11 @@ impl SettingsStore {
                             |key| Some(self.bool(key)),
                         )
                 });
-            self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
         }
+        // CDXC:Settings 2026-12-15 WHY: not cached with the searches above. Turn on in a search
+        // (Default Apps) flips a built-in extension that changes no hidden row key, so a cached
+        // list kept its "is off" row until the query changed (Q1592: it goes away at once).
+        self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
     }
 
     /// Cached `hotkey_section_searches` for the current query and built-in extension flags, so
@@ -1132,9 +1166,17 @@ impl SettingsStore {
         ghostex_settings_catalog::built_in_extensions::enabled_with(id, |key| Some(self.bool(key)))
     }
 
-    /// Settings > Power & Sleep > Power: Keep Awake's own settings, shown on macOS.
-    pub(crate) fn keep_awake_on(&self) -> bool {
-        ghostex_settings_catalog::Platform::current() == ghostex_settings_catalog::Platform::MacOs
+    /// The Power rows that change nothing while one of its two switches is on
+    /// (os_integration/keep_awake_always.rs).
+    fn hidden_keep_awake_keys(&self) -> Vec<&'static str> {
+        let mut keys = Vec::new();
+        if self.bool("keepAwakeAlways") && !self.bool("keepAwakePreventLidSleep") {
+            keys.push("keepAwakeWhileWorkingSessions");
+        }
+        if self.bool("keepAwakeScreenUnlocked") {
+            keys.push("keepAwakeAllowDisplaySleep");
+        }
+        keys
     }
 
     /// CDXC:Connectors 2026-10-16 DECISION:
@@ -1218,7 +1260,11 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
-        self.resolve_tab(remembered.unwrap_or(requested))
+        self.resolve_tab(
+            remembered
+                .filter(|tab| *tab != SettingsTabId::Remote)
+                .unwrap_or(requested),
+        )
     }
 
     /// The page last open in icon-rail group `tier` during this Settings window visit, if any.
@@ -1244,12 +1290,59 @@ impl SettingsStore {
         self.set_active_tab_inner(tab, start_at_top, cx);
     }
 
+    pub(crate) fn forward_remote(
+        &mut self,
+        tab: SettingsTabId,
+        section: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if tab != SettingsTabId::Remote || self.request.preview_state.is_some() {
+            return false;
+        }
+        self.persist_navigation(cx);
+        self.post_message(
+            serde_json::json!({
+                "type":"openRemoteGraph", "initialTab":"remote",
+                "initialSection":section, "initialSearchQuery":self.search_query,
+            }),
+            cx,
+        );
+        true
+    }
+
+    /// Hands the search words to Devices' page as they change. Unlike `forward_remote` it saves
+    /// no navigation: a save per keystroke came back after newer keystrokes and overwrote them.
+    pub(crate) fn forward_devices_search(&mut self, cx: &mut Context<Self>) {
+        if self.request.preview_state.is_some() {
+            return;
+        }
+        self.post_message(
+            serde_json::json!({
+                "type":"openRemoteGraph", "initialTab":"remote",
+                "initialSearchQuery":self.search_query,
+            }),
+            cx,
+        );
+    }
+
+    /// Shows `tab` without telling the app: the app already opened Devices' page on what was
+    /// asked.
+    pub(crate) fn show_tab_quietly(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+        self.quiet_switch = true;
+        self.set_active_tab_inner(tab, false, cx);
+        self.quiet_switch = false;
+    }
+
     fn set_active_tab_inner(
         &mut self,
         tab: SettingsTabId,
         start_at_top: bool,
         cx: &mut Context<Self>,
     ) {
+        // Devices' page belongs to the app, which opens it on its overview.
+        if !self.quiet_switch {
+            self.forward_remote(tab, None, cx);
+        }
         let tab = self.resolve_tab(tab);
         // The other setup's preview lasts while the Themes page shows it.
         if tab != SettingsTabId::Theme {
@@ -1355,6 +1448,16 @@ impl SettingsStore {
         section: &str,
         cx: &mut Context<Self>,
     ) {
+        // Devices' sections are the tabs of the app's page: show Devices, then the app opens
+        // the section's tab (after the overview the switch asked for).
+        if tab == SettingsTabId::Remote && self.request.preview_state.is_none() {
+            if self.active_tab != tab {
+                self.set_active_tab(tab, cx);
+            }
+            self.forward_remote(tab, Some(section), cx);
+            cx.notify();
+            return;
+        }
         let tracker = self.tracker(tab);
         let anchor = if tab.is_general_page() {
             super::search::general_scroll_anchor(section)

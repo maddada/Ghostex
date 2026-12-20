@@ -262,7 +262,7 @@ pub(crate) fn scroll_to_bottom_pill(
         .cursor_default()
         .hover(move |this| this.bg(colors.ink.opacity(0.10)))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
             window.prevent_default();

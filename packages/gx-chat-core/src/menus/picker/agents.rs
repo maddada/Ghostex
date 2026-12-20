@@ -84,5 +84,9 @@ pub fn picker_agent(provider: ModelPickerProvider) -> PickerAgent {
             name: "ACP agent",
             icon: "acp",
         },
+        ModelPickerProvider::Zcode => PickerAgent {
+            name: "ZCode",
+            icon: "zcode",
+        },
     }
 }

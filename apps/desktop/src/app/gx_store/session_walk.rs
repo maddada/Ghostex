@@ -11,6 +11,7 @@ use crate::app::helpers::gpui_combined_presentation_session_key;
 use crate::app::native_sidebar::model::{
     NativeSidebarRevealRequest, NativeSidebarSession, NativeSidebarSnapshot,
 };
+use crate::app::native_sidebar::threads::coordinator_holds_active;
 use crate::app::sidebar_direct_focus::NativeSidebarClickReaction;
 use crate::support_logs;
 
@@ -149,6 +150,9 @@ fn unified_rendered_rows<'a>(
 /// ones, next is the first candidate and previous the last; otherwise the walk steps from the
 /// current row in the direction, wraps at the ends, passes rows that are no candidates, and may
 /// come back to the current row when it is the only candidate.
+///
+/// CDXC:Hotkeys 2026-12-18 WHY:
+/// A focused thread under a folded coordinator (or behind its "N older threads" row) has no drawn row, so the walk took it for "no current row" and jumped to the first row of the sidebar, which for the user was that very coordinator: Next Session seemed to stop on it. The coordinator that carries the thread's highlight (`coordinator_holds_active`) is now where the walk steps from, in both directions, as the highlight shows.
 fn adjacent_row<'a>(
     rows: &'a [WalkRow<'a>],
     current: Option<&str>,
@@ -156,8 +160,12 @@ fn adjacent_row<'a>(
     skip_sleeping: bool,
 ) -> Option<&'a NativeSidebarSession> {
     let is_candidate = |row: &WalkRow<'_>| !skip_sleeping || !row.is_sleeping;
-    let current_index =
-        current.and_then(|id| rows.iter().position(|row| row.session.session_id == id));
+    let current_index = current
+        .and_then(|id| rows.iter().position(|row| row.session.session_id == id))
+        .or_else(|| {
+            rows.iter()
+                .position(|row| coordinator_holds_active(row.session))
+        });
     let Some(current_index) = current_index else {
         let mut candidates = rows.iter().filter(|row| is_candidate(row));
         return if reverse {

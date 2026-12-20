@@ -74,7 +74,12 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .text_center()
-                    .child(block.title.clone().unwrap_or_default()),
+                    .text_size(px(
+                        crate::app::native_sidebar::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale,
+                    ))
+                    .child(crate::app::screenshot_mode::masked_string(
+                        block.title.clone().unwrap_or_default(),
+                    )),
             )
             .when_some(subtitle, |column, subtitle| {
                 column.child(
@@ -82,7 +87,9 @@ impl GhostexGpuiApp {
                         .text_center()
                         .text_size(px(11.5 * scale))
                         .text_color(appearance.muted)
-                        .child(subtitle.to_string()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            subtitle.to_string(),
+                        )),
                 )
             })
             .children(button)

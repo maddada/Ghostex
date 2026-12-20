@@ -392,6 +392,10 @@ pub struct GhostexGpuiApp {
     /// Usage while the rail's Usage takeover is on, made the first time it shows
     /// (app/window/usage_window/ `usage_takeover_view`).
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
+    /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
+    pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
+    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
+    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
@@ -550,6 +554,8 @@ pub struct GhostexGpuiApp {
     pub(crate) dictate_hotkey: crate::app::voice_agent::dictate_hotkey::DictateHotkey,
     /// The manager voice agent's conversation and its panel (the header's Voice button).
     pub(crate) voice_agent: crate::app::voice_agent::VoiceAgent,
+    /// Freefall mode while the rail's Freefall button has it on, and its panel.
+    pub(crate) freefall: crate::app::freefall::Freefall,
     /// A Claude or Codex session's flyout rows while that flyout is open: the sidebar session id
     /// the accounts were asked for, and the rows gx-core's `sessionAccounts` page last published
     /// (`gx_store/sidebar_accounts.rs`), the same rows the sidebar row's Switch Account shows.
@@ -957,7 +963,7 @@ pub struct GhostexGpuiApp {
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
-    /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.
+    /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.
     pub(crate) security_notice_computer_pairing:
         Vec<(String, crate::app::window::NoticeComputerPairing)>,
     pub(crate) agents_terminal_runtime_osc_states:
@@ -1044,6 +1050,12 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
+    /// (titlebar/in_window_popup.rs).
+    pub(crate) titlebar_popup_in_window:
+        Option<crate::app::titlebar::in_window_popup::InWindowTitlebarPopup>,
+    /// Machine targeted by an open Resources popup (`None` = this computer).
+    pub(crate) resources_popup_machine_id: Option<String>,
     /// The top bar's update button, which anchors the Updates list (titlebar/updates_menu.rs).
     pub(crate) titlebar_update_button_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// A header dropdown asked to open before its trigger button had painted (a hotkey, a menu row

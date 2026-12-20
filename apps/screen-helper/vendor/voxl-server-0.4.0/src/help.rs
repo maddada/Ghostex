@@ -29,6 +29,9 @@ Login:
 
 Video:
   --framerate                   max frames per second (default 60)
+  --motion-framerate            max frames per second while a quarter of the
+                                screen or more changes, each given the bits of
+                                the frames it replaces (default: no limit)
   --crf                         base quality (default 24)
   --max-kbps, --min-kbps        adaptive bitrate ceiling and floor
                                 (default 30000, 2000)
@@ -50,7 +53,8 @@ const DESKTOP: &str = "
 Desktop (the X11 display in $DISPLAY):
   --enable-clipboard            true, in, out or false (default true)
   --audio-enabled               desktop audio (default true)
-  --audio-device-name           PulseAudio source (default output.monitor)
+  --audio-device-name           PulseAudio source (default: what the default
+                                output plays)
   --audio-bitrate               Opus bitrate (default 128000)
   --microphone-enabled          the browser's microphone into the desktop
                                 (default false)

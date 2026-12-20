@@ -279,6 +279,11 @@ impl GhostexGpuiApp {
         Source placeholder loading/error copy now comes only from the app-owned code-server runtime target for the current sidebar snapshot. Legacy Source readiness messages are compatibility no-ops and cannot make Source ready or failed.
         */
         let slot_key = self.active_code_editor_slot();
+        if self.workarea_slot_broadcast_covered(slot_key) {
+            let cover =
+                self.render_broadcast_cover(crate::app::broadcast_cover::CoverKey::Code, cx);
+            return with_view_instance_tab_row(self.render_code_window_tab_row(cx), cover);
+        }
         let body = match self.project_workarea_runtime_cef_surface_for_render(slot_key) {
             Some(surface) => {
                 self.render_project_workarea_runtime_cef_surface(slot_key, surface, cx)
@@ -367,16 +372,18 @@ impl GhostexGpuiApp {
             return self.render_website_home_setup(id, window, cx);
         }
         let slot_key = ProjectWorkareaCefSurfaceSlotKey::Extension(id);
-        let page =
-            if let Some(surface) = self.project_workarea_runtime_cef_surface_for_render(slot_key) {
-                self.render_project_workarea_runtime_cef_surface(slot_key, surface, cx)
-            } else {
-                // Website, custom URL, Storybook and extension views are web pages.
-                let signature = self
-                    .web_runtime_placeholder_signature(TitlebarMode::Extension(id))
-                    .unwrap_or_else(|| self.extension_view_placeholder_signature(id));
-                self.render_project_editor_placeholder(signature, cx)
-            };
+        let page = if self.workarea_slot_broadcast_covered(slot_key) {
+            self.render_broadcast_cover(crate::app::broadcast_cover::CoverKey::Extension(id), cx)
+        } else if let Some(surface) = self.project_workarea_runtime_cef_surface_for_render(slot_key)
+        {
+            self.render_project_workarea_runtime_cef_surface(slot_key, surface, cx)
+        } else {
+            // Website, custom URL, Storybook and extension views are web pages.
+            let signature = self
+                .web_runtime_placeholder_signature(TitlebarMode::Extension(id))
+                .unwrap_or_else(|| self.extension_view_placeholder_signature(id));
+            self.render_project_editor_placeholder(signature, cx)
+        };
         // Canvas's Rename and Delete dialogs sit where its page is; the page hides meanwhile.
         if TitlebarMode::Extension(id).is_canvas() {
             let dialog = self.render_canvas_dialog(window, cx);

@@ -55,9 +55,13 @@ mod fold_motion;
 mod ghostty_vt;
 mod host_name;
 mod hotkey_label;
-/// The desktop's notification feed reads a bridge the browser build does not have; the bell stays hidden, so its state is always empty.
+/// The desktop's notification feed reads a bridge the browser build does not have; the bell stays hidden, so its state is always empty. Its count bubble and colours are also the extension mode buttons'.
 #[allow(dead_code)]
 mod notification_feed {
+    use gpui::{FontWeight, ParentElement as _, Styled as _, div, px, rgb};
+
+    use crate::{shared_settings, titlebar_background};
+
     include!(concat!(env!("OUT_DIR"), "/notification_feed.rs"));
 
     #[derive(Default)]

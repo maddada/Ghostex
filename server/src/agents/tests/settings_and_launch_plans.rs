@@ -361,6 +361,31 @@ fn resume_and_fork_plans_shape_agent_commands() {
 }
 
 #[test]
+fn rovo_cli_session_resumes_with_rovo_run_restore() {
+    let project = json!({ "path": "/tmp/project", "customAgents": [], "launchSettings": {} });
+    let id = "019fd39d-a9c3-7000-b87f-5ac5c34a9778";
+    let session = json!({
+        "agentId": "rovodev",
+        "launchSettings": {},
+        "runtimeSettings": {
+            "agentCommand": "rovo run",
+            "agentSessionId": id,
+            "titleSource": "terminal-auto"
+        },
+        "title": "Investigate bug",
+    });
+    let settings = normalize_agent_settings(None);
+    let resume = build_agent_resume_plan(&project, &session, &settings);
+    assert_eq!(
+        resume.get("primaryCommand"),
+        Some(&json!(format!(
+            "rovo run --restore {}",
+            quote_shell_double_arg(id)
+        )))
+    );
+}
+
+#[test]
 fn resume_plan_extracts_provider_exact_identity_hints() {
     let project = json!({ "path": "/repo/ghostex", "customAgents": [], "launchSettings": {} });
     let settings = {

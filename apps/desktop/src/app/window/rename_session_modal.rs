@@ -36,8 +36,8 @@ const TOO_LONG: &str = "too long for a name";
 const EMPTY_WITH_HISTORY: &str = "generate one from this session";
 const EMPTY: &str = "type a name";
 const SET_IT_IN_SETTINGS: &str = "Set it in settings";
-const QUICK_TASKS_OFF_NOTE: &str = "Quick tasks are off - ";
-const TURN_ON_IN_SETTINGS: &str = "Turn them on in settings";
+const QUICK_TASKS_OFF_NOTE: &str = "Background model is off - ";
+const TURN_ON_IN_SETTINGS: &str = "Turn it on in settings";
 
 /// The counter's amber once the text is not a name (the mockup's `--d-warn`).
 const WARNING_DARK: u32 = 0xe0b04a;

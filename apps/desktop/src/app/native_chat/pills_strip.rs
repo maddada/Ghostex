@@ -20,7 +20,7 @@
 //!
 //! First of all, at the strip's left end, the where pill of a running session (where_pill.rs),
 //! which alone is enough to show the strip once the chat has rows. It counts in the fit
-//! (`plan_strip_with_where`).
+//! (`plan_strip_with_where`), with the Remote screen button right after it (remote_screen_pill.rs).
 //!
 //! CDXC:SessionChat 2026-10-29 SEE-ALSO:
 //! The user's words (option E) are on packages/gx-chat-core/src/extras/chat_pills.rs. The phone draws the same strip in apps/mobile/app/src/chat/native/cards/PillsStrip.tsx.
@@ -106,6 +106,9 @@ pub(super) struct PillsStripCells {
     plan: Rc<RefCell<StripPlan>>,
     /// The where pill's width at each of its tiers (unscaled), known before it is drawn.
     where_widths: Rc<Cell<Option<[f32; 3]>>>,
+    /// What the Remote screen button after the where pill takes, its gap included (unscaled); 0
+    /// without one (remote_screen_pill.rs).
+    remote_screen_room: Rc<Cell<f32>>,
     /// The "+N" pill's width at its last paint (unscaled).
     overflow_width: Rc<Cell<Option<f32>>>,
     /// The pills in the "+N" pill's list, as the core described them.
@@ -143,6 +146,8 @@ pub(super) struct StripPlan {
     hidden: usize,
     /// How much of the where pill shows (where_pill.rs).
     where_tier: super::where_pill::WhereTier,
+    /// Whether the Remote screen button gives up its place (`remote_screen_fits`).
+    remote_screen_dropped: bool,
 }
 
 /// The gap between two pills (unscaled), and the "+N" pill's width before it has been drawn once.
@@ -286,6 +291,26 @@ pub(super) fn plan_strip_with_where(
         }
     }
     last
+}
+
+/// Whether the Remote screen button, `button` wide with its gap, fits beside the where pill at its
+/// narrowest and the pills that never fold, with every panel pill in the "+N" pill. Without that
+/// room it would push the strip's last pills out of a narrow pane.
+fn remote_screen_fits(
+    room: f32,
+    where_widths: Option<[f32; 3]>,
+    button: f32,
+    fixed: &[f32],
+    pills: &[(f32, f32, f32)],
+    overflow: f32,
+    gap: f32,
+) -> bool {
+    let narrowest = where_widths.map_or(0.0, |widths| {
+        widths[super::where_pill::WhereTier::Icon.index()] + BAND_GAP
+    });
+    let avail = room - narrowest - button;
+    let plan = plan_strip_tiers(avail, fixed, pills, overflow, gap);
+    plan_total(fixed, pills, plan, overflow, gap) <= avail + 0.5
 }
 
 impl PillsStripCells {
@@ -657,7 +682,7 @@ impl NativeChatView {
                     style.bg(p.foreground.opacity(if active { 0.14 } else { 0.06 }))
                 })
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip).build(window, cx)
                 })
                 .child(
                     svg()
@@ -799,10 +824,27 @@ impl NativeChatView {
             self.pills_strip
                 .where_widths
                 .set(self.where_pill_widths(p, cx));
-            let tier = self.pills_strip.plan.borrow().where_tier;
+            self.pills_strip
+                .remote_screen_room
+                .set(self.remote_screen_pill_room());
+            let (tier, remote_screen_dropped) = {
+                let plan = self.pills_strip.plan.borrow();
+                (plan.where_tier, plan.remote_screen_dropped)
+            };
+            let remote_screen = (!remote_screen_dropped)
+                .then(|| self.remote_screen_pill(p, cx))
+                .flatten();
             (
                 draft_pills,
-                self.where_pill_element(tier, p, cx),
+                self.where_pill_element(tier, p, cx).map(|pill| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .gap(px(PILL_GAP * s))
+                        .child(pill)
+                        .children(remote_screen)
+                }),
                 chips,
                 self.strip_pills(p, cx),
             )
@@ -1007,6 +1049,7 @@ impl NativeChatView {
         let presets = cells.presets.clone();
         let end_room = cells.end_room.clone();
         let where_widths = cells.where_widths.clone();
+        let remote_screen_room = cells.remote_screen_room.clone();
         let notify_target = self
             .composer_host
             .as_ref()
@@ -1027,13 +1070,19 @@ impl NativeChatView {
                 canvas(
                     move |view, _, cx| {
                         let avail = f32::from(view.size.width) / s - end_room.get();
-                        // The where pill sits outside this area, at its current tier; the room
-                        // the two share is this area plus that pill and its gap.
+                        // The where pill sits outside this area, at its current tier, with the
+                        // Remote screen button while it shows; the room they share is this area
+                        // plus both and the gap.
                         let where_widths = where_widths.get();
-                        let current_tier = plan.borrow().where_tier;
+                        let button = remote_screen_room.get();
+                        let (current_tier, button_dropped) = {
+                            let plan = plan.borrow();
+                            (plan.where_tier, plan.remote_screen_dropped)
+                        };
                         let room = avail
                             + where_widths
-                                .map_or(0.0, |widths| widths[current_tier.index()] + BAND_GAP);
+                                .map_or(0.0, |widths| widths[current_tier.index()] + BAND_GAP)
+                            + if button_dropped { 0.0 } else { button };
                         let fixed: Vec<f32> = items
                             .borrow()
                             .iter()
@@ -1057,12 +1106,28 @@ impl NativeChatView {
                             .collect();
                         let next = match measured {
                             Some(pills) => {
+                                let overflow = overflow_width.get().unwrap_or(OVERFLOW_ESTIMATE);
+                                let remote_screen_dropped = button > 0.0
+                                    && !remote_screen_fits(
+                                        room,
+                                        where_widths,
+                                        button,
+                                        &fixed,
+                                        &pills,
+                                        overflow,
+                                        PILL_GAP,
+                                    );
+                                let shared = if remote_screen_dropped {
+                                    room
+                                } else {
+                                    room - button
+                                };
                                 let (where_tier, (hidden, collapsed, tiny)) = plan_strip_with_where(
-                                    room,
+                                    shared,
                                     where_widths,
                                     &fixed,
                                     &pills,
-                                    overflow_width.get().unwrap_or(OVERFLOW_ESTIMATE),
+                                    overflow,
                                     PILL_GAP,
                                 );
                                 let visible = order.len() - hidden;
@@ -1077,6 +1142,7 @@ impl NativeChatView {
                                     tiny: ids(tiny),
                                     hidden,
                                     where_tier,
+                                    remote_screen_dropped,
                                 }
                             }
                             // A pill never drawn has no width yet: show them all once to measure it.

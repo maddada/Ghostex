@@ -109,7 +109,8 @@ static CEF_INIT_FAILED: AtomicBool = AtomicBool::new(false);
 static CEF_INIT_FAILED_PROCESS_NOTIFIED: AtomicBool = AtomicBool::new(false);
 static CEF_CONTEXT_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CEF_SHUTDOWN_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-const CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID: c_int = 26_001;
+const CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID: c_int =
+    crate::app::helpers::web_bridge_types::PAGE_MENU_INSPECT_ELEMENT_COMMAND_ID;
 // Stable Chromium content-context commands used by the production macOS CEF
 // host (cef_command_ids.h).
 const CEF_CONTEXT_MENU_OPEN_LINK_NEW_TAB_COMMAND_ID: c_int = 50_100;

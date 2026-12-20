@@ -72,7 +72,7 @@ pub(crate) fn handle_connected_computers_http(
             rpc_error(
                 "forbidden",
                 if linked {
-                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Remote)."
+                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Devices)."
                 } else {
                     "Only this computer's Ghostex app can connect or disconnect other computers."
                 },
@@ -141,10 +141,18 @@ pub(crate) fn handle_connected_computers_http(
                 .map(std::time::Duration::from_millis)
                 .unwrap_or(registry::DEFAULT_REGISTRATION_TTL);
             let had_grant = registry::has_grant(server_id);
+            let was_owner_issued = registry::owner_issued(server_id);
+            let was_app_connected = registry::app_connected(server_id);
             // Only owner-level callers get this far (above): the desktop app issued it.
             let grant =
                 registry::issue_grant(server_id, name, agent_access, rotate, ttl, owner, true);
-            if matches!(grant, Ok(Some(_))) && (!had_grant || rotate) {
+            /*
+            CDXC:RemoteMachines 2026-12-16 WHY:
+            W521: the security log got "Let agents on Macbook 16 use this computer" every 16 seconds while an Easy Connect link flapped, since every reconnect rotates the token (CDXC:RemoteMachines 2026-11-03 at `registry::issue_grant`). A new token for a computer that already had access lets in no one new, so only a grant where there was none, or one that now counts as the owner's or the app's (more it may do, `registry::owner_issued`, `registry::app_connected`), is logged.
+            */
+            let widened = (!was_owner_issued && registry::owner_issued(server_id))
+                || (!was_app_connected && registry::app_connected(server_id));
+            if matches!(grant, Ok(Some(_))) && (!had_grant || widened) {
                 crate::audit::record(
                     crate::audit::Action::new(
                         "computers.grant",

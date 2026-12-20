@@ -24,9 +24,14 @@ fn panel_selection(window: &mut Window, cx: &mut gpui::App) -> String {
 
 impl VoicePanelWindow {
     /// One paragraph of line `row`, part of the window's selection in reading order.
+    ///
+    /// CDXC:ScreenshotMode 2026-12-19 WHY: every transcript paragraph (the user's words and the agent's) is drawn here, so Broadcast mode masks it once here. Copy message copies the real line; a selection copies what is drawn.
     pub(super) fn selectable_part(row: usize, part: usize, text: String) -> SelectableText {
-        SelectableText::new(SharedString::from(format!("voice-line-{row}-{part}")), text)
-            .document_order((row as u64) * 1_000 + part as u64)
+        SelectableText::new(
+            SharedString::from(format!("voice-line-{row}-{part}")),
+            crate::app::screenshot_mode::masked_string(text),
+        )
+        .document_order((row as u64) * 1_000 + part as u64)
     }
 
     /// Wraps line `row` so a right press on it opens its menu, copying `message` as a whole.

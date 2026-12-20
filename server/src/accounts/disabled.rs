@@ -35,6 +35,15 @@ impl Refusal {
         }
     }
 
+    /// The card shown on a session whose account is set to Manual (rigid): it stays on the
+    /// account (`SavedAccount::keeps_its_sessions`).
+    fn stays_put(self) -> &'static str {
+        match self {
+            Self::Organization => "This account's organization disabled Claude subscription access. It is set to Manual (rigid), so this chat stays on it. Switch this chat's account to continue.",
+            Self::Plan => "This account's Claude plan can't be used (a payment is past due or the plan ended). It is set to Manual (rigid), so this chat stays on it. Renew the plan or switch this chat's account.",
+        }
+    }
+
     /// The card shown when no other account can take the session over.
     fn no_replacement(self) -> &'static str {
         match self {
@@ -160,7 +169,19 @@ fn session_refusals(session: &Value) -> Option<RefusalScan> {
     })
 }
 
-/// Why the session's current login was refused: a refusal recorded after the session moved to this account, under this account's own login, with no real reply after it.
+/// The refusal in `scan` that still stands: recorded after the session moved to the account (`since`) and after the account last signed in (`signed_in_at`), with no real reply after it.
+///
+/// CDXC:AgentProviders 2026-12-19 WHY:
+/// GitHub #1881: a plan was renewed and its account reconnected, but the chat's old refusal marked the account disabled again on the next send, and the blocked send meant no reply could ever replace that refusal. Only a sign-in counts here, not a good usage reading as in login_expired.rs: usage still reads fine on an account Claude refuses.
+fn standing_refusal(scan: RefusalScan, since: i64, signed_in_at: Option<i64>) -> Option<Refusal> {
+    let (refused, refusal) = scan.refused?;
+    (refused > since
+        && signed_in_at.is_none_or(|signed_in| refused > signed_in)
+        && scan.replied_at.is_none_or(|replied| replied < refused))
+    .then_some(refusal)
+}
+
+/// Why the session's current login was refused (`standing_refusal`), under this account's own login.
 fn current_login_refused(
     state: &AppState,
     registry: &Registry,
@@ -174,10 +195,12 @@ fn current_login_refused(
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
         .map(|t| t.timestamp_millis())
         .unwrap_or(i64::MIN);
-    let (refused, refusal) = scan.refused?;
-    if refused <= since || scan.replied_at.is_some_and(|replied| replied >= refused) {
-        return None;
-    }
+    let signed_in_at = account
+        .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
+        .and_then(|a| a.signed_in_at.as_deref())
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp_millis());
+    let refusal = standing_refusal(scan, since, signed_in_at)?;
     if account.is_some_and(|id| written_by_other_login(state, registry, session, id)) {
         return None;
     }
@@ -222,10 +245,10 @@ fn clear_if_working(
     let Some(account) = fresh.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(());
     };
-    if account.disabled.take().is_none() {
+    let Some(disabled) = account.disabled.take() else {
         return Ok(());
-    }
-    account.eligible = true;
+    };
+    account.eligible = disabled.was_eligible.unwrap_or(true);
     let name = account.name.clone();
     store::write(db, &fresh)?;
     log(
@@ -279,10 +302,12 @@ fn mark(
     if account.disabled.is_some() {
         return Ok(false);
     }
+    let was_eligible = account.eligible;
     account.eligible = false;
     account.disabled = Some(DisabledAccount {
         reason: refusal.reason().into(),
         at: Utc::now().to_rfc3339(),
+        was_eligible: Some(was_eligible),
     });
     let name = account.name.clone();
     store::write(db, registry)?;
@@ -306,6 +331,13 @@ fn log(state: &AppState, level: LogLevel, event: &str, details: Value) {
         error: None,
         details: Some(details),
     });
+}
+
+/// The session's account `current` is set to Manual (rigid), so it is never replaced.
+fn keeps_its_sessions(registry: &Registry, current: Option<&str>) -> bool {
+    current
+        .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
+        .is_some_and(SavedAccount::keeps_its_sessions)
 }
 
 /// The account a session on a disabled login moves to: the same ranking a usage-limit switch uses, over accounts set to Automatic with usage left.
@@ -392,6 +424,10 @@ pub(crate) fn recover(
             "reason": reason, "updatedAt": Utc::now().to_rfc3339()
         })
     };
+    if keeps_its_sessions(&registry, current.as_deref()) {
+        super::recovery::save(state, repo, &session, attention(refusal.stays_put()))?;
+        return Ok(true);
+    }
     let workspace_pool = super::workspace_pool::session_pool(db, project, &session, provider);
     let Some(target) = replacement(
         &registry,
@@ -447,6 +483,26 @@ pub(crate) async fn switch_before_send(
     Ok(switched)
 }
 
+/// Why a message can't go out on the session's account `current`: the account is marked, or its login was just refused.
+fn send_refusal(
+    state: &AppState,
+    registry: &Registry,
+    session: &Value,
+    current: Option<&str>,
+) -> Option<Refusal> {
+    current
+        .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
+        .and_then(|account| account.disabled.as_ref())
+        .map(|disabled| {
+            if disabled.reason == UNPAID_REASON {
+                Refusal::Plan
+            } else {
+                Refusal::Organization
+            }
+        })
+        .or_else(|| current_login_refused(state, registry, session, current))
+}
+
 fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(store::error)?;
     let repo = DomainRepository::new(&db, &state.metadata.server_id);
@@ -464,22 +520,9 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
     }
     let registry = store::read(&db)?;
     let current = current_account(state, &registry, &session);
-    let marked = current
-        .as_deref()
-        .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
-        .and_then(|account| account.disabled.as_ref())
-        .map(|disabled| {
-            if disabled.reason == UNPAID_REASON {
-                Refusal::Plan
-            } else {
-                Refusal::Organization
-            }
-        });
-    let Some(refusal) =
-        marked.or_else(|| current_login_refused(state, &registry, &session, current.as_deref()))
-    else {
+    if send_refusal(state, &registry, &session, current.as_deref()).is_none() {
         return Ok(false);
-    };
+    }
     // Usage is read before taking the account gate: it can wait on the network.
     let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
     let _gate = state.accounts.mutation_gate();
@@ -489,9 +532,19 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
     if switch_in_progress(&session) {
         return Ok(false);
     }
+    // Read again: the account may have been reconnected while usage was read.
     let mut registry = store::read(&db)?;
+    let Some(refusal) = send_refusal(state, &registry, &session, current.as_deref()) else {
+        return Ok(false);
+    };
     if let Some(id) = current.as_deref() {
         mark(state, &db, &mut registry, id, refusal)?;
+    }
+    if keeps_its_sessions(&registry, current.as_deref()) {
+        return Err(DomainStateError::bad_request(format!(
+            "{} The message was not sent.",
+            refusal.stays_put()
+        )));
     }
     let workspace_pool =
         super::workspace_pool::session_pool(&db, &project, &session, Provider::Claude);
@@ -571,4 +624,167 @@ async fn wait_for_switch(
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REFUSED_AT: &str = "2026-12-18T23:09:36Z";
+    const BEFORE: &str = "2026-12-18T22:00:00Z";
+    const AFTER: &str = "2026-12-18T23:49:29Z";
+
+    fn ms(at: &str) -> i64 {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .unwrap()
+            .timestamp_millis()
+    }
+
+    /// The 403 from GitHub #1881, trimmed to the fields the check reads.
+    fn refusal(at: &str) -> String {
+        json!({
+            "type": "assistant", "timestamp": at, "isApiErrorMessage": true,
+            "error": "oauth_org_not_allowed",
+            "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due"}]}
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn only_a_refusal_after_the_last_sign_in_stands() {
+        let scan = scan_refusals(&refusal(REFUSED_AT));
+        let stands =
+            |since, signed_in: Option<&str>| standing_refusal(scan, since, signed_in.map(ms));
+        assert_eq!(stands(i64::MIN, None), Some(Refusal::Plan));
+        assert_eq!(stands(i64::MIN, Some(BEFORE)), Some(Refusal::Plan));
+        assert_eq!(stands(i64::MIN, Some(AFTER)), None);
+        assert_eq!(stands(ms(AFTER), None), None);
+    }
+
+    /// A chat on one saved Claude account whose last reply is the refusal above.
+    struct Chat {
+        _temp: tempfile::TempDir,
+        state: std::sync::Arc<AppState>,
+        project: String,
+        session: String,
+    }
+
+    impl Chat {
+        fn new(signed_in_at: &str) -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let state = crate::server::tests::helpers::test_app_state(
+                crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf())),
+            );
+            let transcript = temp.path().join("chat.jsonl");
+            std::fs::write(&transcript, refusal(REFUSED_AT)).unwrap();
+            let db = open_gxserver_database(&state.paths).unwrap();
+            let repo = DomainRepository::new(&db, &state.metadata.server_id);
+            let project = repo
+                .create_project(
+                    json!({"name": "P", "path": temp.path()})
+                        .as_object()
+                        .unwrap(),
+                )
+                .unwrap()["projectId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let session = repo
+                .create_session(
+                    json!({
+                        "agentId": "claude", "kind": "agent", "projectId": project, "title": "Chat",
+                        "runtimeSettings": {
+                            "agentName": "claude", "accountId": "claude-1",
+                            "agentSessionPath": transcript,
+                        },
+                    })
+                    .as_object()
+                    .unwrap(),
+                    true,
+                )
+                .unwrap()["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let mut registry = store::read(&db).unwrap();
+            registry.accounts = vec![serde_json::from_value(json!({
+                "id": "claude-1", "provider": "claude", "selector": "1", "identity": "a@example.com",
+                "name": "A", "color": "neutral", "eligible": true, "sharedHistory": true,
+                "signedInAt": signed_in_at,
+                // A usage reading moved this one after the refusal; it never hides a refusal.
+                "loginConfirmedAt": AFTER,
+            }))
+            .unwrap()];
+            store::write(&db, &registry).unwrap();
+            Self {
+                _temp: temp,
+                state,
+                project,
+                session,
+            }
+        }
+
+        fn db(&self) -> crate::storage::GxserverDatabase {
+            open_gxserver_database(&self.state.paths).unwrap()
+        }
+
+        fn row(&self, db: &rusqlite::Connection) -> Value {
+            DomainRepository::new(db, &self.state.metadata.server_id)
+                .get_session(&self.project, &self.session)
+                .unwrap()
+                .unwrap()
+        }
+
+        /// What the send path finds before it moves the session or blocks the message.
+        fn send_refusal(&self) -> Option<Refusal> {
+            let db = self.db();
+            let registry = store::read(&db).unwrap();
+            send_refusal(&self.state, &registry, &self.row(&db), Some("claude-1"))
+        }
+
+        /// One recovery pass; whether the account is marked disabled after it.
+        fn marked_by_recovery(&self) -> bool {
+            let db = self.db();
+            let repo = DomainRepository::new(&db, &self.state.metadata.server_id);
+            let mut session = self.row(&db);
+            session = repo
+                .update_session(
+                    json!({
+                        "projectId": session["projectId"], "sessionId": session["sessionId"],
+                        "lifecycleState": "running",
+                    })
+                    .as_object()
+                    .unwrap(),
+                )
+                .unwrap();
+            let project = repo.get_project(&self.project).unwrap().unwrap();
+            recover(
+                &self.state,
+                &db,
+                &repo,
+                &store::read(&db).unwrap(),
+                &Snapshot::default(),
+                &project,
+                &session,
+                Provider::Claude,
+            )
+            .unwrap();
+            store::read(&db).unwrap().accounts[0].disabled.is_some()
+        }
+    }
+
+    #[test]
+    fn a_refusal_from_before_the_reconnect_lets_the_send_through() {
+        let chat = Chat::new(AFTER);
+        assert_eq!(chat.send_refusal(), None);
+        assert!(!switch_if_disabled(&chat.state, &chat.project, &chat.session).unwrap());
+        assert!(!chat.marked_by_recovery());
+    }
+
+    #[test]
+    fn a_refusal_after_the_reconnect_still_disables_the_account() {
+        let chat = Chat::new(BEFORE);
+        assert_eq!(chat.send_refusal(), Some(Refusal::Plan));
+        assert!(chat.marked_by_recovery());
+    }
 }

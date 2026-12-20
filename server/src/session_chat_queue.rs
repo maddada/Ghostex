@@ -43,11 +43,6 @@ pub const SESSION_CHAT_QUEUE_STATE_QUEUED: &str = "queued";
 pub const SESSION_CHAT_QUEUE_STATE_SENDING: &str = "sending";
 pub const SESSION_CHAT_QUEUE_STATE_FAILED: &str = "failed";
 
-pub(crate) const MODEL_CHANGE_FAILED_WAIT_REASON: &str =
-    "Waiting: the model change before this message failed. Pick a model again to send it.";
-/// The status chip's words for [`MODEL_CHANGE_FAILED_WAIT_REASON`].
-pub(crate) const MODEL_CHANGE_FAILED_WAIT_LABEL: &str = "Model change failed";
-
 /// What a paused row's status chip says, and its tooltip. Worded here so every client, an older
 /// phone that has no Pause control included, shows the same chip.
 pub(crate) const PAUSED_WAIT_REASON: &str =
@@ -314,12 +309,23 @@ impl SessionChatQueueSnapshot {
         let queue: Vec<SessionChatQueuedPrompt> = self
             .queue
             .iter()
-            .map(|prompt| {
+            .filter_map(|prompt| {
                 let mut prompt = prompt.clone();
                 if let Some(words) = crate::chat_import::continued::without_lead_in(&prompt.text) {
                     prompt.text = words;
                 }
-                prompt
+                // Only the chat copy changes. The queue delivers the original bytes.
+                if let Some(words) =
+                    ghostex_gx_chat_core::session::appended_notes::without_system_blocks(
+                        &prompt.text,
+                    )
+                {
+                    if words.is_empty() && prompt.image_paths.is_empty() {
+                        return None;
+                    }
+                    prompt.text = words;
+                }
+                Some(prompt)
             })
             .collect();
         target.insert(
@@ -648,6 +654,7 @@ pub fn handle_session_chat_queue_endpoint(
                 .unwrap_or(&prompt);
             insert_prompt(&mut value, enriched);
             transaction.commit().map_err(sql_error)?;
+            crate::coordinators::task_wait::cancel(&project_id, &session_id);
             (value, true)
         }
         "/api/updateSessionChatQueuedPrompt" => {
@@ -1397,9 +1404,6 @@ fn read_snapshot(
     with_read_tx(db, |db| {
         let pending_model_selection =
             crate::session_chat_model_selection::read_pending(db, project_id, session_id);
-        let model_change_failed = pending_model_selection
-            .as_ref()
-            .is_some_and(|selection| selection.state == "failed");
         let queue_version: i64 = db
             .query_row(
                 r#"
@@ -1430,17 +1434,10 @@ fn read_snapshot(
                 let state: String = row.get(2)?;
                 let version: i64 = row.get(8)?;
                 let paused: bool = row.get(9)?;
-                // A failed pick holds every queued row. In particular, a form answer behind
-                // another message cannot inherit the head row's scheduler annotation.
                 let wait = if paused && state != SESSION_CHAT_QUEUE_STATE_FAILED {
                     Some(QueueWait {
                         text: PAUSED_WAIT_REASON.to_string(),
                         label: PAUSED_WAIT_LABEL.to_string(),
-                    })
-                } else if model_change_failed && state == SESSION_CHAT_QUEUE_STATE_QUEUED {
-                    Some(QueueWait {
-                        text: MODEL_CHANGE_FAILED_WAIT_REASON.to_string(),
-                        label: MODEL_CHANGE_FAILED_WAIT_LABEL.to_string(),
                     })
                 } else {
                     queue_wait_reason(&id)

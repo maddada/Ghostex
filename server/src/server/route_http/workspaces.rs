@@ -151,16 +151,19 @@ pub(super) async fn route_workspaces_http(
         caller,
     } = request;
     Ok(match endpoint.path.as_str() {
-        "/api/readWorkspaces" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |_, db, _, _| {
-                read_sidebar_workspaces(db)
-                    .map(|workspaces| json!({ "sidebarWorkspaces": workspaces }))
-            },
-        ),
+        "/api/readWorkspaces" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |_, db, _, _| {
+                    read_sidebar_workspaces(db)
+                        .map(|workspaces| json!({ "sidebarWorkspaces": workspaces }))
+                },
+            )
+            .await
+        }
         "/api/createWorkspace" => {
             if let Some(refused) =
                 workspace_write_gate(&endpoint.path, &request_id, &caller, &body_json)
@@ -182,6 +185,7 @@ pub(super) async fn route_workspaces_http(
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
             )
+            .await
         }
         "/api/updateWorkspace" => {
             if let Some(refused) =
@@ -206,7 +210,8 @@ pub(super) async fn route_workspaces_http(
                     }
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
-            );
+            )
+            .await;
             spawn_work_mode_refresh(&state);
             response
         }
@@ -251,7 +256,8 @@ pub(super) async fn route_workspaces_http(
                     delete_workspace_instructions_file(&state.paths, &workspace_id);
                     Ok(json!({ "workspaceId": workspace_id, "sidebarWorkspaces": workspaces }))
                 },
-            );
+            )
+            .await;
             spawn_work_mode_refresh(&state);
             response
         }
@@ -311,6 +317,7 @@ pub(super) async fn route_workspaces_http(
                     }))
                 },
             )
+            .await
         }
         "/api/writeWorkspaceInstructions" => {
             if let Some(refused) =
@@ -343,6 +350,7 @@ pub(super) async fn route_workspaces_http(
                     }))
                 },
             )
+            .await
         }
         "/api/moveProjectToWorkspace" => {
             if let Some(refused) =
@@ -382,7 +390,8 @@ pub(super) async fn route_workspaces_http(
                         "movedProjectIds": changed,
                     }))
                 },
-            );
+            )
+            .await;
             spawn_work_mode_refresh(&state);
             response
         }
@@ -414,6 +423,7 @@ pub(super) async fn route_workspaces_http(
                     }))
                 },
             )
+            .await
         }
         "/api/moveRemoteProjectToWorkspace" => {
             if let Some(refused) =
@@ -450,6 +460,7 @@ pub(super) async fn route_workspaces_http(
                     }))
                 },
             )
+            .await
         }
         _ => {
             return Err(RouteHttpRequest {

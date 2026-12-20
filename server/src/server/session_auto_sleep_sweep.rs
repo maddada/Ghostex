@@ -88,6 +88,9 @@ async fn run_sweep(state: &Arc<AppState>, settings: AutoSleepSettings) {
         if index > 0 {
             tokio::time::sleep(SLEEP_PACING).await;
         }
+        if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some() {
+            continue;
+        }
         let sleeper = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let mut params = Map::new();

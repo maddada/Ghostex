@@ -11,11 +11,12 @@ use serde_json::json;
 
 impl Render for TablePreviewWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (snapshot, source, area) = {
+        let (snapshot, source, real, area) = {
             let chat = self.chat.read(cx);
             (
                 chat.snapshot.clone(),
                 chat.table_preview.source.clone().unwrap_or_default(),
+                chat.table_preview.real.clone(),
                 chat.expanded_area(),
             )
         };
@@ -32,8 +33,12 @@ impl Render for TablePreviewWindow {
         }
         let link_chat = self.chat.downgrade();
         let close_chat = self.chat.downgrade();
+        // A selection in the table Broadcast mode masks copies its real text, mapped inside the
+        // table's own source (Cmd+C reaches this window, not the chat's).
+        let scope = json!({"source": source, "realSource": real});
         let [header, table] = table_preview_content(
             source,
+            real,
             &p,
             &self.scroll,
             move |href, external, cx| {
@@ -50,6 +55,11 @@ impl Render for TablePreviewWindow {
         );
         div()
             .track_focus(&self.focus)
+            .capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+                if crate::app::screenshot_mode::copy_real_selection_in(&scope, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -57,6 +67,16 @@ impl Render for TablePreviewWindow {
             .rounded(px(12.0 * s))
             .border_1()
             .border_color(p.border)
+            // Edit › Copy (Cmd+C on macOS goes through the app menu) copies the table's selection
+            // through the same real-text path as Cmd+C.
+            .map(|card| {
+                #[cfg(not(ghostex_web))]
+                let card =
+                    card.on_action(|_: &crate::app::actions::GpuiEditMenuCopy, window, cx| {
+                        window.dispatch_action(Box::new(gpui_component::input::Copy), cx);
+                    });
+                card
+            })
             .map(|card| {
                 if glass {
                     card.bg(crate::app::helpers::sidebar_glass_tint())
@@ -81,9 +101,11 @@ impl Render for TablePreviewWindow {
 
 /// The preview's two rows: the "Table" header with its MD, CSV and close buttons, over the table
 /// itself, scrolling. Shared by the chat's preview window and the app's Markdown table popup
-/// (window/markdown_table_modal.rs); each wraps them in its own card and handles Escape.
+/// (window/markdown_table_modal.rs); each wraps them in its own card and handles Escape. `real` is
+/// the table's real twin while Broadcast mode masked it: MD and CSV copy it.
 pub(crate) fn table_preview_content(
     source: String,
+    real: Option<String>,
     p: &ChatAppearance,
     scroll: &gpui::ScrollHandle,
     open_link: impl Fn(&str, bool, &mut gpui::App) + Send + Sync + 'static,
@@ -95,6 +117,29 @@ pub(crate) fn table_preview_content(
     style.highlight_theme = super::super::markdown_style::highlight_theme(p.light);
     // The transcript's adaptive layout with more room: columns share the window's width and wrap,
     // and the table only scrolls sideways when the window is still too narrow for their floors.
+    // A link inside a masked table opens and copies its real address (`real_link`).
+    let real_href = std::sync::Arc::new({
+        let pair = real
+            .clone()
+            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+            .map(|real| (source.clone(), real));
+        let real_links = std::sync::OnceLock::new();
+        move |href: &str| -> String {
+            pair.as_ref()
+                .and_then(|(shown, real)| {
+                    real_links
+                        .get_or_init(|| {
+                            ghostex_gx_chat_core::transcript::real_selection::RealLinks::new(
+                                shown, real,
+                            )
+                        })
+                        .get(href)
+                })
+                .unwrap_or_else(|| href.to_owned())
+        }
+    });
+    let menu_href = real_href.clone();
+    let menu = crate::app::link_menu::text_view_link_menu();
     let table = TextView::markdown("chat-table-preview", source.clone())
         .min_w_0()
         .max_w(gpui::relative(1.0))
@@ -103,16 +148,18 @@ pub(crate) fn table_preview_content(
             if !event.standard_click() {
                 return;
             }
-            open_link(href, event.modifiers().shift, cx);
+            open_link(&real_href(href), event.modifiers().shift, cx);
         })
-        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
+        .on_link_secondary_click(move |href, modifiers, window, cx| {
+            menu(&menu_href(href), modifiers, window, cx)
+        })
         .selectable(true)
         .style(style)
         .text_size(px(14.0 * s))
         .line_height(px(22.75 * s))
         .text_color(p.prose);
-    let markdown = source.clone();
-    let csv = source;
+    let markdown = crate::app::screenshot_mode::real_piece(&source, real.as_deref());
+    let csv = markdown.clone();
     let mut body = div()
         .id("chat-table-preview-body")
         .size_full()

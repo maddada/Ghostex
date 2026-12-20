@@ -50,8 +50,11 @@ impl NativeChatView {
         let plan_text = text(plan, "text");
         let toggle_key = key.clone();
         let hover = super::cards::card_hover_fill(p);
-        let copy_text = plan_text.clone();
-        let save_text = plan_text.clone();
+        // Copy, Save to Markdown and the menu take the plan's real text (Broadcast mode masks only
+        // what is drawn).
+        let real_text = plan["realText"].as_str().map(str::to_string);
+        let copy_text = crate::app::screenshot_mode::real_piece(&plan_text, real_text.as_deref());
+        let save_text = copy_text.clone();
         let menu_text = plan_text.clone();
         let chat = cx.weak_entity();
         let header = div()
@@ -104,14 +107,23 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
+                })
+            })
             .when(!menu_text.is_empty(), |row| {
                 row.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        if this.show_text_menu(menu_text.clone(), event.position, window, cx) {
+                        if this.show_text_menu(
+                            menu_text.clone(),
+                            real_text.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        ) {
                             cx.stop_propagation();
                         }
                     }),
@@ -126,9 +138,10 @@ impl NativeChatView {
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
                 .text_color(p.card_muted)
-                .child(self.markdown(
+                .child(self.rich_markdown_real(
                     format!("plan-card-body:{id}"),
                     text(plan, "markdown"),
+                    plan["realMarkdown"].as_str(),
                     &plan["references"],
                     p,
                     cx,

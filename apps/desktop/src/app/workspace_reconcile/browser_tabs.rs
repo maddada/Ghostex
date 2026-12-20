@@ -14,6 +14,7 @@ use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::app::view_strip_order::ViewStripEntry;
 use crate::app::window::*;
+use crate::app::workspace_browser::browser_sign_ins_label;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -220,6 +221,17 @@ impl GhostexGpuiApp {
             }
             cef::BrowserPageMetadataEvent::ContextMenuRequested(menu) => {
                 self.show_browser_page_context_menu(tab_id, menu, window, cx);
+            }
+            // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+            // cef/shell/lifecycle.rs).
+            cef::BrowserPageMetadataEvent::EscapePressed => {
+                if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::ContextMenu) {
+                    self.close_gpui_titlebar_popup(
+                        Some(GpuiTitlebarPopupKind::ContextMenu),
+                        window,
+                        cx,
+                    );
+                }
             }
             cef::BrowserPageMetadataEvent::TitleChanged(title) => {
                 /*
@@ -650,6 +662,21 @@ impl GhostexGpuiApp {
             .map(|tab| tab.profile_id)
             .unwrap_or_else(|| self.browser_profiles.active_profile_id());
         let mut menu = GpuiContextMenu::new();
+        // Whose sign-ins the tab uses (CDXC:Browser 2026-12-19 in app/workspace_browser.rs).
+        if let Some(mark) = self
+            .browser_tabs
+            .active_tab_for_pane(pane_id)
+            .and_then(|tab| self.browser_tab_sign_ins_mark(tab))
+        {
+            menu = menu
+                .menu_with_icon(
+                    browser_sign_ins_label(&mark),
+                    mark.asset,
+                    true,
+                    Box::new(gpui::NoAction {}),
+                )
+                .separator();
+        }
         for profile_id in self.browser_profiles.profile_ids() {
             menu = self.browser_profile_menu_row(
                 menu,

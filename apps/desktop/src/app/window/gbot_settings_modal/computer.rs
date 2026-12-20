@@ -174,7 +174,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
-                                .child(detail),
+                                .child(crate::app::screenshot_mode::masked_string(detail)),
                         )
                     }),
             )
@@ -421,13 +421,13 @@ impl GpuiGbotSettingsModalWindow {
         if self.remote {
             return card
                 .body(format!(
-                    "Turn it on for {list} in Settings > Remote on the GBot's computer, so GBots can use {them}."
+                    "Turn it on for {list} in Settings > Devices on the GBot's computer, so GBots can use {them}."
                 ))
                 .render(&NoticeColors::modal(&self.kit));
         }
         card.body(format!("Turn it on for {list} so GBots can use {them}."))
             .action(NoticeAction::primary(
-                "Open Remote settings",
+                "Open Devices",
                 bind_press(cx, |this: &mut Self, _window, cx| {
                     (this.host)(GbotSettingsModalCommand::OpenRemoteSettings, cx);
                 }),

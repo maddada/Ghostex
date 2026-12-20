@@ -23,9 +23,18 @@ impl GhostexGpuiApp {
         };
 
         match command_type {
+            "reviewRemoteRemoval" => {
+                if let Some(id) = command.get("machineId").and_then(serde_json::Value::as_str) {
+                    self.review_remote_removal(id, cx);
+                }
+            }
             "openRemoteGraph" => {
-                self.close_app_modal_from_bridge(cx);
-                self.open_remote_graph(cx);
+                let request =
+                    crate::app::window::settings_modal::SettingsOpenRequest::from_open_message(
+                        "settings",
+                        &serde_json::Value::Object(command.clone()),
+                    );
+                self.route_remote(request, cx);
             }
             "updateSettings"
             | "updateSettingsPatch"
@@ -223,7 +232,7 @@ impl GhostexGpuiApp {
             {
                 self.run_quick_access_command_row(command_type, command, window, cx);
             }
-            // Settings > Remote's Connect a phone and Connect a computer (tabs/remote/).
+            // Settings > Devices's Connect a phone and Connect a computer (tabs/remote/).
             "openConnectDevice" => {
                 let device = command
                     .get("device")
@@ -235,7 +244,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            // Settings > Remote's Open screen on a connected computer's dialog
+            // Settings > Devices's Open screen on a connected computer's dialog
             // (tabs/remote/remote_screen.rs).
             "openRemoteScreen" => {
                 if let Some(machine_id) =
@@ -244,7 +253,16 @@ impl GhostexGpuiApp {
                     self.remote_screen_open(machine_id.to_string(), cx);
                 }
             }
-            // Settings > Remote's Pair again line (tabs/remote/pair_again.rs).
+            // Turn on in a connected computer's dialog in Settings > Devices, while its Remote screen
+            // is off (tabs/remote/remote_screen.rs, app/remote_screen_state.rs).
+            "turnOnRemoteScreen" => {
+                if let Some(machine_id) =
+                    command.get("machineId").and_then(serde_json::Value::as_str)
+                {
+                    self.remote_screen_turn_on(machine_id.to_string(), cx);
+                }
+            }
+            // Settings > Devices's Pair again line (tabs/remote/pair_again.rs).
             "openSecurityUpgradeNotice" => {
                 self.reopen_gpui_security_upgrade_modal(cx);
             }

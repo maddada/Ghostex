@@ -182,6 +182,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "claudeWeb" => "agent-icons/claude.svg",
         "grokWeb" => "agent-icons/grok-build.svg",
         "codexWeb" => "agent-icons/codex.svg",
+        "hermesWeb" => "agent-icons/hermes-agent.svg",
         "grokBot" => "agent-icons/grok-build.svg",
         "code" => "modals/space-editor/brand-vscode.svg",
         "storybook" => "modals/settings/code-dots.svg",
@@ -199,6 +200,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "terminal" => "modals/settings/terminal-2.svg",
         // They drew the globe below until 2026-11-09 (User, Q2037: their own icons).
         "voiceAgent" => "titlebar/headset.svg",
+        "freefall" => "titlebar/parachute.svg",
         "readAloud" => "titlebar/volume.svg",
         "sessionNotes" => "modals/settings/note.svg",
         "sessionTags" => "modals/settings/tag.svg",
@@ -208,6 +210,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "catchMeUp" => "titlebar/history.svg",
         "ghostexApps" => "titlebar/device-desktop.svg",
         "allAutomations" => "modals/settings/bolt.svg",
+        "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
         "terminalShaders" => "modals/settings/sparkles.svg",
         "toolCallLines" => "titlebar/list-details.svg",
         _ => "modals/settings/world.svg",

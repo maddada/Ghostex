@@ -608,6 +608,11 @@ pub struct TerminalView {
     configured_font_size: Pixels,
     frame: Option<TerminalSnapshot>,
     row_cache: Vec<Option<Arc<RowLayout>>>,
+    /// Broadcast mode's screen mask the cached rows were laid out under
+    /// (`broadcast_row_masks`); a change lays every row out again.
+    row_mask_key: Option<u64>,
+    /// The rows inside a private key block as they were last laid out (`broadcast_row_masks`).
+    row_key_block: Vec<bool>,
     /// Atlas textures of the Kitty graphics pictures on screen: image id to (pixels generation, texture).
     image_textures: HashMap<u32, (u64, Arc<RenderImage>)>,
     /// Frees `image_textures` from the window's atlas when this view goes away.
@@ -792,6 +797,8 @@ impl TerminalView {
             configured_font_size,
             frame: None,
             row_cache: Vec::new(),
+            row_mask_key: None,
+            row_key_block: Vec::new(),
             image_textures: HashMap::new(),
             image_textures_release: None,
             cached_metrics: None,
@@ -3089,10 +3096,24 @@ impl TerminalView {
         if self.row_cache.len() != frame.rows.len() {
             self.row_cache = vec![None; frame.rows.len()];
         }
+        // Broadcast mode turning on or off (or new private values while on) lays every row out
+        // again; while it is off this is the only cost.
+        let mask_key = crate::app::screenshot_mode::screenshot_mode_on()
+            .then(ghostex_gx_chat_core::screen_mask::known_values_generation);
+        if mask_key != self.row_mask_key {
+            self.row_mask_key = mask_key;
+            self.row_cache.fill(None);
+        }
+        let row_masks = mask_key
+            .map(|_| broadcast_row_masks(frame, &mut self.row_cache, &mut self.row_key_block));
         for (index, row) in frame.rows.iter().enumerate() {
             if self.row_cache[index].is_none() {
+                let masked = row_masks
+                    .as_ref()
+                    .map(|masks| masks[index].as_slice())
+                    .filter(|masked| !masked.is_empty());
                 self.row_cache[index] = Some(Arc::new(build_row_layout(
-                    row, frame, &self.font, metrics, window,
+                    row, frame, &self.font, metrics, masked, window,
                 )));
             }
         }
@@ -4738,11 +4759,173 @@ fn push_cell_graphics(
 
 /// Shape one row into cached layout: merged background/overline spans plus
 /// batched same-style text runs with forced cell advance.
+/// The columns of each row that Broadcast mode masks, for the rows about to be laid out.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY:
+/// Terminals are masked where a row is laid out, keeping every cell: each masked character is drawn as `•` in its own cell with its own colours, so the cursor, selection, copy (which reads the terminal, not the layout) and the boxes agent screens draw stay where they are. Soft-wrapped rows are joined into one line before matching, so a key split over two rows is still caught; when any row of a line must be laid out again, the whole line is, since a mask can reach across its rows. Only rows already being laid out are scanned, so an unchanged screen costs nothing more.
+/// SEE-ALSO: packages/gx-chat-core/src/screen_mask/ (the detector, `MaskStyle::Cells`), apps/desktop/src/app/screenshot_mode.rs.
+fn broadcast_row_masks(
+    frame: &TerminalSnapshot,
+    row_cache: &mut [Option<Arc<RowLayout>>],
+    key_block_rows: &mut Vec<bool>,
+) -> Vec<Vec<std::ops::Range<u16>>> {
+    let rows = &frame.rows;
+    // No row to lay out: nothing changed, so no row went in or out of a key block either.
+    if key_block_rows.len() == rows.len() && row_cache.iter().all(Option::is_some) {
+        return Vec::new();
+    }
+    // A private key printed with hard newlines (`cat id_rsa`): the rows between its BEGIN and END
+    // lines are masked whole, as the detector only sees one line at a time and a short last line
+    // looks like nothing. A row that goes in or out of such a block is laid out again.
+    let mut inside = false;
+    let in_block: Vec<bool> = rows
+        .iter()
+        .map(|row| {
+            let end = row_contains(row, "-----END");
+            if row_contains(row, "PRIVATE KEY-----") && row_contains(row, "BEGIN") {
+                // A block on one line is the detector's; only an open header starts one here.
+                inside = !end;
+                return false;
+            }
+            // Only base64 body lines are the key: any other line (the END line, code or prose that
+            // names the markers) ends the block, so it can't blank the rest of the screen. An
+            // encrypted key's `Proc-Type:` and `DEK-Info:` lines and the blank line after them
+            // keep it open (the header lines masked too).
+            if !inside || end {
+                inside = false;
+                return false;
+            }
+            if row_is_blank(row) {
+                return false;
+            }
+            let header = row_contains(row, "Proc-Type:") || row_contains(row, "DEK-Info:");
+            inside = header || row_is_base64(row);
+            inside
+        })
+        .collect();
+    if *key_block_rows != in_block {
+        for (index, (now, was)) in in_block
+            .iter()
+            .zip(key_block_rows.iter().chain(std::iter::repeat(&false)))
+            .enumerate()
+        {
+            if now != was {
+                row_cache[index] = None;
+            }
+        }
+        *key_block_rows = in_block.clone();
+    }
+    // Nothing to lay out: no masks needed (the caller asks only for rows it lays out).
+    if row_cache.iter().all(Option::is_some) {
+        return Vec::new();
+    }
+    let mut masks = vec![Vec::new(); rows.len()];
+    for (index, row) in rows.iter().enumerate() {
+        if in_block[index] && row_cache[index].is_none() {
+            masks[index].push(0..row.cells.len() as u16);
+        }
+    }
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start;
+        while end + 1 < rows.len() && rows[end].wraps {
+            end += 1;
+        }
+        if row_cache[start..=end].iter().any(Option::is_none) {
+            // The line's text, with where each character sits: (byte offset, row, column, cells).
+            let mut text = String::new();
+            let mut places: Vec<(usize, usize, u16, u16, char)> = Vec::new();
+            for (row_index, row) in rows.iter().enumerate().take(end + 1).skip(start) {
+                for (col, cell) in row.cells.iter().enumerate() {
+                    let cells = match cell.width {
+                        VtCellWide::SpacerTail | VtCellWide::SpacerHead => continue,
+                        VtCellWide::Wide => 2,
+                        VtCellWide::Narrow => 1,
+                    };
+                    let base = if cell.invisible { ' ' } else { cell.base };
+                    places.push((text.len(), row_index, col as u16, cells, base));
+                    text.push(base);
+                    if let Some(combining) = &cell.combining {
+                        text.push_str(combining);
+                    }
+                }
+            }
+            for span in ghostex_gx_chat_core::screen_mask::screen_spans(&text) {
+                use ghostex_gx_chat_core::screen_mask::MaskKind;
+                let from = span.start + span.keep;
+                // An address keeps its `@`, dots and colons, as the labels' masks do.
+                let structural = matches!(
+                    span.kind,
+                    MaskKind::Email | MaskKind::Target | MaskKind::Ipv4 | MaskKind::Ipv6
+                );
+                for &(offset, row_index, col, cells, base) in &places {
+                    if structural && matches!(base, '@' | '.' | ':') {
+                        continue;
+                    }
+                    if offset >= from && offset < span.end {
+                        let row_masks: &mut Vec<std::ops::Range<u16>> = &mut masks[row_index];
+                        match row_masks.last_mut() {
+                            Some(last) if last.end == col => last.end = col + cells,
+                            _ => row_masks.push(col..col + cells),
+                        }
+                    }
+                }
+            }
+            row_cache[start..=end].fill(None);
+        }
+        start = end + 1;
+    }
+    masks
+}
+
+/// Whether `row` holds nothing but spaces.
+fn row_is_blank(row: &SnapshotRow) -> bool {
+    row.cells.iter().all(|cell| matches!(cell.base, ' ' | '\0'))
+}
+
+/// Whether `row` reads as a line of a PEM block's body: base64 characters only, and some.
+fn row_is_base64(row: &SnapshotRow) -> bool {
+    let mut any = false;
+    for cell in &row.cells {
+        match cell.base {
+            ' ' => {}
+            c if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=') => any = true,
+            _ => return false,
+        }
+    }
+    any
+}
+
+/// Whether `row`'s characters hold `needle` (ASCII), without building the row's text.
+fn row_contains(row: &SnapshotRow, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    let cells = &row.cells;
+    'start: for start in 0..cells.len() {
+        let (mut at, mut matched) = (start, 0);
+        while matched < needle.len() {
+            let Some(cell) = cells.get(at) else {
+                continue 'start;
+            };
+            at += 1;
+            if matches!(cell.width, VtCellWide::SpacerTail | VtCellWide::SpacerHead) {
+                continue;
+            }
+            if cell.base as u32 != u32::from(needle[matched]) {
+                continue 'start;
+            }
+            matched += 1;
+        }
+        return true;
+    }
+    false
+}
+
 fn build_row_layout(
     row: &SnapshotRow,
     frame: &TerminalSnapshot,
     config: &TerminalFontConfig,
     metrics: CellMetrics,
+    masked: Option<&[std::ops::Range<u16>]>,
     window: &mut Window,
 ) -> RowLayout {
     let mut bg_spans: Vec<CellSpan> = Vec::new();
@@ -4794,6 +4977,37 @@ fn build_row_layout(
             VtCellWide::Narrow | VtCellWide::Wide => {}
         }
         if cell_is_blank(cell) {
+            continue;
+        }
+        // Broadcast mode: a masked cell draws one bullet per cell it covers (`broadcast_row_masks`).
+        if masked.is_some_and(|masked| masked.iter().any(|range| range.contains(&col))) {
+            let cells: u16 = if cell.width == VtCellWide::Wide { 2 } else { 1 };
+            let mut run = cell_text_run(cell, fg, 0, config);
+            run.underline = None;
+            run.strikethrough = None;
+            let appendable = batch_run.as_ref().is_some_and(|batch| {
+                batch.font == run.font
+                    && batch.color == run.color
+                    && batch.underline == run.underline
+                    && batch.strikethrough == run.strikethrough
+            }) && batch_col + batch_cells == col;
+            if !appendable {
+                flush(
+                    &mut batch_run,
+                    &mut batch_text,
+                    batch_col,
+                    Some(metrics.cell_width),
+                    &mut runs,
+                    window,
+                );
+                batch_col = col;
+                batch_cells = 0;
+                batch_run = Some(run);
+            }
+            for _ in 0..cells {
+                batch_text.push('•');
+            }
+            batch_cells += cells;
             continue;
         }
         if cell.width == VtCellWide::Narrow

@@ -195,6 +195,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     keep_open: bool,
     /// When the window was last shown; presses elsewhere from before do not count.
     shown_at: Instant,
+    /// Broadcast mode as the page was last loaded under; a flip reloads it (`render`).
+    broadcast_loaded: bool,
     palette: ModalPalette,
     url: String,
     /// The page's title, for screen readers and its pill while hidden: the page shows its own.
@@ -387,6 +389,7 @@ impl GpuiVisualPageModalWindow {
             hidden: false,
             keep_open: keep_open(),
             shown_at: Instant::now(),
+            broadcast_loaded: crate::app::screenshot_mode::screenshot_mode_on(),
             palette,
             url,
             title_known: title.is_some(),
@@ -565,6 +568,20 @@ impl GpuiVisualPageModalWindow {
                             .spawn(async move {
                                 let _ = modal.update(&mut async_cx, |this, cx| {
                                     (this.host)(VisualPageModalCommand::OpenSettings, cx)
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
+                    // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+                    // cef/shell/lifecycle.rs).
+                    cef::BrowserPageMetadataEvent::EscapePressed => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    this.dismiss_page_context_menu(cx);
                                 });
                             })
                             .detach();
@@ -1081,7 +1098,7 @@ impl GpuiVisualPageModalWindow {
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("The page's file changed. Reload it")
+                crate::app::screenshot_mode::tooltip("The page's file changed. Reload it")
                     .build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.refresh_page(cx)))
@@ -1221,6 +1238,14 @@ impl GpuiVisualPageModalWindow {
 
 impl Render for GpuiVisualPageModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: gxserver serves a page masked or not by Broadcast
+        // mode when it is loaded (server/src/visual_pages/broadcast_mask.rs), so an open page is
+        // loaded again when the switch flips; the reload keeps its draft and scroll (`reload_page`).
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        if broadcast != self.broadcast_loaded {
+            self.broadcast_loaded = broadcast;
+            self.reload_page(cx);
+        }
         let p = self.palette;
         let band = self.top_band(cx);
         self.find.sync(
@@ -1313,7 +1338,7 @@ impl Render for GpuiVisualPageModalWindow {
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             });
         // The page's own backdrop runs under the band (`glass.rs`): its picture and tint, or the
         // top colour of its painted dusk or dawn.
@@ -1477,7 +1502,12 @@ impl GpuiVisualPageModalWindow {
         &mut self,
         menu: cef::BrowserPageContextMenu,
     ) -> cef::BrowserPageContextMenu {
-        let menu = menu.without_history();
+        let mut menu = menu.without_history();
+        // Inspect Element only for developers (CDXC:ContextMenus 2026-12-15 on
+        // `without_inspect_element`).
+        if !crate::shared_settings::shared_sidebar_settings_snapshot().debugging_mode() {
+            menu = menu.without_inspect_element();
+        }
         self.page_context_menu = Some(PageContextMenu {
             run: Rc::downgrade(&menu.run),
             opened_at: Instant::now(),
@@ -1534,8 +1564,9 @@ fn report_page_presses(
 fn dismiss_page_context_menu_on_click_away(
     window: &mut Window,
     cx: &mut Context<GpuiVisualPageModalWindow>,
-) -> [Subscription; 2] {
+) -> [Subscription; 3] {
     let own_window = gpui::Window::window_handle(window).window_id();
+    let modal = cx.entity().downgrade();
     [
         cx.observe_global_in::<super::popup_dismissal::PagePointerPress>(
             window,
@@ -1566,6 +1597,24 @@ fn dismiss_page_context_menu_on_click_away(
             super::popup_dismissal::dismiss_on_focus_loss(this, window, cx, |this, _, cx| {
                 this.dismiss_page_context_menu(cx);
             });
+        }),
+        // Escape closes the menu, which never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+        // cef/shell/lifecycle.rs): this window's own keys here, the page's through
+        // `EscapePressed`.
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let key = &event.keystroke;
+            if key.key != "escape"
+                || key.modifiers.modified()
+                || gpui::Window::window_handle(window).window_id() != own_window
+            {
+                return;
+            }
+            let dismissed = modal
+                .update(cx, |this, cx| this.dismiss_page_context_menu(cx))
+                .unwrap_or(false);
+            if dismissed {
+                cx.stop_propagation();
+            }
         }),
     ]
 }

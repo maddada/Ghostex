@@ -1,7 +1,8 @@
-//! Grok Build: the plan usage of the Grok Build CLI (`grok`) signed in on this computer, read the
-//! way Grok Build reads it for its own `/usage`: its billing service, with the sign-in Grok Build
-//! keeps in `~/.grok/auth.json`. Ghostex never signs in to xAI for it, never renews, writes or keeps
-//! a copy of that sign-in: each read takes the current token from Grok Build's file and drops it.
+//! Grok Build: the plan usage of the CLI signed in on this computer. Prefer its
+//! own plan report. Older builds need a direct billing read with their existing
+//! sign-in. Ghostex never renews or saves Grok Build credentials. Since 2026-12-14
+//! Add account runs Grok Build's own `grok login` when it is signed out (cli_login.rs,
+//! Q1508), which replaces telling the user to run it; the sign-in stays Grok Build's.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
 //! User: "we need to get usage for cursor account and show it please but from grok build instead
@@ -14,9 +15,9 @@
 //! Antigravity: it reports whoever Grok Build is signed in as.
 //!
 //! CDXC:AgentProviders 2026-12-03 WHY:
-//! `grok usage --json` prints the plan's limit only on Grok's daemon route; on the shell route
+//! On older builds `grok usage --json` prints the plan's limit only on Grok's daemon route; on the shell route
 //! (grok 1.0.103, the Mac on 2026-12-03) it exits 1 with "can't show your plan's usage here yet".
-//! So the read calls the service `/usage` calls: `GET {cli-chat-proxy}/billing?format=credits`
+//! Only for that fallback, the read calls the service `/usage` calls: `GET {cli-chat-proxy}/billing?format=credits`
 //! (seen in grok 1.0.103's binary and its log line "billing: fetched credits config"). The request,
 //! the `auth.json` entry choice (the `https://auth.x.ai::` OIDC scope, then the legacy
 //! `https://accounts.x.ai/sign-in`), the answer's fields, the plan names and the team rule follow
@@ -27,6 +28,8 @@
 //! renews it itself.
 //! SEE-ALSO: server/src/accounts/usage_only/antigravity.rs (the other CLI signed in on this computer).
 
+mod cli;
+
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
@@ -36,6 +39,7 @@ use super::signin::{Progress, SignedIn};
 use super::store::{Credential, UsageAccount};
 use super::{Detail, Reading};
 use crate::accounts::model::UsageWindow;
+use crate::paths::GxserverPaths;
 
 const NAME: &str = "Grok Build";
 /// Grok Build's own default for `GROK_CLI_CHAT_PROXY_BASE_URL` (its docs, 02-authentication.md).
@@ -50,7 +54,7 @@ const IDENTITY: &str = "grok:this-computer";
 pub(super) const FALLBACK_NAME: &str = "Signed in on this computer";
 
 const SIGNED_OUT: &str =
-    "Grok Build isn't signed in on this computer. Run `grok login`, then try again.";
+    "Grok Build isn't signed in on this computer. Sign it in from Settings > Accounts.";
 const EXPIRED: &str = "Grok Build's sign-in on this computer has expired. Open Grok Build so it renews it, then Refresh.";
 const TEAM: &str = "This Grok Build sign-in is a team's, which has no personal usage limit.";
 const NO_USAGE: &str = "Grok Build didn't report this plan's usage.";
@@ -148,16 +152,42 @@ fn get(path: &str, token: &str) -> Result<http::Answer, Failure> {
 
 /// Adds this computer's Grok Build entry: nothing to sign in to, only a first read that proves
 /// Grok Build is signed in and its plan reports usage.
-pub(crate) fn sign_in(progress: &Progress) -> Result<SignedIn, Failure> {
+pub(super) fn sign_in(progress: &Progress) -> Result<(SignedIn, Reading), Failure> {
     progress.saving();
-    let login = login()?;
-    read_with(&login)?;
-    Ok(SignedIn {
-        identity: IDENTITY.to_string(),
-        name: display_name(&login.email, &login.name),
-        email: login.email,
-        credential: Credential::default(),
-    })
+    let plan = read_plan()?;
+    // A slow report can finish after Cancel or a second attempt in this window.
+    if progress.wait(std::time::Duration::ZERO) {
+        return Err(Failure::Unavailable("Sign-in cancelled.".into()));
+    }
+    Ok(plan)
+}
+
+fn read_plan() -> Result<(SignedIn, Reading), Failure> {
+    let (reading, email, name) = if let Some(reading) = cli::read()? {
+        // The plan report identifies no user. Do not attach a possibly unrelated
+        // email from an older install to the CLI's current quota.
+        (reading, String::new(), String::new())
+    } else {
+        let login = login()?;
+        (read_with(&login)?, login.email, login.name)
+    };
+    Ok((
+        SignedIn {
+            identity: IDENTITY.to_string(),
+            name: display_name(&email, &name),
+            email,
+            credential: Credential::default(),
+        },
+        reading,
+    ))
+}
+
+/// Who Grok Build is signed in as on this computer: its sign-in's email, else its name. The token
+/// that comes with them is dropped unread.
+pub(super) fn who() -> Option<String> {
+    let login = login().ok()?;
+    let shown = display_name(&login.email, &login.name);
+    (shown != FALLBACK_NAME).then_some(shown)
 }
 
 /// The entry's row title: the email Grok Build's sign-in names, else its name.
@@ -169,11 +199,40 @@ pub(super) fn display_name(email: &str, name: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn read(_account: &UsageAccount) -> Result<(Reading, Option<Credential>), Failure> {
-    read_with(&login()?)
+fn follows_login(account: &UsageAccount) -> bool {
+    let name = account.name.trim();
+    name.is_empty()
+        || name.eq_ignore_ascii_case(FALLBACK_NAME)
+        || name.eq_ignore_ascii_case(account.email.trim())
 }
 
-fn read_with(login: &Login) -> Result<(Reading, Option<Credential>), Failure> {
+/// The entry belongs to this computer. A unified reading has no verified email,
+/// so retire the old email and its automatic label together. Keep a custom name.
+pub(super) fn sync_identity(account: &mut UsageAccount, name: &str, email: &str) {
+    if follows_login(account) {
+        account.name = name.to_owned();
+    }
+    account.email = email.to_owned();
+}
+
+pub(crate) fn read(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+) -> Result<(Reading, Option<Credential>), Failure> {
+    let (current, reading) = read_plan()?;
+    if account.email != current.email || (follows_login(account) && account.name != current.name) {
+        // Recheck the label under the store lock in case it changed during the probe.
+        super::store::update(paths, &account.id, |saved| {
+            sync_identity(saved, &current.name, &current.email)
+        })
+        .map_err(|_| {
+            Failure::Unavailable("Ghostex couldn't update the Grok Build account.".into())
+        })?;
+    }
+    Ok((reading, None))
+}
+
+fn read_with(login: &Login) -> Result<Reading, Failure> {
     let billing = get("/billing?format=credits", &login.token)?;
     if billing.refused() {
         return Err(Failure::NeedsSignIn(EXPIRED.into()));
@@ -207,7 +266,7 @@ fn read_with(login: &Login) -> Result<(Reading, Option<Credential>), Failure> {
                         .map(str::to_string)
                 })
         });
-    Ok((map(&billing.body, tier.as_deref())?, None))
+    map(&billing.body, tier.as_deref())
 }
 
 /// `SUPERGROK_HEAVY`, `SuperGrok Heavy` and `supergrok-heavy` all read "SuperGrok Heavy".

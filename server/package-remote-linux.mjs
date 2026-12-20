@@ -250,6 +250,9 @@ async function buildPackage({ config, outputDir, workRoot }) {
   // has a desktop session (CDXC:Tray in server/src/tray/supervisor.rs).
   const trayHelperBin = await buildTrayHelper(config);
   await copyExecutable(trayHelperBin, path.join(binsDir, 'ghostex-tray'), 'ghostex-tray');
+  if (config.localStart) {
+    await stageScreenHelper(config, binsDir);
+  }
 
   /*
    * CDXC:AgentSkills 2026-09-11 WHY:
@@ -350,6 +353,34 @@ async function buildTrayHelper(config) {
   const trayRoot = path.join(repoRoot, 'apps', 'tray-helper');
   await run('cargo', ['build', '--release', '--target', config.rustTarget], { cwd: trayRoot });
   return path.join(cargoTargetRoot(trayRoot), config.rustTarget, 'release', 'ghostex-tray');
+}
+
+/*
+ * CDXC:RemoteScreen 2026-12-17 WHY: no Linux build staged the remote screen helper
+ * (apps/screen-helper), so viewing a Linux desktop from another computer always ended in "That
+ * computer's Ghostex can't share its screen" (gxserver looks for bin/ghostex-screen,
+ * helper_binary in server/src/remote_screen/helper.rs). A local start now builds it into the
+ * package, before the build identity is written, so the install sync copies it with gxserver. It
+ * links x264 and Opus from the system the way prepare-macos-runtime.sh's local start does, and is
+ * skipped with a hint when they are missing. Release packages and remote hosts are unchanged.
+ */
+async function stageScreenHelper(config, binsDir) {
+  const hasLibraries = await run('pkg-config', ['--exists', 'x264', 'opus']).then(
+    () => true,
+    () => false
+  );
+  if (!hasLibraries) {
+    console.warn(
+      'Skipping the remote screen helper: x264 and Opus are not installed (on Arch: sudo pacman -S x264 opus pkg-config).'
+    );
+    return;
+  }
+  await run(path.join(repoRoot, 'tooling', 'build-screen-helper.sh'), [
+    '--target',
+    config.rustTarget,
+    '--dest',
+    binsDir,
+  ]);
 }
 
 function cargoTargetRoot(defaultRoot) {

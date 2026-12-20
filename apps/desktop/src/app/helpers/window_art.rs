@@ -31,9 +31,16 @@ use super::window_art_style::{
 /// How long an artwork that appears over the solid window takes to fade in.
 const ART_FADE_IN: Duration = Duration::from_millis(450);
 
-/// How many finished artworks are kept (about 19 MB each for a 2560 by 1440 artwork), so going back
-/// to a blur, style or artwork just shown is instant.
-const ART_KEEP: usize = 3;
+/// How many finished artworks are kept (about 17.6 MB CPU + 17.6 MB GPU atlas each for a 2560 by
+/// 1440 artwork plus its half-size frosted copy). Keeping 2 (active + previous) preserves instant
+/// switching between the current artwork and the previous appearance/blur/artwork while cutting
+/// worst-case decoded artwork memory by one full slot (~35 MB combined CPU+GPU).
+const ART_KEEP: usize = 2;
+
+/// How long the decoded unblurred source bitmap (`ART_SOURCE`, ~14 MB at 2560x1440) stays warm
+/// after a decode completes so blur/style slider dragging remains instant, before being released
+/// when idle (compressed bytes stay in `ART_FILES` so re-decoding needs no gxserver RPC).
+const ART_SOURCE_IDLE_TTL: Duration = Duration::from_secs(30);
 
 /// How many artwork files are kept in memory (100 to 400 KB each), so going back to an artwork asks
 /// gxserver for nothing.
@@ -122,8 +129,12 @@ fn art_source_key((id, picture, _, _, light): ArtKey) -> SourceKey {
 }
 
 /// The artwork in use decoded and unblurred, so a change of blur, style or colour skips fetching
-/// and decoding it.
+/// and decoding it. Released after [`ART_SOURCE_IDLE_TTL`] of inactivity once the finished artwork
+/// is cached.
 static ART_SOURCE: Mutex<Option<(SourceKey, Arc<image::RgbaImage>)>> = Mutex::new(None);
+/// Generation counter bumped whenever `ART_SOURCE` is touched so idle release only drops it after
+/// no decode has used it for [`ART_SOURCE_IDLE_TTL`].
+static ART_SOURCE_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Recent artwork files, least recently used first.
 static ART_FILES: Mutex<Vec<(SourceKey, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
@@ -556,7 +567,10 @@ fn make_artwork(choice: ArtChoice, cx: &mut App) {
             source
                 .as_ref()
                 .filter(|(kept, _)| *kept == file_key)
-                .map(|(_, source)| source.clone())
+                .map(|(_, source)| {
+                    ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed);
+                    source.clone()
+                })
         });
         let source = match kept {
             Some(source) => Some(source),
@@ -566,6 +580,7 @@ fn make_artwork(choice: ArtChoice, cx: &mut App) {
                         .spawn(async move { decode_artwork_rgba(&bytes, yours).map(Arc::new) })
                         .await;
                     if let (Some(source), Ok(mut kept)) = (&source, ART_SOURCE.lock()) {
+                        ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed);
                         *kept = Some((file_key, source.clone()));
                     }
                     source
@@ -596,6 +611,7 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
         .lock()
         .ok()
         .and_then(|art| art.map(|art| art.key()));
+    let had_result = result.is_some();
     let (evicted, fade, preview_image) = {
         let Ok(mut decoded) = DECODED.lock() else {
             return;
@@ -642,6 +658,19 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
         if let Some(frosted) = old.frosted {
             cx.drop_image(frosted, None);
         }
+    }
+    if had_result {
+        let source_gen = ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+        let timer = cx.background_executor().timer(ART_SOURCE_IDLE_TTL);
+        cx.spawn(async move |_| {
+            timer.await;
+            if ART_SOURCE_GEN.load(Ordering::Relaxed) == source_gen
+                && let Ok(mut source) = ART_SOURCE.lock()
+            {
+                *source = None;
+            }
+        })
+        .detach();
     }
     if fade && !crate::app::helpers::gpui_macos_reduce_motion_enabled() {
         let number = ART_FADE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;

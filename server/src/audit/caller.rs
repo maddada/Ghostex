@@ -139,16 +139,18 @@ impl Caller {
 /// CLI inside a Ghostex session pane that does not use its own session token). `false` outside a
 /// request.
 pub(crate) fn token_file_names_session() -> bool {
+    claimed_session().is_some()
+}
+
+/// The session a request that came with the token file says it runs in.
+pub(crate) fn claimed_session() -> Option<String> {
     CALLER
-        .try_with(|caller| {
-            matches!(
-                caller,
-                Caller::SharedToken {
-                    claimed_session: Some(_)
-                }
-            )
+        .try_with(|caller| match caller {
+            Caller::SharedToken { claimed_session } => claimed_session.clone(),
+            _ => None,
         })
-        .unwrap_or(false)
+        .ok()
+        .flatten()
 }
 
 pub(super) fn current_actor() -> Actor {

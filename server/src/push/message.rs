@@ -53,6 +53,15 @@ pub(crate) enum AlertKind {
     /// on this computer (server/src/accounts/usage_warning.rs): the phone's Error switch, as
     /// `failed`, so phones of every version show it.
     UsageLow,
+    /// The computer's home disk is under 20 GB free (server/src/storage_extension/notices.rs): the
+    /// phone's Error switch, as `failed`, so phones of every version show it; its tap carries
+    /// `ghostex://storage`, a link phones ignore, so it opens no session.
+    LowDisk,
+    /// This computer is running low on disk or memory (server/src/computer_load/notice.rs): the
+    /// phone's Error switch, as `failed`, so phones of every version show it; the title names the
+    /// computer and a tap opens `ghostex://computer-load` (`url`), which a phone that does not
+    /// know it ignores.
+    ComputerLoad,
 }
 
 impl AlertKind {
@@ -64,11 +73,33 @@ impl AlertKind {
             Self::Approval | Self::Question | Self::NeedsInput => "needsInput",
             // CDXC:Notifications 2026-11-08: the red dots ride the phone's existing `failed`
             // kind (its Error switch and Failed section); only the words differ.
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                "failed"
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => "failed",
+            Self::ComputerLoad => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
             Self::ThreadReport => "threadReport",
+        }
+    }
+
+    /// What the push says while Broadcast mode is on: an agent's news in the words the desktop
+    /// banner uses, and the computer's own notices (disk, memory, security) in their usual fixed
+    /// words, which name nothing private.
+    fn broadcast_words(self) -> &'static str {
+        match self {
+            Self::Finished => "An agent finished.",
+            Self::Approval
+            | Self::Question
+            | Self::NeedsInput
+            | Self::ApprovalWaiting
+            | Self::ThreadReport
+            | Self::Failed
+            | Self::Stuck
+            | Self::Blocked => "An agent needs you.",
+            other => other.words(),
         }
     }
 
@@ -86,6 +117,8 @@ impl AlertKind {
             Self::ThreadReport => "Reported to its coordinator",
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
+            Self::LowDisk => "Under 20 GB free. Storage on your computer shows what fills it.",
+            Self::ComputerLoad => "Tap to have an agent free up room",
         }
     }
 
@@ -100,9 +133,13 @@ impl AlertKind {
         match self {
             Self::Finished => kinds.finished,
             Self::Approval | Self::Question | Self::NeedsInput => kinds.waiting,
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                kinds.error
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => kinds.error,
+            Self::ComputerLoad => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
             Self::Security | Self::ApprovalWaiting => true,
             // A phone older than the choices never asked for thread reports.
@@ -130,9 +167,13 @@ impl AlertKind {
             Self::Approval => alerts.approvals_choice(),
             Self::Question => alerts.questions_choice(),
             Self::NeedsInput => alerts.waiting_choice(),
-            Self::Failed | Self::Stuck | Self::Blocked | Self::OutOfMemory | Self::UsageLow => {
-                alerts.errors
-            }
+            Self::Failed
+            | Self::Stuck
+            | Self::Blocked
+            | Self::OutOfMemory
+            | Self::UsageLow
+            | Self::LowDisk => alerts.errors,
+            Self::ComputerLoad => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,
             Self::Security | Self::ApprovalWaiting => match alerts.approvals_choice() {
                 AlertChoice::Off => AlertChoice::Silent,
@@ -246,12 +287,14 @@ pub(crate) struct AgentStartEvent {
 /// CDXC:Notifications 2026-11-04 WHY:
 /// The phone shows the same events through its own notifications while the app is open, so the push uses the phone's `agent · project` title and event words and an alert reads the same whether the app is open or closed. The push title is kept to one line and at most 120 characters (the push message's title limit): line breaks in a name become spaces, and a longer title is cut with an ellipsis.
 /// CDXC:Notifications 2026-11-11 DECISION: the push's first name follows the phone's "Show session names" switch, as its Live Activity and widgets do: off (the default), the agent's name as the app shows it; on, the session's title (the agent's name when the session has none). The switch reaches the computer with the phone's registration (`sessionNames`), so a session title never goes into a push for a phone that did not turn names on, an older phone included.
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a phone's banner shows on its lock screen and over every app, where no screen mask reaches, and OrcDev's Broadcast mode syncs to the phone too. So while `broadcast` (the computer's `screenshotMode`) is on, the title is "Ghostex" and the body the generic words (`broadcast_words`); every field, the data a tap opens and the stacking stay as they are, so every phone version handles it the same.
 pub(crate) fn alert_message(
     token: &str,
     machine_id: &str,
     event: &AlertEvent,
     session_names: bool,
     hide_project_names: bool,
+    broadcast: bool,
     sound: Option<&str>,
     kind: AlertKind,
     ttl_secs: i64,
@@ -269,8 +312,13 @@ pub(crate) fn alert_message(
     } else {
         event.agent_name.as_str()
     };
-    message.insert("title".into(), json!(alert_title(leading_name, project)));
-    message.insert("body".into(), json!(kind.words()));
+    if broadcast {
+        message.insert("title".into(), json!("Ghostex"));
+        message.insert("body".into(), json!(kind.broadcast_words()));
+    } else {
+        message.insert("title".into(), json!(alert_title(leading_name, project)));
+        message.insert("body".into(), json!(kind.words()));
+    }
     message.insert("data".into(), {
         let mut data = json!({
             "kind": event.kind.wire(),

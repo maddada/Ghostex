@@ -180,6 +180,8 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Raised only by the app's Updates (app/updates/password.rs), which a page has not.
+            GpuiAppToastAction::OpenPasswordTerminal { .. } => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
             GpuiAppToastAction::OpenAgentSettings | GpuiAppToastAction::InstallAgent { .. } => self
@@ -214,6 +216,9 @@ impl GhostexGpuiApp {
             // Raised only by the app's approval notices (app/owner_security/ui.rs); asking to
             // manage a computer needs this computer's own owner keys, which a page has not.
             GpuiAppToastAction::AskToManage { .. } => {}
+            // Raised only by the desktop app, whose web pages a browser page does not draw
+            // (app/windowless_switch_back.rs).
+            GpuiAppToastAction::WindowlessRestart { .. } => {}
             // A page's calls never ask gxserver to wait for this question
             // (app/project_file_trust.rs); answered for completeness.
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {

@@ -4,8 +4,9 @@ use std::time::Duration;
 /// Native chat views kept warm for one project, counting the ones the user opened.
 const NATIVE_CHAT_WARM_VIEWS_PER_PROJECT: usize = 5;
 /// CDXC:SessionChat 2026-09-19 DECISION:
-/// User: keep more chat views in memory; clicking through four sessions and back must not show a skeleton again. A pooled-out view boots from scratch, so the app-wide pool is large and hidden views pause their subscription instead of being dropped.
-pub(crate) const NATIVE_CHAT_WARM_VIEWS_TOTAL: usize = 24;
+/// User: keep more chat views in memory; clicking through four sessions and back must not show a skeleton again. A pooled-out view boots from scratch, so the app-wide pool keeps recent views warm and hidden views pause their subscription instead of being dropped immediately.
+/// Capped at 8 (down from 24) so detached chats can be reclaimed by `ChatStore::prune()` while preserving instant 4+ session click-through across active and recent projects.
+pub(crate) const NATIVE_CHAT_WARM_VIEWS_TOTAL: usize = 8;
 
 impl GhostexGpuiApp {
     /// CDXC:SessionChat 2026-09-19 WHY:
@@ -16,7 +17,8 @@ impl GhostexGpuiApp {
         if self.agents_chat_prewarm_scheduled {
             return;
         }
-        let pending = self.native_chat_prewarm_candidates();
+        let window_app = cx.entity_id();
+        let pending = self.native_chat_prewarm_candidates(window_app);
         if pending.is_empty() {
             return;
         }
@@ -37,10 +39,16 @@ impl GhostexGpuiApp {
                             return false;
                         }
                         if this.native_chat_views.contains_key(&session_id)
+                            || this.is_native_chat_prewarm_suppressed(
+                                window_app,
+                                project.as_deref(),
+                                session_id,
+                            )
                             || !this
                                 .agents_workspace
                                 .terminal_session_ids()
                                 .contains(&session_id)
+                            || !this.native_chat_prewarm_remote_ready(session_id)
                         {
                             return true;
                         }
@@ -70,18 +78,23 @@ impl GhostexGpuiApp {
     }
 
     /// The active project's chat-eligible tab sessions without a warm view, most recently used first.
-    fn native_chat_prewarm_candidates(&self) -> Vec<TerminalSessionId> {
+    fn native_chat_prewarm_candidates(&self, window_app: gpui::EntityId) -> Vec<TerminalSessionId> {
         let room = NATIVE_CHAT_WARM_VIEWS_PER_PROJECT
             .saturating_sub(self.native_chat_views.len())
             .min(NATIVE_CHAT_WARM_VIEWS_TOTAL.saturating_sub(self.native_chat_views_total()));
         if room == 0 {
             return Vec::new();
         }
+        let project = self.agents_workspace_project_id.as_deref();
         let mut candidates = self
             .agents_workspace
             .terminal_session_ids()
             .into_iter()
             .filter(|session_id| !self.native_chat_views.contains_key(session_id))
+            .filter(|session_id| {
+                !self.is_native_chat_prewarm_suppressed(window_app, project, *session_id)
+            })
+            .filter(|session_id| self.native_chat_prewarm_remote_ready(*session_id))
             .filter(|session_id| {
                 self.agents_chat_mode_sessions.contains(session_id)
                     || self.agents_session_chat_eligible(*session_id)
@@ -102,6 +115,19 @@ impl GhostexGpuiApp {
             .map(|(_, _, session_id)| session_id)
             .take(room)
             .collect()
+    }
+
+    /// Whether `session_id` is ready to background-prewarm: local sessions are always eligible,
+    /// while remote sessions only prewarm once their machine has a live tunnel target so startup
+    /// does not mount offline remote `NativeChatView`s in RAM (explicit user clicks still open
+    /// immediately from cached retained snapshots via `ensure_native_chat`).
+    fn native_chat_prewarm_remote_ready(&self, session_id: TerminalSessionId) -> bool {
+        match self.workspace_terminal_key_for_shell_session(session_id) {
+            Some(GpuiWorkspaceTerminalSessionKey::Remote(key)) => self
+                .gpui_remote_gxserver_request_target(&key.remote_machine_id)
+                .is_some(),
+            _ => true,
+        }
     }
 
     fn native_chat_last_interaction(&self, session_id: TerminalSessionId) -> Option<String> {

@@ -72,6 +72,16 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "inboxPreviousItem",
     "inboxOpenItem",
     "inboxSnooze",
+    "inboxReply",
+    "inboxOpenLink",
+    "inboxMarkRead",
+    // Active only while Catch up's card shows.
+    "catchUpLater",
+    "catchUpRead",
+    "catchUpOpenLink",
+    "catchUpReply",
+    "catchUpDetails",
+    "catchUpUndo",
     "replyAddToPrompt",
     "replySend",
     // Active only while a switch-request toast is on screen, so Cmd+Shift+J still focuses the

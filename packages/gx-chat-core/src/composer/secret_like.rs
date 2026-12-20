@@ -10,17 +10,17 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/secret_send_warning.rs (desktop and web), apps/mobile/app/src/chat/rust/secretLike.ts (the phone's copy of this rule, which must decide at Send without waiting on the core), tests/fixtures/secret_like.json (the strings both copies are checked against), `draft_sync.rs` (no draft save while this matches).
 
 /// One known key or token prefix and what follows it in a real key.
-struct Prefix {
-    prefix: &'static str,
+pub(crate) struct Prefix {
+    pub(crate) prefix: &'static str,
     /// The shortest body, so a word such as `sk-learn` is not one.
-    body: usize,
+    pub(crate) body: usize,
     /// Whether the body may hold `-` and `_` (`npm_` and `hf_` bodies are letters and digits
     /// only, so `npm_package_…` variables are not keys).
-    separators: bool,
+    pub(crate) separators: bool,
     /// Whether ordinary words can follow the prefix (`sk-learn-…`, `npm_package_…`), so a body
     /// made of words is not a key. A prefix only keys carry skips that test: a random body
     /// sometimes looks word-shaped, and about one key in ten was missed with it.
-    words: bool,
+    pub(crate) words: bool,
 }
 
 const fn prefix(prefix: &'static str, body: usize, separators: bool, words: bool) -> Prefix {
@@ -35,7 +35,7 @@ const fn prefix(prefix: &'static str, body: usize, separators: bool, words: bool
 /// Known key and token prefixes. `gxs_`, `gxo_` and `gxd_` are Ghostex's own session, owner and
 /// device tokens (server/src/security/session_tokens.rs, server/src/auth.rs: 32 random bytes in
 /// URL-safe base64).
-const PREFIXES: &[Prefix] = &[
+pub(crate) const PREFIXES: &[Prefix] = &[
     prefix("sk-ant-", 20, true, false),
     prefix("sk-proj-", 20, true, false),
     prefix("sk-", 20, true, true),
@@ -128,7 +128,7 @@ fn file_name(token: &str) -> bool {
 
 /// Separators that end a word outside a URL: whitespace (U+FEFF and U+0085 included, as the
 /// phone's copy splits), quotes, brackets and the `=`/`:` of `KEY=value`.
-fn is_sep(c: char) -> bool {
+pub(crate) fn is_sep(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
@@ -157,7 +157,7 @@ fn is_sep(c: char) -> bool {
 /// URLs are skipped whole before splitting on `:` and `=`, so a link and its query parameters
 /// (`?sk=…`, `?token=…`) never count as a key (CDXC:Secrets 2026-12-07). Every slice points into
 /// `text`, so `mask_key_fragments` and `judged_tokens` keep exact byte offsets.
-fn tokens(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn tokens(text: &str) -> impl Iterator<Item = &str> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -181,22 +181,169 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// If `rest` starts with a URL, its byte length; otherwise `None`.
-fn url_prefix_len(rest: &str) -> Option<usize> {
-    let end = url_end(rest);
+pub(crate) fn url_prefix_len(rest: &str) -> Option<usize> {
+    url_prefix_len_with(rest, true)
+}
+
+/// [`url_prefix_len`]; with `wide_cuts` false, wide punctuation never ends the link (one that
+/// opens right after a quote, which runs to its closing quote as a command argument does).
+pub(crate) fn url_prefix_len_with(rest: &str, wide_cuts: bool) -> Option<usize> {
+    let end = url_end(rest, wide_cuts);
     (end > 0 && is_url(&rest[..end])).then_some(end)
+}
+
+/// Whether the character `c` at byte `at` of `text` is wide punctuation (`…`, `，`) that ends a
+/// link, a link's secret or, in prose, a value: one the chat's bare links end at
+/// (`transcript::markdown_links::ends_bare_link`), unless what follows keeps the value going
+/// (`continues_value`).
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: cutting at every wide mark drew `lavender` in `?token=orchid，lavender`, `PASSWORD=orchid…lavender` and `?token=abc123，étoile`, which main hid (17 Dec review of #1771 and CodeRabbit). A Chinese, Japanese or Korean sentence after a link (`?token=abc123，然后`) or a closing `…` still ends it, so the sentence stays readable.
+pub(crate) fn wide_cut(text: &str, at: usize, c: char) -> bool {
+    crate::transcript::markdown_links::ends_bare_link(c)
+        && !continues_value(text[at + c.len_utf8()..].chars().next())
+        && (c != '\u{2019}' || curly_quote_at(text.as_bytes(), at))
+}
+
+/// Whether a curly quote (`“`, `”`, `‘`, `’` and the rest of U+2018 to U+201F) starts at `at`. An
+/// apostrophe between letters or digits, of any script (`orchid’spring`, `orchid’été`), is part
+/// of the word.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: every curly quote ended a value, so `PASSWORD=orchid’spring` drew `’spring`, which main hid (CodeRabbit reviews of #1771).
+pub(crate) fn curly_quote_at(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at..at + 3) {
+        Some([0xE2, 0x80, 0x99]) => {
+            let before = (at.saturating_sub(4)..at)
+                .find_map(|start| std::str::from_utf8(&bytes[start..at]).ok())
+                .and_then(|text| text.chars().next_back());
+            let after = bytes
+                .get(at + 3..(at + 7).min(bytes.len()))
+                .and_then(|rest| match std::str::from_utf8(rest) {
+                    Ok(text) => text.chars().next(),
+                    Err(error) => std::str::from_utf8(&rest[..error.valid_up_to()])
+                        .ok()
+                        .and_then(|text| text.chars().next()),
+                });
+            !(before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric))
+        }
+        Some([0xE2, 0x80, 0x98..=0x9F]) => true,
+        _ => false,
+    }
+}
+
+/// Whether the character after wide punctuation keeps a value going: a letter or digit, unless it
+/// starts a sentence in Chinese, Japanese or Korean, which use that punctuation (`，然后`).
+pub(crate) fn continues_value(next: Option<char>) -> bool {
+    next.is_some_and(|c| {
+        c.is_alphanumeric()
+            && !matches!(c as u32,
+                0x1100..=0x11FF
+                    | 0x2E80..=0x2FDF
+                    | 0x3000..=0x31FF
+                    | 0x3400..=0x4DBF
+                    | 0x4E00..=0x9FFF
+                    | 0xA960..=0xA97F
+                    | 0xAC00..=0xD7FF
+                    | 0xF900..=0xFAFF
+                    | 0xFF66..=0xFF9F
+                    | 0x20000..=0x3FFFF)
+    })
+}
+
+/// Where the authority of the link `rest` starts with begins, just past its `scheme://`, read
+/// from the front only (no search through the rest of the text).
+pub(crate) fn authority_start(rest: &str) -> Option<usize> {
+    let scheme = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        .count();
+    (scheme > 0 && rest.as_bytes()[0].is_ascii_alphabetic() && rest[scheme..].starts_with("://"))
+        .then_some(scheme + 3)
+}
+
+/// The last `@` of the sign-in part that starts at byte `from` of `text` (still inside a link's
+/// authority), with where that part stops: at whitespace, a quote, a bracket, `<`, `>`, or the
+/// `/`, `?` or `#` that ends the authority. Wide punctuation does not stop it.
+pub(crate) fn sign_in_at(text: &str, from: usize) -> (usize, Option<usize>) {
+    let mut last = None;
+    for (index, c) in text[from..].char_indices() {
+        if c.is_whitespace()
+            || matches!(
+                c,
+                '\u{feff}'
+                    | '\u{85}'
+                    | '\u{2}'
+                    | '\u{3}'
+                    | '"'
+                    | '\''
+                    | '`'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '|'
+                    | '/'
+                    | '?'
+                    | '#'
+            )
+        {
+            return (from + index, last);
+        }
+        if c == '@' {
+            last = Some(from + index);
+        }
+    }
+    (text.len(), last)
 }
 
 /// Byte length of the URL-shaped run `rest` starts with: stops at whitespace, quotes, `<`/`>`,
 /// `{`/`}`, and an unmatched `)` or `]` (so `[label](https://…)` and `[https://…]` end before
 /// their closing bracket while balanced parens or an IPv6 `[::1]` stay inside the URL).
-fn url_end(rest: &str) -> usize {
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: the chat ends a bare address at wide punctuation (`…`, `，`, [`wide_cut`]), so a link's secret ends there too (`?token=abc123…`), except in its sign-in before the `@` (`https://alice:orchid，lavender@example.org/` drew `alice:orchid`, 17 Dec review of #1771) and, with `wide_cuts` off, in a link a quote opened.
+fn url_end(rest: &str, wide_cuts: bool) -> usize {
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
+    // Past a `scheme://` and before the next `/`, `?` or `#`: an authority (the link's own, or
+    // one given to a parameter, `?next=https://…`).
+    let mut authority: Option<usize> = None;
+    // The sign-in part read ahead from a wide punctuation mark: where it stops, its last `@`.
+    let mut ahead: Option<(usize, Option<usize>)> = None;
     for (idx, c) in rest.char_indices() {
+        if authority.is_some_and(|start| idx >= start) && matches!(c, '/' | '?' | '#') {
+            authority = None;
+        }
+        if c == ':' && rest[idx..].starts_with("://") {
+            authority = Some(idx + 3);
+        }
+        if wide_cuts && wide_cut(rest, idx, c) {
+            let before_at = authority.is_some() && {
+                if ahead.is_none_or(|(stop, _)| idx >= stop) {
+                    ahead = Some(sign_in_at(rest, idx));
+                }
+                ahead.is_some_and(|(_, at)| at.is_some_and(|at| at > idx))
+            };
+            if !before_at {
+                return idx;
+            }
+        }
         if c.is_whitespace()
             || matches!(
                 c,
-                '\u{feff}' | '\u{85}' | '"' | '\'' | '`' | '<' | '>' | '{' | '}'
+                '\u{feff}'
+                    | '\u{85}'
+                    | '"'
+                    | '\''
+                    | '`'
+                    | '<'
+                    | '>'
+                    | '{'
+                    | '}'
+                    | '\u{2}'
+                    | '\u{3}'
             )
         {
             return idx;
@@ -224,7 +371,7 @@ fn url_end(rest: &str) -> usize {
 
 /// Whether `candidate` is a URL: a `scheme://…` link, a `www.<domain>` link, or a bare lowercase
 /// `domain[:port]/…`, `domain[:port]?…`, `localhost[:port]/…` or `localhost[:port]?…` link.
-fn is_url(candidate: &str) -> bool {
+pub(crate) fn is_url(candidate: &str) -> bool {
     if let Some((scheme, after)) = candidate.split_once("://") {
         if is_url_scheme(scheme) && !after.is_empty() {
             return true;
@@ -316,7 +463,7 @@ fn path_pieces(token: &str) -> impl Iterator<Item = &str> {
     token.split(['/', '?', '&', '@'])
 }
 
-fn known_prefix(token: &str) -> bool {
+pub(crate) fn known_prefix(token: &str) -> bool {
     PREFIXES.iter().any(|known| {
         token.strip_prefix(known.prefix).is_some_and(|rest| {
             let run = body_run(rest, known.separators);
@@ -326,7 +473,7 @@ fn known_prefix(token: &str) -> bool {
 }
 
 /// The key characters `rest` starts with: letters and digits, and `-` and `_` when `separators`.
-fn body_run(rest: &str, separators: bool) -> &str {
+pub(crate) fn body_run(rest: &str, separators: bool) -> &str {
     let len = rest
         .find(|c: char| !(c.is_ascii_alphanumeric() || (separators && matches!(c, '_' | '-'))))
         .unwrap_or(rest.len());
@@ -455,14 +602,14 @@ fn random_fragment(token: &str) -> bool {
 }
 
 /// Digits, or both upper and lower case: what a random body has and a word does not.
-fn mixed(run: &str) -> bool {
+pub(crate) fn mixed(run: &str) -> bool {
     run.chars().any(|c| c.is_ascii_digit())
         || (run.chars().any(|c| c.is_ascii_uppercase())
             && run.chars().any(|c| c.is_ascii_lowercase()))
 }
 
 /// An AWS access key id: `AKIA` or `ASIA` and 16 upper-case letters or digits.
-fn aws_key_id(token: &str) -> bool {
+pub(crate) fn aws_key_id(token: &str) -> bool {
     ["AKIA", "ASIA"].iter().any(|prefix| {
         token.strip_prefix(prefix).is_some_and(|rest| {
             rest.len() >= 16
@@ -477,7 +624,7 @@ fn aws_key_id(token: &str) -> bool {
 /// A long run of letters, digits and `_-+/.` with upper case, lower case and digits mixed, little
 /// repetition, and not made of words. Hex (commit ids, hashes, UUIDs) has one case only, even
 /// inside a path, and paths have a `/` between words, so neither counts.
-fn random_token(token: &str) -> bool {
+pub(crate) fn random_token(token: &str) -> bool {
     let token = token.trim_end_matches(['.', '!', '?']);
     if token.chars().count() < 32
         || token.contains("//")
@@ -526,7 +673,7 @@ fn longest_random_run(token: &str) -> usize {
 /// Whether at least half of `token`'s letters and digits sit in words: runs of four or more
 /// letters written as a word is (`some`, `Branch`), split where camelCase starts a new word.
 /// Random keys have few such runs; branch names, identifiers and ARNs are mostly words.
-fn word_shaped(token: &str) -> bool {
+pub(crate) fn word_shaped(token: &str) -> bool {
     word_shaped_from(token, 4)
 }
 

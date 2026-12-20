@@ -287,7 +287,7 @@ impl CollabTab {
             "Uninstalling Collab\u{2026}".to_string()
         } else {
             format!(
-                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Each share needs your approval. Uninstalling ends every share at once and removes Collab from this computer.",
+                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer.",
                 if version.is_empty() {
                     String::new()
                 } else {
@@ -358,7 +358,7 @@ impl CollabTab {
                 "collabMode",
                 RowSpec::new("Guest messages").description(match mode.as_str() {
                     "view" => "Guests watch; their chat box is off.",
-                    _ => "A guest's message waits for you as a card: Send (with your approval), Edit or Decline. Send straight to the agent is turned on per chat, in its Share popover.",
+                    _ => "A guest's message waits for you as a card: Send, Edit or Decline. Send straight to the agent is turned on per chat, in its Share popover.",
                 }),
                 None,
                 &[option("Ask me", "approve"), option("View only", "view")],
@@ -371,7 +371,7 @@ impl CollabTab {
                 p,
                 "collabExpiry",
                 RowSpec::new("Link ends after").description(
-                    "Until I stop it keeps a link live until you stop sharing. Stop sharing, or deleting the chat, ends a link at once. Guests always type the eight-digit code that comes with the link, and every link asks for Touch ID.",
+                    "Until I stop it keeps a link live until you stop sharing. Stop sharing, or deleting the chat, ends a link at once. Guests always type the eight-digit code that comes with the link.",
                 ),
                 None,
                 &[
@@ -600,8 +600,15 @@ impl CollabTab {
                     &palette,
                     Some(*status),
                     None,
-                    title.clone(),
-                    Some(div().child(detail.clone()).into_any_element()),
+                    // Broadcast mode masks guest names and messages (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    crate::app::screenshot_mode::masked_string(title.to_string()),
+                    Some(
+                        div()
+                            .child(crate::app::screenshot_mode::masked_string(
+                                detail.to_string(),
+                            ))
+                            .into_any_element(),
+                    ),
                     None,
                 )
             },

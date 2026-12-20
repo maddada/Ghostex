@@ -499,7 +499,7 @@ pub(crate) fn gpui_remote_ssh_reuse_connection_refusal(
 }
 
 /// The saved computers whose last connect stopped because no SSH connection was open to reuse, so
-/// Settings > Remote offers Run in terminal for the sign-in (`sshSignIn`, server/src/shown_commands/,
+/// Settings > Devices offers Run in terminal for the sign-in (`sshSignIn`, server/src/shown_commands/,
 /// which builds the same `ssh` line from Settings).
 static GPUI_REMOTE_SSH_SIGN_IN_NEEDED: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashSet<String>>,

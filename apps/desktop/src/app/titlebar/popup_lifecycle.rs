@@ -100,6 +100,7 @@ impl GhostexGpuiApp {
         let menu_scrollable = matches!(
             kind,
             GpuiTitlebarPopupKind::Actions
+                | GpuiTitlebarPopupKind::Broadcast
                 | GpuiTitlebarPopupKind::ContextMenu
                 | GpuiTitlebarPopupKind::BrowserActions(_)
                 | GpuiTitlebarPopupKind::BrowserDeviceView(_)
@@ -123,88 +124,20 @@ impl GhostexGpuiApp {
         if let GpuiTitlebarPopupContent::Jobs(panel) = &content {
             self.background_jobs.panel = Some(panel.downgrade());
         }
-        // `popup_bounds` is measured from this window's frame.
-        let display_id = crate::app::window::popup_frame::PopupOwner::of(window, cx)
-            .display_for(popup_bounds, cx);
-        /*
-        The dropdown is an exact, owned popup window that stays on the trigger
-        window's display. macOS and Windows keep it non-activating so opening a
-        dropdown does not deactivate the main window and trigger its outside-app
-        dismissal observer. The popup root focuses PopupMenu internally, so its
-        rows still dispatch typed actions without native window activation.
-        Linux retains native focus for its existing popup input path.
-        */
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(popup_bounds)),
-            display_id,
-            focus: !cfg!(any(target_os = "macos", target_os = "windows")),
-            show: true,
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            titlebar: None,
-            // Without the app's class Omarchy's Hyprland lets clicks raise the main window over it
-            // (CDXC:PlatformSupport 2026-11-17 on `gpui_platform_window_app_id`).
-            app_id: crate::gpui_platform_window_app_id(),
-            // Under window glass the dropdown blurs what is behind it, rounded to its 8px panel.
-            // A popover that fits itself opens without its glass and turns it on as it fades in,
-            // once it has fitted itself to its content (`reveal_titlebar_popup`).
-            window_background: if window_glass_active() && !kind.fits_itself_before_showing() {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Transparent
-            },
-            ..Default::default()
-        };
-        crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
-        let owner_window = self
-            .main_window_handle
-            .unwrap_or_else(|| gpui::Window::window_handle(window));
-        let popup_window = match cx.open_window(options, {
-            let content = content.clone();
-            move |popup_window, cx| {
-                // Every dropdown, the Share and Jobs popovers included, is rounded like the
-                // menus' panel (`popup_menu_frame`).
-                popup_window.set_background_corner_radius(px(POPUP_MENU_RADIUS));
-                apply_frosted_menu_blur(popup_window);
-                prepare_gpui_titlebar_popup_window_chrome(popup_window);
-                // Popover panels fade in as they open; one that fits itself fades in once fitted
-                // (CDXC:AppModal 2026-11-13 in popup_frame.rs). Menus open at once.
-                if kind.is_panel() && !kind.fits_itself_before_showing() {
-                    crate::app::window::popup_frame::fade_in_popup_window(
-                        popup_window,
-                        cx.reduce_motion(),
-                    );
-                }
-                GpuiTitlebarPopupWindow::new(
-                    main_app,
-                    owner_window,
-                    kind,
-                    content,
-                    popup_window,
-                    cx,
-                )
-            }
-        }) {
-            Ok(popup_window) => popup_window,
-            Err(error) => {
-                support_logs::append(
-                    support_logs::GpuiSupportLog::HostLifecycle,
-                    "gpui.titlebarPopup.openWindowError",
-                    serde_json::json!({
-                        "error": error.to_string(),
-                        "kind": kind.diagnostic_label(),
-                    }),
-                );
-                return;
-            }
-        };
+        // With Windowless web views on, the dropdown draws inside this window (in_window_popup.rs).
+        if self.open_titlebar_popup_in_window(kind, &content, popup_bounds, window, cx) {
+            crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
+        } else if let Some(popup_window) =
+            self.open_titlebar_popup_window(kind, content, popup_bounds, main_app, window, cx)
+        {
+            self.titlebar_popup_window = Some(popup_window);
+        } else {
+            return;
+        }
         self.titlebar_popup_menu = Some(GpuiTitlebarPopupState {
             kind,
             trigger_bounds,
         });
-        self.titlebar_popup_window = Some(popup_window);
         if kind == GpuiTitlebarPopupKind::Notifications {
             /*
             CDXC:Notifications 2026-11-24 DECISION:
@@ -231,6 +164,110 @@ impl GhostexGpuiApp {
             self.mark_all_notifications_seen(cx);
         }
         cx.notify();
+    }
+
+    /// Opens dropdown `kind` in a pop-up window of its own at `popup_bounds` (screen
+    /// coordinates). `None` when the window could not open.
+    fn open_titlebar_popup_window(
+        &mut self,
+        kind: GpuiTitlebarPopupKind,
+        content: GpuiTitlebarPopupContent,
+        popup_bounds: Bounds<Pixels>,
+        main_app: gpui::WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::WindowHandle<GpuiTitlebarPopupWindow>> {
+        // `popup_bounds` is measured from this window's frame.
+        let display_id = crate::app::window::popup_frame::PopupOwner::of(window, cx)
+            .display_for(popup_bounds, cx);
+        /*
+        The dropdown is an exact, owned popup window that stays on the trigger
+        window's display. macOS and Windows keep it non-activating so opening a
+        dropdown does not deactivate the main window and trigger its outside-app
+        dismissal observer. The popup root focuses PopupMenu internally, so its
+        rows still dispatch typed actions without native window activation.
+        Linux retains native focus for its existing popup input path.
+        */
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(popup_bounds)),
+            display_id,
+            // The usage popup has an X11 owner (below), and an owned popup that takes focus on map
+            // deactivates the main window, which dismisses it at once. It needs no focus: the
+            // main window forwards its keys (`forward_account_usage_key`).
+            focus: !cfg!(any(target_os = "macos", target_os = "windows"))
+                && !matches!(kind, GpuiTitlebarPopupKind::AccountUsage(_)),
+            show: true,
+            kind: WindowKind::PopUp,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            titlebar: None,
+            // Without the app's class Omarchy's Hyprland lets clicks raise the main window over it
+            // (CDXC:PlatformSupport 2026-11-17 on `gpui_platform_window_app_id`).
+            app_id: crate::gpui_platform_window_app_id(),
+            // CDXC:AgentProviders 2026-12-13 WHY:
+            // The usage popup refits after it opens (its content and the "More model limits"
+            // list), moving up as it grows to stay above its tile. X11 moves a popup only relative
+            // to an explicit owner (`set_x11_frame_in_parent`); without one it only resized, so it
+            // grew down over the tiles and off screen. Other dropdowns keep no owner, which keeps
+            // their focus behaviour.
+            #[cfg(target_os = "linux")]
+            x11_parent: matches!(kind, GpuiTitlebarPopupKind::AccountUsage(_))
+                .then_some(self.main_window_handle)
+                .flatten(),
+            // Under window glass the dropdown blurs what is behind it, rounded to its 8px panel.
+            // A popover that fits itself opens without its glass and turns it on as it fades in,
+            // once it has fitted itself to its content (`reveal_titlebar_popup`).
+            window_background: if window_glass_active() && !kind.fits_itself_before_showing() {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Transparent
+            },
+            ..Default::default()
+        };
+        crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
+        let owner_window = self
+            .main_window_handle
+            .unwrap_or_else(|| gpui::Window::window_handle(window));
+        match cx.open_window(options, {
+            let content = content.clone();
+            move |popup_window, cx| {
+                // Every dropdown, the Share and Jobs popovers included, is rounded like the
+                // menus' panel (`popup_menu_frame`).
+                popup_window.set_background_corner_radius(px(POPUP_MENU_RADIUS));
+                apply_frosted_menu_blur(popup_window);
+                prepare_gpui_titlebar_popup_window_chrome(popup_window);
+                // Popover panels fade in as they open; one that fits itself fades in once fitted
+                // (CDXC:AppModal 2026-11-13 in popup_frame.rs). Menus open at once.
+                if kind.is_panel() && !kind.fits_itself_before_showing() {
+                    crate::app::window::popup_frame::fade_in_popup_window(
+                        popup_window,
+                        cx.reduce_motion(),
+                    );
+                }
+                GpuiTitlebarPopupWindow::new(
+                    main_app,
+                    owner_window,
+                    kind,
+                    content,
+                    popup_window,
+                    cx,
+                )
+            }
+        }) {
+            Ok(popup_window) => Some(popup_window),
+            Err(error) => {
+                support_logs::append(
+                    support_logs::GpuiSupportLog::HostLifecycle,
+                    "gpui.titlebarPopup.openWindowError",
+                    serde_json::json!({
+                        "error": error.to_string(),
+                        "kind": kind.diagnostic_label(),
+                    }),
+                );
+                None
+            }
+        }
     }
 
     /// Marks unseen rows seen on every online computer when the bell's panel opens.
@@ -295,6 +332,9 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        if self.reveal_titlebar_popup_in_window(kind, cx) {
+            return;
+        }
         let (Some(popup), Some(main)) = (self.titlebar_popup_window, self.main_window_handle)
         else {
             return;
@@ -320,6 +360,11 @@ impl GhostexGpuiApp {
                     popup.dismiss_account_reset_menu(window, cx)
                 })
                 .unwrap_or(false)
+        {
+            return;
+        }
+        if let Some(view) = self.in_window_popup_view()
+            && view.update(cx, |popup, cx| popup.dismiss_account_reset_menu(window, cx))
         {
             return;
         }
@@ -387,8 +432,16 @@ impl GhostexGpuiApp {
         {
             self.mark_shown_notifications_read(cx);
         }
+        let closing_resources = self
+            .titlebar_popup_menu
+            .as_ref()
+            .is_some_and(|state| state.kind == GpuiTitlebarPopupKind::Resources);
         self.context_menu = None;
         self.titlebar_popup_menu = None;
+        self.close_titlebar_popup_in_window(window, cx);
+        if closing_resources {
+            self.resources_popup_machine_id = None;
+        }
         if let Some(popup_window) = self.titlebar_popup_window.take() {
             let popup_window = gpui::AnyWindowHandle::from(popup_window);
             let _ = popup_window.update(cx, |_, popup_window, _| {
@@ -426,7 +479,13 @@ impl GhostexGpuiApp {
             self.context_menu = None;
             self.titlebar_popup_menu = None;
             self.titlebar_popup_window = None;
+            if kind == GpuiTitlebarPopupKind::Resources {
+                self.resources_popup_machine_id = None;
+            }
             self.titlebar_dropdown_previous_focus_handle = None;
+            // A dropdown drawn inside the window that closed itself gave the keyboard back on its
+            // own way out (`close_titlebar_popup_window`); one a panel's row closed goes here.
+            self.drop_titlebar_popup_in_window(cx);
             if kind == GpuiTitlebarPopupKind::Notifications {
                 self.apply_app_icon_badge();
             }
@@ -436,36 +495,28 @@ impl GhostexGpuiApp {
 
     /// CDXC:Git 2026-09-23 WHY:
     /// The Git dropdown is a separate native window. Notifying the main window leaves its menu frozen at the loading snapshot until it is reopened.
-    pub(crate) fn refresh_open_git_popup(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn refresh_open_git_popup(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Git) {
             return;
         }
-        let Some(popup) = self.titlebar_popup_window else {
-            return;
-        };
         let content_height = self.titlebar_git_popup_content_height()
             + self.header_menu_unpin_rows_height(GpuiTitlebarPopupKind::Git);
-        let bottom_limit = window.bounds().bottom() - px(8.0);
-        let _ = popup.update(cx, |popup, window, cx| {
-            let bounds = window.bounds();
-            let height = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT))
-                .min((bottom_limit - bounds.top()).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)));
-            let width = (bounds.size.width.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let max_height = (height.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let menu = PopupMenu::build(window, cx, |menu, _, _| {
-                self.header_menu_unpin_rows(
+        self.rebuild_open_titlebar_menu(
+            content_height,
+            true,
+            |app, menu, width, max_height, scrollable| {
+                app.header_menu_unpin_rows(
                     GpuiTitlebarPopupKind::Git,
-                    self.build_gpui_titlebar_git_popup_menu(
-                        menu,
-                        width,
-                        max_height,
-                        content_height > height.as_f32(),
-                    ),
+                    app.build_gpui_titlebar_git_popup_menu(menu, width, max_height, scrollable),
                 )
-            });
-            window.resize(size(bounds.size.width, height));
-            popup.replace_menu(menu, window, cx);
-        });
+            },
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn build_gpui_titlebar_popup_content(
@@ -636,16 +687,32 @@ impl GhostexGpuiApp {
                 }))
             }
             GpuiTitlebarPopupKind::Resources => {
-                let snapshot = self.gpui_native_resources_snapshot(cx);
-                GpuiTitlebarPopupContent::Reading(
-                    cx.new(|_| GpuiTitlebarReadingPanel::resources(main_app, snapshot)),
-                )
+                let (machine_id, computer_name, target) = self.resolve_resources_popup_target();
+                GpuiTitlebarPopupContent::Reading(cx.new(|cx| {
+                    GpuiTitlebarReadingPanel::resources(
+                        main_app,
+                        machine_id,
+                        computer_name,
+                        target,
+                        cx,
+                    )
+                }))
             }
             GpuiTitlebarPopupKind::Notifications => {
                 let feed = self.notification_feed_for_panel(self.notification_feed_state.clone());
                 GpuiTitlebarPopupContent::Reading(
                     cx.new(|cx| GpuiTitlebarReadingPanel::notifications(main_app, feed, cx)),
                 )
+            }
+            GpuiTitlebarPopupKind::Broadcast => {
+                GpuiTitlebarPopupContent::Menu(PopupMenu::build(window, cx, |menu, _, _| {
+                    super::broadcast_menu::build_gpui_titlebar_broadcast_popup_menu(
+                        menu,
+                        menu_width,
+                        menu_max_height,
+                        menu_scrollable,
+                    )
+                }))
             }
             GpuiTitlebarPopupKind::HeaderMore => {
                 GpuiTitlebarPopupContent::Menu(PopupMenu::build(window, cx, |menu, _, _| {

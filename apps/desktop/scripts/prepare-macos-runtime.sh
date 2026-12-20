@@ -477,6 +477,32 @@ build_tray_helper() {
 	TRAY_HELPER_BIN="$output_path"
 }
 
+# Builds the remote screen helper (apps/screen-helper, GPL, its own program) with x264 and Opus
+# linked statically, and stages it with its licence texts for the package's GhostexScreen.app
+# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). Releases require it; a local
+# start without x264 and Opus from pkg-config skips it and says how to add it.
+build_screen_helper() {
+	local cargo_target stage_dir
+	cargo_target="$(gxserver_rust_cargo_target)"
+	stage_dir="$BUILD_CACHE_DIR/screen-helper"
+	SCREEN_HELPER_BIN=""
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && ! pkg-config --exists x264 opus 2>/dev/null; then
+		echo "Skipping the remote screen helper: x264 and Opus are not installed (brew install x264 opus pkg-config adds it)." >&2
+		rm -rf "$stage_dir"
+		return 0
+	fi
+	(
+		unset GHOSTEX_COMPONENT_SIGNING_KEY
+		CARGO="$(resolve_gxserver_rust_cargo)" \
+			"$REPO_ROOT/tooling/build-screen-helper.sh" --target "$cargo_target" --dest "$stage_dir"
+	)
+	if ! binary_supports_macos_arch "$stage_dir/ghostex-screen" "$GHOSTEX_MACOS_ARCH"; then
+		echo "Screen helper binary does not contain $GHOSTEX_MACOS_ARCH: $stage_dir/ghostex-screen" >&2
+		exit 1
+	fi
+	SCREEN_HELPER_BIN="$stage_dir/ghostex-screen"
+}
+
 gxserver_rust_package_supports_macos_arch() {
 	local target_dir="$1"
 	local binary_path
@@ -571,13 +597,14 @@ package_gxserver_rust_package() {
 	local rust_bin="$2"
 	local package_version="$3"
 	local tray_bin="$4"
+	local screen_bin="$5"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
 	# CDXC:RemotePairing 2026-11-04: gxserver and zmx are the main executables of GhostexServer.app and GhostexSessions.app, with bin/ links to them, so macOS keeps their privacy grants across builds (WHY in package-macos-gxserver-bundles.sh).
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
-	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin"
+	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin" "$screen_bin"
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -805,13 +832,15 @@ package_gxserver_if_needed() {
 		exit 1
 	fi
 	build_tray_helper
+	build_screen_helper
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
-		--value "gxserver-package-v11-app-bundle-icons" \
+		--value "gxserver-package-v12-screen-helper" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
 		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
+		--value "screen=$(path_identity "$SCREEN_HELPER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
 		--path "$SCRIPT_DIR/package-macos-gxserver-bundles.sh" \
 		--path "$SCRIPT_DIR/write-macos-icns.py" \
@@ -830,7 +859,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"

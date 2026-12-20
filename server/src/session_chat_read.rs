@@ -461,7 +461,6 @@ pub(crate) async fn handle_read_session_chat_http(
             },
         );
     }
-    let has_limit = params.contains_key("limit");
     let limit = params
         .get("limit")
         .and_then(Value::as_i64)
@@ -501,7 +500,9 @@ pub(crate) async fn handle_read_session_chat_http(
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
     let mut resolution = match crate::server::blocking_section(|| {
         resolve_session_chat_read_state(state, &project_id, &session_id, None)
-    }) {
+    })
+    .await
+    {
         Ok(resolution) => resolution,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
@@ -603,7 +604,9 @@ pub(crate) async fn handle_read_session_chat_http(
                         &session_id,
                         Some(&resolution),
                     )
-                }) {
+                })
+                .await
+                {
                     Ok(resolution) => resolution,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
@@ -678,7 +681,7 @@ pub(crate) async fn handle_read_session_chat_http(
     // agents that are off.
     result.insert("enabledAgentIcons".to_string(), json!(enabled_agent_icons));
     // One read of the shared settings file feeds all chat-read switches and look options.
-    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let settings = crate::session_chat_catch_up::read_settings_arc(&state.paths);
     let setting_bool = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
     let setting_number = |key: &str| settings.get(key).and_then(Value::as_f64);
     // The Catch me up switch rides every read, so a client without the settings file (the phone) learns it too.
@@ -819,9 +822,10 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
-    let compact_above =
-        crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))
-            .min_tokens;
+    let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
+        Some(settings.as_ref()),
+    )
+    .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
     // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
     // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
@@ -960,17 +964,8 @@ pub(crate) async fn handle_read_session_chat_http(
         // show yet, so its read waits for the screen longer; a session with a conversation keeps
         // the short wait.
         let detector = SessionChatOptionDetector::new(state);
-        // A brand-new draft Chat View read (`available_agents.is_some()` with an explicit `limit`)
-        // already has launch/pin `selectedOptions` on disk and receives live updates over its chat
-        // stream, so never stall it for 3 seconds waiting on a booting CLI/ACP host. Notice
-        // admission probes (`probe_agents_chat_notice_admission`, which omit `limit`) keep the
-        // full `STARTING_SESSION_DETECTION_DEADLINE` so GitHub #502 is preserved.
         let detection_deadline = if agent_session_id.is_none() {
-            if available_agents.is_some() && has_limit {
-                crate::session_chat::DRAFT_SESSION_DETECTION_DEADLINE
-            } else {
-                crate::session_chat::STARTING_SESSION_DETECTION_DEADLINE
-            }
+            crate::session_chat::STARTING_SESSION_DETECTION_DEADLINE
         } else {
             crate::session_chat::SEED_OPTION_DETECTION_DEADLINE
         };
@@ -1028,7 +1023,8 @@ pub(crate) async fn handle_read_session_chat_http(
                     .flatten()
                     .map(|session| session_chat_hook_working(&session))
             })
-        });
+        })
+        .await;
         if let Some(current_working) = current_working {
             working = current_working;
             result.insert("working".to_string(), json!(working));
@@ -1422,6 +1418,7 @@ pub(crate) async fn handle_read_session_chat_http(
             {
                 result.insert("prompt".to_string(), value);
             }
+            crate::session_chat_history::hide_version_updates(&mut messages);
             let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
                 messages,
                 &local_commands,

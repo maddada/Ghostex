@@ -112,7 +112,7 @@ pub fn seed_fresh_install_native_mode_once() {
                     if first_setup {
                         object.insert(
                             ghostex_settings_catalog::spaces::SWITCH_KEY.into(),
-                            Value::Bool(false),
+                            Value::Bool(ghostex_settings_catalog::spaces::NEW_PROFILE_ENABLED),
                         );
                     }
                     let saved = serde_json::to_vec_pretty(&Value::Object(object))

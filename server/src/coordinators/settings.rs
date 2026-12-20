@@ -284,6 +284,10 @@ fn read_view(
         // "Use Coordinator v2" (a settings-file key the phone shows and saves with
         // `updateSettingsPatch`); a gxserver from before 2026-12-07 answers no such field.
         "useCoordinatorV2": super::new_coordinator_generation() == super::CoordinatorVersion::V2,
+        // "Continue worker threads after Ghostex closes", the same way (W541).
+        "continueWorkersAfterRestart": super::continue_workers_after_restart(
+            &crate::paths::get_gxserver_paths(None)
+        ),
     }))
 }
 
@@ -319,7 +323,7 @@ fn save(
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
 /// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
 /// `{ computer: { name, allowed } }`.
-fn apply_change(
+pub(super) fn apply_change(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
@@ -674,7 +678,7 @@ fn differs_from_shared(
                 choice != shared.low || (choice == "switch" && other(&note) != other(shared))
             }
         },
-        // Only Settings > Accounts' "Only when I pick it" enforces these, so a list is kept.
+        // Only Settings > Accounts' Manual modes enforce these, so a list is kept.
         "accounts threads never use" => !note.never_use.is_empty(),
         "computers threads may run on" => {
             let sorted = |list: &Option<Vec<String>>| {

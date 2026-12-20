@@ -8,8 +8,10 @@ pub(super) const ITEM_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RAD
 pub(super) const BAR_HEIGHT: f32 = 40.0;
 /// The search field under the tabs, drawn only on a long list.
 pub(super) const SEARCH_HEIGHT: f32 = 36.0;
-/// The model list keeps one height whatever the tab holds, so switching tabs never moves the card.
+/// Preferred list height across tabs. The list shrinks to fit the actual popup.
 pub(super) const LIST_HEIGHT: f32 = 216.0;
+/// List padding, one model and the collapsed Legacy models row.
+pub(super) const MIN_LIST_HEIGHT: f32 = 8.0 + 34.0 + 28.0;
 pub(super) const TRAIT_ROW_HEIGHT: f32 = 30.0;
 pub(super) const ROW_GAP: f32 = 2.0;
 pub(super) const BUTTON_GAP: f32 = 4.0;

@@ -67,6 +67,12 @@ impl GhostexGpuiApp {
             crate::app::gx_store::system_notification_session(&candidate.session_id)
                 .is_none_or(|session| self.gx_store_attention_alerts(&session, cx))
         });
+        for candidate in &mut attention_notifications {
+            let preview = crate::app::gx_store::system_notification_session(&candidate.session_id)
+                .and_then(|session| self.gx_store.core.presentation().session(&session))
+                .and_then(|row| row.attention.as_ref()?.reply_preview.clone());
+            apply_reply_preview_to_attention_candidate(candidate, preview.as_deref());
+        }
         self.sidebar_session_status_indicators_snapshot_seen = true;
         self.sidebar_session_status_indicators = next_state;
         self.apply_gpui_menu_bar_status_item_state();
@@ -118,10 +124,20 @@ impl GhostexGpuiApp {
             self.open_browser_page_from_notification(page, window, cx);
             return;
         }
+        if session_id.starts_with(crate::notification_feed::reset_banners::STORAGE_BANNER_PREFIX) {
+            self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+            return;
+        }
         if let Some(account_id) = session_id
             .strip_prefix(crate::notification_feed::reset_banners::ACCOUNT_RESET_BANNER_PREFIX)
         {
             self.open_account_notification(account_id, cx);
+            return;
+        }
+        if let Some(machine_id) = session_id.strip_prefix(
+            crate::notification_feed::computer_load_banners::COMPUTER_LOAD_BANNER_PREFIX,
+        ) {
+            self.open_computer_load_notification(machine_id, cx);
             return;
         }
         // The same switch, focus and reveal a click in the notification feed makes, so the
@@ -165,9 +181,18 @@ impl GhostexGpuiApp {
 
     pub(crate) fn deliver_gpui_macos_session_attention_notification(
         &mut self,
-        candidate: GpuiSessionAttentionNotificationCandidate,
+        mut candidate: GpuiSessionAttentionNotificationCandidate,
         cx: &mut gpui::Context<Self>,
     ) {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: a system banner shows over every app and in the
+        // system's notification list, where the screen mask cannot reach, and its title and
+        // text are agent-written. In Broadcast mode it says only that an agent needs you; a
+        // click still opens the right chat (the session id is kept).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            candidate.title = "Ghostex".to_string();
+            candidate.subtitle = None;
+            candidate.body = ghostex_i18n::tr("An agent needs you.").to_string();
+        }
         // Linux banners go through GPUI so their click comes back (gpui_show_linux_session_attention_notification).
         #[cfg(target_os = "linux")]
         gpui_show_linux_session_attention_notification(candidate, cx);

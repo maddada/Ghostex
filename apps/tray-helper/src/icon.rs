@@ -221,6 +221,24 @@ fn to_straight(pixmap: Pixmap) -> Rgba {
     }
 }
 
+/// `icon` with Broadcast mode's red dot in its top left corner, the same red as the app's
+/// Broadcasting pill.
+pub fn with_broadcast_dot(mut icon: Rgba) -> Rgba {
+    let size = icon.width.min(icon.height) as f32;
+    let radius = (size * 0.2).max(2.5);
+    let centre = radius;
+    for y in 0..icon.height {
+        for x in 0..icon.width {
+            let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+            if dx * dx + dy * dy <= radius * radius {
+                let at = ((y * icon.width + x) * 4) as usize;
+                icon.pixels[at..at + 4].copy_from_slice(&[0xef, 0x44, 0x44, 0xff]);
+            }
+        }
+    }
+    icon
+}
+
 /// The icon as a PNG file (the Linux tray and the screenshots use it).
 pub fn png(icon: &Rgba) -> Vec<u8> {
     let mut out = Vec::new();

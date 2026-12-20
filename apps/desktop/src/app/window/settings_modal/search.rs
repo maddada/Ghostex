@@ -525,12 +525,8 @@ impl GeneralSearch {
         should_show_section(&self.group(group), self.tier)
     }
 
-    /// `mainSubsectionVisible(sectionId, settingsSearch[sectionId])`. `power_visible` is whether
-    /// Keep Awake is on (its Power settings: CDXC:Extensions 2026-11-09 in the settings catalog).
-    pub(crate) fn subsection_visible(&self, section: &str, power_visible: bool) -> bool {
-        if section == "power" && !power_visible {
-            return false;
-        }
+    /// `mainSubsectionVisible(sectionId, settingsSearch[sectionId])`.
+    pub(crate) fn subsection_visible(&self, section: &str) -> bool {
         let catalog = settings_catalog();
         if self.is_searching()
             && catalog
@@ -634,7 +630,7 @@ mod tests {
     fn the_interface_page_is_found_by_its_new_name_and_its_old_one() {
         for query in ["interface", "theme"] {
             assert!(
-                GeneralSearch::new(query, Vec::new()).subsection_visible("theming", true),
+                GeneralSearch::new(query, Vec::new()).subsection_visible("theming"),
                 "{query}"
             );
         }
@@ -645,8 +641,8 @@ mod tests {
     #[test]
     fn spaces_finds_only_the_pages_about_spaces() {
         let general = GeneralSearch::new("spaces", Vec::new());
-        assert!(general.subsection_visible("spaces", true));
-        assert!(general.subsection_visible("sidebar", true));
+        assert!(general.subsection_visible("spaces"));
+        assert!(general.subsection_visible("sidebar"));
         for section in [
             "theming",
             "textFonts",
@@ -655,7 +651,7 @@ mod tests {
             "terminal",
             "editor",
         ] {
-            assert!(!general.subsection_visible(section, true), "{section}");
+            assert!(!general.subsection_visible(section), "{section}");
         }
         for tab in ["sync", "workspaces", "agents"] {
             assert!(

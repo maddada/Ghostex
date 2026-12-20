@@ -263,8 +263,10 @@ mod tests {
             shared_history: true,
             disabled: None,
             user_disabled: false,
+            rigid: false,
             login_expired_at: None,
             login_confirmed_at: None,
+            signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
         }
@@ -284,8 +286,10 @@ mod tests {
             shared_history: true,
             disabled: None,
             user_disabled: false,
+            rigid: false,
             login_expired_at: None,
             login_confirmed_at: None,
+            signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
         }

@@ -23,7 +23,7 @@ mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod memory;
-mod model;
+pub(super) mod model;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
@@ -33,7 +33,6 @@ mod roster_data;
 mod select;
 mod skills;
 mod status;
-mod title_picker;
 mod turn_on;
 
 use super::super::fields::{FieldStates, SettingsPage, push_power_user_flags};
@@ -169,8 +168,6 @@ pub(crate) struct AgentsTab {
     remote_hooks: Option<serde_json::Value>,
     remote_hooks_error: Option<String>,
     remote_hooks_loading: bool,
-    /// The Quick tasks model row's model picker (title_picker.rs).
-    title_picker: title_picker::TitlePicker,
     /// Each agent's Default model picker, by agent id (default_model_picker.rs).
     default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
     /// Which rows the Agent roles, Defaults, Home folder and hooks cards draw on this pass: the
@@ -218,7 +215,6 @@ impl AgentsTab {
             }
         })
         .detach();
-        let title_picker = title_picker::title_picker(&store, cx);
         let mut page = Self {
             store,
             fields: FieldStates::default(),
@@ -261,7 +257,6 @@ impl AgentsTab {
             remote_hooks: None,
             remote_hooks_error: None,
             remote_hooks_loading: false,
-            title_picker,
             default_model_pickers: HashMap::new(),
         };
         page.follow_machine(cx);
@@ -572,6 +567,33 @@ impl Render for AgentsTab {
             cx,
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if self.shown_machine.is_some()
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
+        if self.shown_machine.is_none()
+            && !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
         }
         // A remote machine's own CLI answers say its platform; this computer's is the build's. The
         // notice waits for the machine's answers, which say when it can already make symbolic

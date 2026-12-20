@@ -71,6 +71,6 @@ pub(crate) fn control_button(
         .rounded_full()
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(modal_icon(icon, 14.0, glass.icon))
 }

@@ -27,6 +27,9 @@ impl NativeChatView {
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| "Approval request".to_string());
         let summary = text(prompt, "summary");
+        // What Copy copies: the real command (Broadcast mode masks only what is drawn).
+        let copy_summary =
+            crate::app::screenshot_mode::real_piece(&summary, prompt["realSummary"].as_str());
         let tool = text(prompt, "tool");
         let mut body = Vec::new();
         if summary.is_empty() {
@@ -150,7 +153,7 @@ impl NativeChatView {
                 )
                 .on_click(move |_, _, cx| {
                     crate::app::helpers::gpui_copy_to_clipboard(
-                        gpui::ClipboardItem::new_string(summary.clone()),
+                        gpui::ClipboardItem::new_string(copy_summary.clone()),
                         cx,
                     );
                 })

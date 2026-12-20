@@ -219,7 +219,13 @@ impl GhostexGpuiApp {
     }
 
     /// The edge strip has the pointer, in the half that asks for `want`.
+    ///
+    /// CDXC:Sidebar 2026-12-17 WHY:
+    /// User: "i have remote screen in the rail, and i have the sidebar collapsed, when i click on remote screen button it shows this pop up, then when i move my mouse to try hover on the items to select one it just expands the rail and blocks me every time". A rail menu hangs beside the rail, over the left-edge strip, so the pointer crosses the strip on its way to the menu's rows. While a rail menu is open the strip arms nothing, as the rail's own hover reveal already waits (`hold_sidebar_rail_reveal_for_menu`).
     pub(crate) fn arm_floating_reveal_from_strip(&mut self, want: FloatingRevealContent) {
+        if self.sidebar_rail_menu_open() {
+            return;
+        }
         if self.floating_reveal.panel.is_none() {
             self.floating_reveal.want = want;
         }

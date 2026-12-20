@@ -198,7 +198,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.06)))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Click to rewrite the topic")
+                        crate::app::screenshot_mode::tooltip("Click to rewrite the topic")
                             .build(window, cx)
                     })
                     .child(div().flex_1().min_w_0().truncate().child(words))
@@ -245,7 +245,7 @@ impl NativeChatView {
             .rounded(px(6.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Close").build(window, cx))
+            .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("Close").build(window, cx))
             .child(
                 svg()
                     .path("titlebar/x.svg")
@@ -281,6 +281,18 @@ impl NativeChatView {
 
     /// Turns the Topic into a field holding its words, with the keyboard in it.
     fn start_work_topic_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // CDXC:ScreenshotMode 2026-12-18 WHY: the field would be seeded with the masked words and
+        // save them over the real topic, or seeded with the real ones and draw them (a click
+        // reveal). While Broadcast mode masks part of the topic it does not open, like the agent
+        // note. An open field stays open and editable whatever is typed, like any input; the
+        // topic is masked again once it is saved (ninth review: closing it mid-typing saved a
+        // half-typed topic).
+        if self.snapshot["coordinatorBoard"]["topic"]
+            .get("realText")
+            .is_some()
+        {
+            return;
+        }
         let words = self.snapshot["coordinatorBoard"]["topic"]["text"]
             .as_str()
             .unwrap_or_default()

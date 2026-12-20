@@ -40,6 +40,9 @@ pub(crate) struct CliJob {
     /// Run in terminal's id on a failed install (server/src/shown_commands/installs.rs); `None`
     /// from an older gxserver.
     pub(crate) run_in_terminal: Option<String>,
+    /// gxserver found the computer offline (before the download, or as why it failed); `false`
+    /// from an older gxserver.
+    pub(crate) offline: bool,
 }
 
 impl CliJob {
@@ -94,6 +97,7 @@ impl CliState {
                         .to_string(),
                     error: text(job, "error"),
                     run_in_terminal: text(job, "runInTerminal"),
+                    offline: job.get("offline").and_then(Value::as_bool) == Some(true),
                 })
             }),
         }
@@ -154,8 +158,14 @@ pub(crate) fn last_output_line(output: &str) -> Option<String> {
 /// What an install row tells the setup screen, from real job state.
 #[derive(Clone, Debug)]
 pub(crate) enum InstallEvent {
-    Succeeded { agent_id: String },
-    Failed { agent_id: String, error: String },
+    Succeeded {
+        agent_id: String,
+    },
+    Failed {
+        agent_id: String,
+        error: String,
+        offline: bool,
+    },
 }
 
 pub(crate) struct CliRow {
@@ -235,6 +245,7 @@ impl CliRow {
                             .clone()
                             .or_else(|| last_output_line(&job.output))
                             .unwrap_or_else(|| "The install failed.".to_string()),
+                        offline: job.offline,
                     });
                 }
                 if job.status == "succeeded"
@@ -258,6 +269,7 @@ impl CliRow {
             events.push(InstallEvent::Failed {
                 agent_id: self.agent_id.clone(),
                 error: error.clone(),
+                offline: false,
             });
         }
         events
@@ -466,7 +478,15 @@ impl GpuiOnboardingWindow {
                 if let Some(row) = self.cli_rows.rows.get_mut(&key) {
                     row.starting = false;
                     match &result {
-                        Ok(value) => row.state = Some(CliState::parse(value)),
+                        Ok(value) => {
+                            let state = CliState::parse(value);
+                            // A job this row started is its own even when it never ran (gxserver
+                            // refuses a download while offline with an already failed job).
+                            if let Some(job) = &state.job {
+                                row.tracked.insert(job.id.clone());
+                            }
+                            row.state = Some(state);
+                        }
                         // A timed-out start can still have started the server-owned job; the read below finds it.
                         Err(error) => row.action_error = Some(error.clone()),
                     }

@@ -1,8 +1,9 @@
 # Ghostex overview
 
 Ghostex is a desktop workspace for running AI coding agents (Claude Code, Codex,
-Cursor, OpenCode, Pi, Antigravity, and other agent CLIs) side by side across many
-projects. Every agent runs in a real, persistent terminal session; Ghostex adds
+Grok Build, OpenCode, Pi, Antigravity, and other agent CLIs) side by side across many
+projects. Every agent runs in a persistent session that keeps going when the window
+closes, as a native chat or in its own terminal; Ghostex adds
 the sidebar, the chat view, the browser, the editor, the board, and the
 automation and remote-access layers around those sessions.
 
@@ -17,7 +18,7 @@ hotkeys Every shortcut and its default binding
 ## The window
 
 - **Work area header**: the window has no separate title bar. The first row of
-  the work area shows Hide sidebar, Back/Forward, and the project icon, project
+  the work area shows Back/Forward, and the project icon, project
   name and current session title as one breadcrumb. On the right are the
   **Start**, **Open** and **Commit** buttons in one outline (Quick Actions, Open In and Git
   actions, each with an arrow for its menu; Start and Open show only while the
@@ -39,21 +40,20 @@ hotkeys Every shortcut and its default binding
   over the view and the header's buttons over your sessions. Narrow the Agents
   Panel and the buttons drop their labels and the breadcrumb drops the project
   name. There is no line under the header: your chat fades out beneath it. Drag
-  the header, or the sidebar's Search row, to move the window.
+  the header, or the sidebar's top row, to move the window.
   On Windows, and on Linux where the desktop draws no title bar (Hyprland and
   Omarchy), the window's minimize, maximize and close buttons sit at the right
   end of that row. On Omarchy, minimize shows only while the window is on a
   floating workspace, and sends the window to the dock.
 - **Sidebar** (left by default): projects, their sessions, tags and filters
   (every connected computer's projects in one list, a project on several
-  computers as one entry, unless Computers is set to A tab each), and the More Options menu under the three-lines button (☰) at
+  computers as one entry, unless Computers is set to A tab each), and the sidebar menu under the three-lines button (☰) at
   the top right (Sort & Filter, Collapse All, then under a New heading Terminal, Coordinator and Browser, then
-  Connect a Phone, Connect a Computer, Keep Awake, then Join Discord and Send Bug / Feedback with AI, then the Tools and Ghostex submenus and
-  Settings; Commands, Agents Hub, All Automations and Ask Ghostex AI are the
+  Connect a Phone, Connect a Computer, Import Chats..., Keep Awake (macOS), then Join Discord and Send Bug / Feedback with AI, then the Ghostex submenu and
+  Settings; Commands, Agents Hub, All Automations, Ask Ghostex AI, Extensions, Dev servers and Resources are the
   rail's (pinned or under its ⋯); Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
   Ghostex, and Quit Ghostex & BG Service, which also stops the background
-  service and every session; Tools holds Import
-  Sessions, Extensions, Dev servers and Resources). The
+  service and every session). The
   sidebar's top row holds Add project, the Notifications bell (off by
   default, Settings > Extensions) and that menu button. Under it, the New session button (Cmd+N) starts a one-click chat
   draft with a setup bar above the message box to pick the project, folder,
@@ -61,17 +61,18 @@ hotkeys Every shortcut and its default binding
   are picked from the model pill at the bottom left (Option+P, or Option+A). The bottom of the sidebar holds your
   account usage meters, which are the last thing in it; the usage switch at the
   rail's foot pins and unpins them (point at it to peek), and a right-click on
-  them offers Hide account usage. There are no other buttons down there:
-  Settings is a row of the More Options menu and Commands is on the rail's ⋯
+  them offers Hide all usage meters. There are no other buttons down there:
+  Settings is a row of the sidebar menu and a gear at the rail's foot, and Commands is on the rail's ⋯
   menu, with Cmd+, and Cmd+Shift+P as their hotkeys.
 - **Work area**: your sessions, and the views open beside them. The sessions are
-  a grid of terminal panes and tabs; each pane can show the raw terminal or the
-  Session Chat rendering of the same agent conversation. Opening Code, Browser,
+  a grid of panes and tabs; a pane shows a chat or a terminal, and a Terminal-based
+  agent session can show either one for the same conversation. Opening Code, Browser,
   Beads, Automate or Files puts it in a panel on the right with a divider you can
-  drag, and your agents keep running on the left. The panel's tab strip shares
+  drag, and your agents keep running on the left. Code, Beads and Automate are off on new
+  installs: turn them on in Settings > Extensions. The panel's tab strip shares
   the header's row: several views can be open at once, the **+** opens another,
-  and the two buttons at its end pop the view out into its own window or expand
-  it over the Agents Panel. With nothing open it shows **Open a view**, a picker of
+  and the buttons at its end expand the panel over the Agents Panel or pop it out
+  into its own window. With nothing open it shows **Open a view**, a picker of
   everything this project can open. Project views load on demand and sleep when unused.
   The view panel toggle at the right end of the header, or Cmd+Option+B, opens
   and closes the whole panel.
@@ -85,12 +86,13 @@ hotkeys Every shortcut and its default binding
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
   themselves at the top, **Accounts** by itself right below Agents, and **About** by itself at the
   bottom; each opens its page with no list beside it. The groups are **Interface** (Themes, Text &
-  Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions), **Working** (Chat, Boosts, Terminal,
-  Files & Links, Browser, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
-  Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Remote, Sync,
+  Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions), **Working** (Chat, Chat Box, Chat Transcript, Boosts, Terminal,
+  Files & Links, Browser, Browser Profiles, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
+  Background model, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Devices, Sync,
   Shared Chats, Share Links), **System** (Notifications, Power & Sleep) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
-  Connectors, Actions, Open In, Beads, Default Apps and Debugging while each is turned on). A
+  Connectors, Actions, Open In, Beads, Storage, Grok Bot Embed, Freefall, Default Apps and
+  Debugging while each is turned on). A
   group icon shows only while at least one of its pages does, and one search box finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
   Settings is a window of its own: drag it by its top edge anywhere, onto another screen too,
@@ -105,13 +107,14 @@ hotkeys Every shortcut and its default binding
 
 - **Project**: a folder (or git worktree) in the sidebar. Projects can be
   grouped, reordered, and given per-project agents, actions, and defaults.
-- **Session**: one terminal pane, usually running one agent conversation.
+- **Session**: one chat or terminal, usually running one agent conversation.
   Sessions persist across app restarts (the terminal host keeps the process alive), can be
   slept to free RAM and woken later, pinned, tagged, renamed, forked, and
   resumed from history.
 - **Session Chat**: the GUI rendering of an agent session, with a composer,
-  prompt queue, transcript, tool cards, and image paste. Toggle between chat and
-  terminal for the same session with one click or hotkey. Agents can draw
+  prompt queue, transcript, tool cards, and image paste. A Terminal-based session
+  toggles between chat and terminal with one click or hotkey; a Native chat has no
+  terminal view. Agents can draw
   **Ghostex visuals** (gx visuals: charts, stat tiles and tables), ask in a
   **Ghostex form** (gx form: questions with choices) and show a **Live
   page** (an HTML page such as a mockup, once called a Ghostex page or gx

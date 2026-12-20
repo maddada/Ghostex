@@ -84,11 +84,12 @@ impl NativeChatView {
         let url = text(item, "url");
         let snippet = text(item, "snippet");
         let toggle = key.to_string();
+        let disclosure_row = self.current_disclosure_row();
         let header = row_shell(format!("row:{key}"), p)
             .aria_label(format!("{title}, {site}"))
             .aria_expanded(open)
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_disclosure(&toggle, cx);
+                view.toggle_disclosure(&toggle, disclosure_row, cx);
             }))
             .child(tile("titlebar/world.svg", p))
             .child(
@@ -136,7 +137,10 @@ impl NativeChatView {
                         div()
                             .id(SharedString::from(format!("link:{key}")))
                             .role(gpui::Role::Link)
-                            .aria_label(format!("Open {url}"))
+                            .aria_label(format!(
+                                "Open {}",
+                                crate::app::screenshot_mode::mask_for_screen(&url)
+                            ))
                             .min_w_0()
                             .truncate()
                             .text_size(px(12.5 * s))
@@ -144,7 +148,8 @@ impl NativeChatView {
                             .text_color(link_color)
                             .chat_cursor_pointer()
                             .hover(|style| style.underline())
-                            .child(url)
+                            // The address opens as it is; Broadcast mode masks what is drawn.
+                            .child(crate::app::screenshot_mode::masked_string(url.clone()))
                             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                                 view.invoke(
                                     json!({

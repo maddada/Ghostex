@@ -46,6 +46,8 @@ pub(super) struct CatchUpPage {
     failed: bool,
     /// Find in the page, Cmd+F while it shows (app/page_find_bar.rs).
     find: crate::app::page_find_bar::PageFind,
+    /// Whether Broadcast mode was on when the page was last loaded.
+    broadcast_loaded: bool,
 }
 
 impl NativeChatView {
@@ -143,7 +145,23 @@ impl NativeChatView {
         self.board.catch_up_page.hidden = false;
 
         if let Some(surface) = self.board.catch_up_page.surface.clone() {
+            // CDXC:ScreenshotMode 2026-12-18 WHY: gxserver masks a page when it is loaded
+            // (server/src/visual_pages/broadcast_mask.rs), so the page is loaded again when
+            // Broadcast mode flips, as the Live page window does (`visual_page_modal.rs`).
+            let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+            let flipped = self.board.catch_up_page.broadcast_loaded != broadcast;
+            self.board.catch_up_page.broadcast_loaded = broadcast;
             let url_changed = self.board.catch_up_page.load_url != load;
+            // Loading the same address with its `#fragment` only scrolls the page, so a flip on
+            // an unchanged address reloads it outright (keeping its drafts, as the Live page
+            // window does with `RELOAD_AFTER_FLUSH`).
+            if flipped && !url_changed {
+                surface.update(cx, |surface, _| {
+                    surface.execute_app_owned_script(
+                        "try{window.ghostex&&ghostex.__flush&&ghostex.__flush();}finally{location.reload();}",
+                    );
+                });
+            }
             if url_changed {
                 let base_changed =
                     self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
@@ -220,6 +238,7 @@ impl NativeChatView {
                 }
                 page.making = false;
                 let load = page.load_url.clone();
+                page.broadcast_loaded = crate::app::screenshot_mode::screenshot_mode_on();
                 let remote_project_cell = page.remote_project.clone();
                 let app = this.config.app.clone();
                 let chat = cx.weak_entity();

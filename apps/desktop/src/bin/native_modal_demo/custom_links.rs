@@ -202,7 +202,7 @@ impl CustomLinksDemo {
             (link.id == "wiki").then(|| WIKI_ICON.to_string())
         });
         let address = cx.new(|cx| InputState::new(window, cx).default_value(PAGE_ADDRESS));
-        // Match the rail menu in app/sidebar_rail/menu.rs, including the divider after Agents.
+        // Match the rail menu in app/sidebar_rail/menu.rs, including its section labels.
         let pins: Vec<String> = RAIL_TOP_PINS
             .iter()
             .chain(RAIL_BOTTOM_PINS.iter())
@@ -215,6 +215,7 @@ impl CustomLinksDemo {
         let item = |label: &str, icon: &str, key: &str| json!({ "label": label, "icon": icon, "secondary": pin(key) });
         let heading = |label: &str| json!({ "label": label, "heading": true });
         let mut rail_menu = vec![
+            heading("General"),
             item("Search", "search", "search"),
             item("Ask Ghostex AI", "ghostex", "mainHub"),
             item("Agents Hub", "users-group", "agentsHub"),
@@ -224,7 +225,7 @@ impl CustomLinksDemo {
             item("Hermes bots", "robot", "hermes"),
             item("Claude", "robot", "claude"),
             item("Grok Bot", "robot", "grok"),
-            json!({ "separator": true }),
+            heading("Links"),
         ];
         let mut rail_row_menu = Vec::new();
         for mut row in rows {
@@ -241,6 +242,9 @@ impl CustomLinksDemo {
             }
             rail_menu.push(row);
         }
+        rail_menu.push(json!({ "separator": true }));
+        rail_menu.push(heading("Add"));
+        rail_menu.push(json!({ "label": "Add link…", "icon": "plus" }));
         rail_menu.push(json!({ "label": "Add separator", "icon": "plus" }));
         Self {
             state,

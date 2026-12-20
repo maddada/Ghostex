@@ -23,18 +23,24 @@ pub(crate) const LIST_PANE_WIDTH: f32 = 368.0;
 
 /// The two-pane frame every tab draws in.
 pub(crate) fn hub_layout(hp: &HubPalette) -> gpui::Div {
-    h_flex()
-        .relative()
+    let frame = match hp.backdrop {
+        Some(backdrop) => backdrop.panel(12.0),
+        None => div()
+            .relative()
+            .bg(hsla(hp.panel))
+            .border_1()
+            .border_color(hsla(hp.line))
+            .rounded(px(12.0))
+            .overflow_hidden(),
+    };
+    frame
+        .flex()
+        .flex_row()
         .flex_1()
         .size_full()
         .min_w_0()
         .min_h_0()
         .items_stretch()
-        .bg(hsla(hp.panel))
-        .border_1()
-        .border_color(hsla(hp.line))
-        .rounded(px(12.0))
-        .overflow_hidden()
 }
 
 impl GpuiAgentsHubModalWindow {
@@ -409,6 +415,34 @@ impl GpuiAgentsHubModalWindow {
                 .child(empty_note(hp, message))
                 .into_any_element();
         }
+        // CDXC:ScreenshotMode 2026-12-16 WHY: MCP configs and hooks often hold API keys, and the
+        // editor can only draw its own buffer, so while Broadcast mode is on a file that holds
+        // something the screen mask finds (or is named like a secret file) is covered until Show
+        // this file (the plan's "mask in its editor, or cover the file").
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            use crate::app::broadcast_cover::{
+                CoverKey, allow_broadcast_cover_key, broadcast_covers, broadcast_file_cover_card,
+                secret_file_name,
+            };
+            let key = CoverKey::File(file.path.clone());
+            let private = secret_file_name(&file.path)
+                || content.as_deref().is_some_and(|text| {
+                    !ghostex_gx_chat_core::screen_mask::screen_spans(text).is_empty()
+                });
+            if private && broadcast_covers(&key) {
+                return frame
+                    .child(file_toolbar(hp, &file, None))
+                    .child(hairline(hp))
+                    .child(broadcast_file_cover_card(
+                        "agents-hub-broadcast-cover".to_string(),
+                        move |window, _cx| {
+                            allow_broadcast_cover_key(key.clone());
+                            window.refresh();
+                        },
+                    ))
+                    .into_any_element();
+            }
+        }
         let actions = self.render_editor_actions(hp, &file, cx);
         let editor = self
             .editor
@@ -523,7 +557,9 @@ fn small_line(hp: &HubPalette, text: &str, color: gpui::Rgba) -> AnyElement {
         .text_size(px(11.0))
         .line_height(px(15.4))
         .text_color(hsla(color))
-        .child(SharedString::from(text.to_string()))
+        .child(SharedString::from(
+            crate::app::screenshot_mode::mask_for_screen(text).into_owned(),
+        ))
         .into_any_element()
 }
 
@@ -595,7 +631,7 @@ fn toolbar_button(
                     on_click(this, window, cx);
                 }))
         })
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(icon(glyph, 16.0, hp.muted))
         .into_any_element()
 }
@@ -624,7 +660,7 @@ fn wrap_button(
             this.toggle_word_wrap(window, cx);
         }))
         .tooltip(move |window, cx| {
-            Tooltip::new(if word_wrap {
+            crate::app::screenshot_mode::tooltip(if word_wrap {
                 "Turn off line wrapping"
             } else {
                 "Wrap long lines"
@@ -662,7 +698,9 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
             .text_size(px(11.0))
             .line_height(px(15.4))
             .text_color(hsla(color))
-            .child(SharedString::from(value.to_string()))
+            .child(SharedString::from(
+                crate::app::screenshot_mode::mask_for_screen(value).into_owned(),
+            ))
     };
     v_flex()
         .min_w(px(280.0))
@@ -677,7 +715,9 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
                         .line_height(px(16.9))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(title))
-                        .child(SharedString::from(profile.label.clone())),
+                        .child(SharedString::from(
+                            crate::app::screenshot_mode::masked_string(profile.label.clone()),
+                        )),
                 )
                 .child(path_line(&profile.file_path, text)),
         )

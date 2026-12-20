@@ -984,6 +984,7 @@ pub(crate) fn quick_access_tooltip(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyView {
+    let text = crate::app::screenshot_mode::masked_string(text);
     gpui_component::tooltip::Tooltip::element(move |_, _| {
         v_flex().max_w(px(420.0)).gap(px(2.0)).children(
             text.lines()

@@ -103,6 +103,15 @@ pub(crate) fn observe_agent_activity_result(
         return;
     };
     let outcome = if entered_attention {
+        if let (Some(event_id), Some(message)) = (
+            activity.get("attentionEventId").and_then(Value::as_str),
+            params
+                .get("lastAssistantMessage")
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty()),
+        ) {
+            crate::presentation::handover_asks::remember_hook_reply(session_id, event_id, message);
+        }
         record_attention_row(state, session, project_id, session_id, activity, params)
     } else {
         record_attention_left(state, session_id, explicitly_acknowledged)
@@ -392,7 +401,7 @@ fn attention_row_alert_verdict(
             push_alerts: false,
         };
     }
-    // A finished reply that landed while the user was viewing that chat in a focused Ghostex
+    // A finished reply that landed while the user was there, viewing that chat in a focused Ghostex
     // window (`quietWhileViewing` -> `attention.alerts == false`) writes its bell row already read
     // so it does not light the bell or dock badge, while phone pushes still go through
     // `push/runtime.rs`'s `quietPhoneWhileActive` 2-minute interaction gate (so walking away with

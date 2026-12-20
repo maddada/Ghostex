@@ -503,6 +503,10 @@ PASS with the seconds since the send, or WARN.
 otherwise (say if it is the account: `ghostex accounts`). A message that could
 not be sent at all (the agent didn't start) shows as WARN with the send's
 error.
+**Ghostex's tools in Codex chats** (needs no Codex login; the Linux pass runs
+it too). In a terminal session, `(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"visual_guide","arguments":{"topic":"pages"}}}'; sleep 20) | "$GHOSTEX_CLI_EXECUTABLE" tools mcp`.
+**Pass:** `"isError":false` and the visuals guide. **Stop** otherwise: every
+Ghostex tool is broken (13.8.0 shipped "Unknown gxserver command" on Linux).
 
 ### 3. Coordinators
 
@@ -587,7 +591,9 @@ check `spaceo_list_windows` first). Without SpaceO: `invoke_menu
 `list_windows({pid})`), with a 24 by 24 companion window whose `Close`
 button closes it (Escape only clears the search). There is no General name box. The field that takes background
 focus is Settings' own search box (others, like Accounts > Name, need a real
-click). Type `smoke-field-5.1`.
+click). Type `smoke-field-5.1`; when typing by token is refused ("focus
+unconfirmed", 13.8.0), `type_text` with x,y of the field works, here and in the
+terminal.
 **Pass:** the same text reads back (`spaceo_find` TextField shows its value).
 Press Escape and check the old value is back.
 
@@ -607,17 +613,18 @@ as stray text (clear them and check `read-session-chat-queue` `.draft`).
 although the field offers SetValue and a SetValue fires the same change
 event typing does (gpui-component `handle_accessibility_set_value`; the web
 build's mirror lists `Focus SetValue` on its text boxes); the cause wasn't
-found. **What works (11.11.1 run):** `hotkey` cmd+p on the main window,
-`list_windows({pid})` for the palette (about 692 by 510), then straight
-away `get_window_state({pid, window_id:<palette>, query:"Search sessions",
-tree_format:"elements"})`, `set_value({element_token, value:"term"})`: the
-box read back `term` and the list narrowed to matching sessions. Clear it
-with `set_value` `""` and close the palette with the `Close` button of its
-24 by 24 companion window. Don't try `type_text` first: it is still refused
-(`window_not_key`, also after a zero-length `drag` on the box) and the
-palette closes after the refusal. Report this half as PASS (AX SetValue,
-not keystrokes); Settings' search, the chat box (5.4) and the terminal
-(4.1) cover native typing.
+found. **What works (13.8.0 run, cua-driver 0.76.8):** make sure the laptop is
+idle, then `bring_to_front` the app, `hotkey` cmd+p on the main window,
+`list_windows({pid})` for the palette's id (about 692 by 510; listing never
+closed it), then `press_key` one letter at a time with `delivery_mode:
+"foreground"` and `window_id` = the PALETTE's id, and only then a full-display
+picture (`get_desktop_state`; move the window to the main display first, since it
+doesn't capture a virtual one). The box shows the letters and the list narrows;
+`press_key escape` to the palette's id closes it. Foreground mode fronts the
+window you name before every key, so naming the main window closes the palette
+and the letters land in the terminal or chat. `get_window_state`, `type_text`
+and `set_value` on the palette all close it or are refused (the 11.11.1
+`set_value` route is gone).
 
 **5.3 An inline HTML page with inputs.**
 1. `$S page`: it writes the throwaway fixture `$W/smoke-page.html` (the
@@ -995,14 +1002,24 @@ names below are those files).
   so read the result back) and `press_key` return/escape/backspace. What doesn't:
   key combinations (`hotkey ctrl+v` arrives as a plain `v`) and the sidebar's
   `Sidebar menu` button (its menu never opens from a press).
+- **The Search palette, menus and popups such as the Notifications bell need a
+  real mouse press** (13.7.0 run): a click tool that posts the press and then
+  hands the foreground back closes them again at once. Press them with a real
+  (foreground) mouse click while the user is idle, inside `win-keep-fg`, and
+  keep the burst short.
+- **The Notifications bell is off by default** (since 13.7.0). A step that
+  uses the bell first turns on Settings > Extensions > Notifications in the
+  test copy (and turns it back off before the clean up).
 
 **4.1 Terminal.** `create-session smoke-4.1-runN --start --project-id $P`,
 `send-text` and `send-enter`; the pane opens in the test window. Background
 `click` inside the pane (focuses it), `type_text "echo smoke-keys-4.1"`,
 `press_key return`. **Paste:** `win-clipboard.ps1 save <run>\clip`, then
 `win-clipboard.ps1 set "echo smoke-paste-4.1"`. `right_click` in the pane opens
-a "Ghostex Menu" window (Copy, Paste: empty-labelled MenuItems, Paste is the
-second). Press it by token, then `win-clipboard.ps1 restore <run>\clip`. Check
+the terminal menu with three rows, Copy, Paste and Select All (empty-labelled
+MenuItems; Paste is the second; a fourth, Add to Chat, shows only while text is
+selected). Press Paste by token (a real mouse press when the menu closes
+first, see above), then `win-clipboard.ps1 restore <run>\clip`. Check
 the restore by saving again and comparing (the PNG matched byte for byte), then
 `press_key return`. **Pass:** `read-text <id> --lines 20` shows
 `smoke-ok-4.1`, `smoke-keys-4.1` and `smoke-paste-4.1`.
@@ -1021,8 +1038,9 @@ Settings with its `Close` button (UIA).
 
 **5.2 Search boxes.** In Settings, `type_text "font"`. **Pass:** the value
 reads `font` and the page list narrows (four pages). Escape. **Search
-palette:** a background pixel `click` on the sidebar's search icon (about
-x 30, y 84) opens "Ghostex Quick Access". It takes the foreground, and it
+palette:** a real mouse press on the sidebar's search icon (about x 30, y 84;
+a background pixel `click` no longer keeps it open, 13.7.0) opens "Ghostex
+Quick Access". It takes the foreground, and it
 **closes as soon as it loses it**, so do it in one burst while the user is
 idle: click, `type_text "term"` on the palette's window, `get_window_state`
 (the `Search sessions...` Edit reads `term`), `press_key escape`, then give the

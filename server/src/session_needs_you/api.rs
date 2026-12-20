@@ -548,13 +548,33 @@ pub(crate) fn handle_needs_you_request(
             {
                 title = format!("Suggestion: {title}");
             }
-            let note = record.add_status_with_kind(
+            let mut note = record.add_status_with_kind(
                 &title,
                 &text(params, "detail"),
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
+            let availability = text(params, "availability");
+            let details = text(params, "details");
+            let link_raw = text(params, "link");
+            let action = parse_status_action_link(&link_raw);
+            if !availability.is_empty() || !details.is_empty() || action.is_some() {
+                if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
+                    if !availability.is_empty() {
+                        stored.availability = availability.clone();
+                        note.availability = availability;
+                    }
+                    if !details.is_empty() {
+                        stored.details = details.clone();
+                        note.details = details;
+                    }
+                    if let Some(act) = action {
+                        stored.action = Some(act.clone());
+                        note.action = Some(act);
+                    }
+                }
+            }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
             if let Some(thread) = &thread {
@@ -918,6 +938,50 @@ pub(crate) fn add_question_item(
         holds: false,
     }
     .checked()?;
+    file_question_item(state, db, repository, project_id, session_id, new)
+}
+
+/// A question Ghostex words itself around text the user is asked about (the standing-rule
+/// confirmation card). Returns its tag.
+///
+/// CDXC:Coordinators 2026-12-19 WHY:
+/// It skips `NewItem::checked`: those guards tell an agent to reword its own question, and nobody
+/// can reword this one. Running them over the user's rule refused the card for any rule of about
+/// 330 characters or one that mentions a Live page, so the rule stayed pending for good (#1884).
+/// Agents' questions keep every guard through [`add_question_item`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_ghostex_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    answers: &[&str],
+    recommended: &str,
+) -> Result<String, DomainStateError> {
+    let new = NewItem {
+        title: title.to_string(),
+        detail: detail.to_string(),
+        command: String::new(),
+        answers: answers.iter().map(|answer| answer.to_string()).collect(),
+        recommended: recommended.to_string(),
+        answer_details: Vec::new(),
+        free_text: false,
+        holds: false,
+    };
+    file_question_item(state, db, repository, project_id, session_id, new)
+}
+
+fn file_question_item(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    new: NewItem,
+) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
@@ -931,6 +995,56 @@ pub(crate) fn add_question_item(
     Ok(item.tag)
 }
 
+/// Parses an optional `--link` argument (`"<url>"` or `"<label>=<url>"`) into a single footer
+/// [`store::StatusAction`] button for direct Inbox status/answer cards.
+fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let is_url = |text: &str| {
+        text.starts_with("http://") || text.starts_with("https://") || text.starts_with('/')
+    };
+    // A plain URL may carry `=` in its query (`?return=/dashboard`): only a label that is not
+    // itself a URL is split off.
+    let (label, url) = if is_url(trimmed) {
+        (String::new(), trimmed.to_string())
+    } else if let Some((left, right)) = trimmed.split_once('=') {
+        let left = left.trim();
+        let right = right.trim();
+        if !left.is_empty() && is_url(right) {
+            (left.to_string(), right.to_string())
+        } else {
+            (String::new(), trimmed.to_string())
+        }
+    } else {
+        (String::new(), trimmed.to_string())
+    };
+    if !is_url(&url) {
+        return None;
+    }
+    let label = if !label.is_empty() {
+        label
+    } else if url.contains("/pull/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open PR #{n}"))
+            .unwrap_or_else(|| "Open PR".to_string())
+    } else if url.contains("/issues/") {
+        url.rsplit('/')
+            .next()
+            .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+            .map(|n| format!("Open #{n}"))
+            .unwrap_or_else(|| "Open issue".to_string())
+    } else if url.contains("/visual/") {
+        "Open Live page".to_string()
+    } else {
+        "Open link".to_string()
+    };
+    Some(store::StatusAction { label, url })
+}
+
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
 /// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
@@ -941,6 +1055,10 @@ pub(crate) struct StatusNoteExtras {
     /// When true, records the status already marked seen so it appears dimmed in Inbox > Recent
     /// with zero unread Finished card and no Seen click required (Q1091-Q1092).
     pub(crate) pre_seen: bool,
+    /// When true, posts even if an earlier card has the same title: each automatic answer card is
+    /// a different reply (its caller dedupes by reply), and answers that open with the same
+    /// sentence get the same title.
+    pub(crate) allow_same_title: bool,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
@@ -1020,10 +1138,11 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
-    if record
-        .statuses
-        .iter()
-        .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
+    if !extras.allow_same_title
+        && record
+            .statuses
+            .iter()
+            .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
     {
         return None;
     }
@@ -1204,6 +1323,7 @@ pub(crate) fn route_board_answer(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    owner_caller: bool,
 ) -> Result<Option<Value>, DomainStateError> {
     if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
     {
@@ -1253,6 +1373,18 @@ pub(crate) fn route_board_answer(
             // Clear Inbox's Undo and Recent's Mark as unread: the to-do is open again. The agent
             // was going to be told of a Not needed with its next message; an undone one is never
             // told.
+            let settled_card = record
+                .settled_of(&tag)
+                .map(|s| (s.title.clone(), s.detail.clone()));
+            if !owner_caller
+                && settled_card
+                    .as_ref()
+                    .is_some_and(|(title, _)| title.trim() == "Save standing rule?")
+            {
+                return Err(bad(
+                    "Only the user can restore a standing-rule confirmation card.",
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {
@@ -1262,6 +1394,15 @@ pub(crate) fn route_board_answer(
             }
             drop(_lock);
             if restored {
+                if let Some((title, detail)) = settled_card {
+                    let _ = crate::coordinators::standing_rules::restore_rejected_rule(
+                        db,
+                        &(project_id.clone(), session_id.clone()),
+                        &tag,
+                        &title,
+                        &detail,
+                    );
+                }
                 crate::accounts::usage_warning::note_todo_restored(
                     state,
                     db,
@@ -1280,6 +1421,21 @@ pub(crate) fn route_board_answer(
         "answer" | "reply" => return Err(bad("Say the answer.")),
         other => return Err(bad(format!("A to-do takes no {other}."))),
     };
+    let coord_key = (project_id.clone(), session_id.clone());
+    if outcome == "answered"
+        && !owner_caller
+        && crate::coordinators::standing_rules::is_pending_confirm_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
+    let open_title = record
+        .open
+        .iter()
+        .find(|item| item.tag.eq_ignore_ascii_case(&tag))
+        .map(|item| item.title.clone())
+        .unwrap_or_default();
     if record
         .settle(&tag, outcome, &words, &crate::coordinators::now_iso())
         .is_none()
@@ -1309,9 +1465,38 @@ pub(crate) fn route_board_answer(
     }
     drop(_lock);
     crate::accounts::usage_warning::note_todo_settled(state, db, &project_id, &session_id, &tag);
-    Ok(Some(
-        json!({ "item": tag, "answered": words, "settled": true }),
-    ))
+    if let Some((rule_id, activated)) = crate::coordinators::standing_rules::handle_confirm_answer(
+        db,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    ) {
+        return Ok(Some(json!({
+            "item": tag,
+            "answered": words,
+            "settled": true,
+            "standingRuleId": rule_id,
+            "standingRuleActivated": activated,
+        })));
+    }
+    let mut after_approval_triggered = false;
+    if outcome == "answered" && owner_caller {
+        after_approval_triggered = crate::server::notify_after_approval_for_session(
+            state,
+            db,
+            &project_id,
+            &session_id,
+            &tag,
+            &open_title,
+        );
+    }
+    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+    if after_approval_triggered {
+        reply["afterApprovalTriggered"] = json!(true);
+    }
+    Ok(Some(reply))
 }
 
 /// Seen on a to-do style status (`op: "seen"`, from its row's check, its card's Seen, the Statuses
@@ -1413,7 +1598,7 @@ pub(crate) fn settle_chat_answers(
         };
         let mut record = NeedsYouRecord::of(&session);
         let now = crate::coordinators::now_iso();
-        let mut settled_tags = Vec::new();
+        let mut settled_tags: Vec<(String, String)> = Vec::new();
         for (tag, words) in answers {
             let answer = if !words.is_empty() {
                 words
@@ -1423,7 +1608,7 @@ pub(crate) fn settle_chat_answers(
                 "Answered in the chat".to_string()
             };
             if record.settle(&tag, "answered", &answer, &now).is_some() {
-                settled_tags.push(tag);
+                settled_tags.push((tag, answer));
             }
         }
         if !settled_tags.is_empty() {
@@ -1432,8 +1617,16 @@ pub(crate) fn settle_chat_answers(
         }
         settled_tags
     };
-    for tag in &settled_tags {
+    for (tag, words) in &settled_tags {
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
+        let _ = crate::coordinators::standing_rules::handle_confirm_answer(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+            tag,
+            "answered",
+            words,
+            true,
+        );
     }
     Ok(!settled_tags.is_empty())
 }

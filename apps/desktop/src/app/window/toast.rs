@@ -358,6 +358,20 @@ pub(crate) enum GpuiAppToastAction {
     /// "Trust <project>'s project file?": Not now or Trust this project, answered to the call
     /// waiting on it (app/project_file_trust.rs).
     ProjectFileTrust { ask_id: String },
+    /// Windowless web views' cards (app/windowless_switch_back.rs): saves the switch as `turn_on`
+    /// says (left as it is on `None`), then restarts Ghostex. `close_label` names the other button.
+    WindowlessRestart {
+        label: &'static str,
+        close_label: &'static str,
+        turn_on: Option<bool>,
+    },
+    /// Go to terminal on "<Agent> needs your password": the terminal where sudo waits for it, on
+    /// this computer (`machine_id` `None`) or another one (app/updates/password.rs).
+    OpenPasswordTerminal {
+        machine_id: Option<String>,
+        project_id: String,
+        session_id: String,
+    },
     /// Open in VS Code on "File too big for Files": the file a chat on another computer linked,
     /// in the VS Code view (session_chat_context_menu/remote_files.rs).
     OpenChatFileInCode {
@@ -411,9 +425,11 @@ impl GpuiAppToastAction {
             Self::RetrySetupStep { .. } => "Retry",
             Self::ProjectFileTrust { .. } => "Trust this project",
             Self::OpenChatFileInCode { .. } => "Open in VS Code",
+            Self::OpenPasswordTerminal { .. } => "Go to terminal",
             Self::RemoteScreenApproval { decision, .. } => decision.label(),
             Self::SecurityApproval { deny: false, .. } => "Approve",
             Self::SecurityApproval { deny: true, .. } => "Deny",
+            Self::WindowlessRestart { label, .. } => label,
             Self::NativeProjectPathAction { label, .. }
             | Self::RunInNewTerminal { label, .. }
             | Self::AskToManage { label, .. } => label,
@@ -738,6 +754,7 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
     window: &mut Window,
     main_window_native_view: *mut std::ffi::c_void,
 ) {
+    super::popup_frame::note_dialog_window(window);
     let Ok(handle) = window.window_handle() else {
         return;
     };
@@ -753,9 +770,10 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
 
 #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
 pub(crate) fn attach_gpui_app_modal_window_to_main_window(
-    _window: &mut Window,
+    window: &mut Window,
     _main_window_native_view: *mut std::ffi::c_void,
 ) {
+    super::popup_frame::note_dialog_window(window);
 }
 
 pub(crate) struct GpuiAppToastWindow {
@@ -964,7 +982,9 @@ impl GpuiAppToastWindow {
             .on_hover(cx.listener(|this, hovered, _, cx| {
                 this.set_hovered_switch_button("primary", *hovered, cx);
             }))
-            .tooltip(move |window, cx| Tooltip::new(primary_tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(primary_tooltip.clone()).build(window, cx)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -1009,21 +1029,31 @@ impl GpuiAppToastWindow {
                     .line_height(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.title)
-                    .child(toast.title.clone()),
+                    // Broadcast mode masks what toasts say; Copy details keeps the real text
+                    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(crate::app::screenshot_mode::masked_string(
+                        toast.title.to_string(),
+                    )),
             )
-            .when_some(toast.description.clone(), |column, description| {
-                column.child(
-                    div()
-                        .w_full()
-                        .text_size(px(12.0))
-                        .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
-                        .text_color(colors.description)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(description),
-                )
-            });
+            .when_some(
+                toast
+                    .description
+                    .clone()
+                    .map(|text| crate::app::screenshot_mode::masked_string(text)),
+                |column, description| {
+                    column.child(
+                        div()
+                            .w_full()
+                            .text_size(px(12.0))
+                            .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
+                            .text_color(colors.description)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(description),
+                    )
+                },
+            );
 
         // CDXC:SwitchRequests 2026-11-26 DECISION: User (Q5021 = B, Q5022 = A, #762): an
         // agent's page open gets "Always" after Open: it opens the page as Open does and turns
@@ -1067,8 +1097,10 @@ impl GpuiAppToastWindow {
                 .cursor_pointer()
                 .hover(move |button| button.bg(secondary_hover_bg))
                 .tooltip(|window, cx| {
-                    Tooltip::new("Open, and open agents' pages without asking from now on")
-                        .build(window, cx)
+                    crate::app::screenshot_mode::tooltip(
+                        "Open, and open agents' pages without asking from now on",
+                    )
+                    .build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1132,7 +1164,9 @@ impl GpuiAppToastWindow {
                 .on_hover(cx.listener(|this, hovered, _, cx| {
                     this.set_hovered_switch_button("external", *hovered, cx);
                 }))
-                .tooltip(move |window, cx| Tooltip::new(external_tooltip.clone()).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(external_tooltip.clone()).build(window, cx)
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -1365,7 +1399,9 @@ impl GpuiAppToastWindow {
             .text_color(gpui_app_toast_close_button_icon_color(light))
             .cursor_default()
             .hover(move |this| this.bg(gpui_app_toast_close_button_hover_color(light)))
-            .tooltip(|window, cx| Tooltip::new("Dismiss toast").build(window, cx))
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip("Dismiss toast").build(window, cx)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_this, _event: &MouseDownEvent, window, cx| {
@@ -1500,7 +1536,8 @@ impl Render for GpuiAppToastWindow {
                 let toast_id = toast.id.clone();
                 let hover_toast_id = toast.id.clone();
                 let show_close_button = hovered_toast_id.as_deref() == Some(toast.id.as_str());
-                let description = toast.description.clone();
+                // Masked in Broadcast mode, as `render_body` does; Copy details keeps the real text.
+                let description = toast.description.clone().map(|text| crate::app::screenshot_mode::masked_string(text));
                 let colors = GpuiAppToastColors::resolve(toast.level, glass, light);
                 let card_frames = card_frames.clone();
                 // Windows clips the window to its region, so a shown × joins it (see
@@ -1625,7 +1662,9 @@ impl Render for GpuiAppToastWindow {
                                                             ))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(colors.title)
-                                                            .child(toast.title.clone()),
+                                                            .child(crate::app::screenshot_mode::masked_string(
+                                                                toast.title.to_string(),
+                                                            )),
                                                     )
                                                     .when_some(
                                                         description,

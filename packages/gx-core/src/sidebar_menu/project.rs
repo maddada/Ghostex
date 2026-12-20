@@ -117,14 +117,21 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
     };
 
     if project.is_no_project {
-        // CDXC:Projects 2026-11-27 DECISION:
-        // User (Q5282 A): No project's menu has New Chat and Hide only. It is a Ghostex-made
-        // project with an empty folder, so the folder, rename, Space and close rows have nothing
-        // to act on; it can still be hidden like any project.
+        // CDXC:Projects 2026-12-15 DECISION:
+        // User (Q5282 A, extended by Q1605's notes): No project's menu has New Chat, Configure and
+        // Hide. It is a Ghostex-made project with an empty folder, so the folder, rename, Space and
+        // close rows have nothing to act on; Configure opens Settings at the folder its chats start
+        // in (`noProjectChatsFolder`), and it can still be hidden like any project. Supersedes the
+        // 2026-11-27 "New Chat and Hide only".
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
+        menu.push(MenuItem::row(
+            "Configure",
+            "settings",
+            MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
+        ));
         menu.push(entry_row(
             "hide",
             input.hidden_group,
@@ -173,7 +180,31 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         sleeping,
         running,
     };
+    if project.is_home {
+        return home_project_menu(&places);
+    }
     assemble_project_menu(ProjectMenuSpot::Sidebar, |place| places.fill(place))
+}
+
+/// Ghostex AI's project rows (the home project): History and Open Folder, then Sleep Inactive and
+/// Close Inactive.
+///
+/// CDXC:Chief 2026-12-14 DECISION:
+/// User (Q1557, picked "A. Ghostex AI only"): "simplify the ghostex ai menu as it has a bunch of stuff that doesn't make sense for it". Rename Project (its header always says Ghostex AI), Close Project (gxserver refuses to close the home), Organise, Hide, Copy, Full Reload and Autopilot left it; History and Open Folder came out of More. Its own rows above these are the desktop's (native_sidebar/chief.rs `native_sidebar_home_menu`).
+fn home_project_menu(places: &ProjectPlaces<'_, '_>) -> Vec<MenuItem> {
+    let mut menu: Vec<MenuItem> = ["history", "openFolder"]
+        .into_iter()
+        .flat_map(|place| places.fill(place))
+        .collect();
+    let housekeeping: Vec<MenuItem> = ["sleepInactive", "closeInactive"]
+        .into_iter()
+        .flat_map(|place| places.fill(place))
+        .collect();
+    if !menu.is_empty() && !housekeeping.is_empty() {
+        menu.push(MenuItem::separator());
+    }
+    menu.extend(housekeeping);
+    menu
 }
 
 /// What each place of the project menu's layout shows for one project right now.
@@ -219,6 +250,20 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 command(message::copy_project_path(group_id)),
             )],
+            // A project's folders (project_folders.rs): not a worktree's (its chats use the main
+            // project's) and not a bot's.
+            "projectFolders"
+                if !bot
+                    && project.worktree.is_none()
+                    && !project.is_home
+                    && !project.is_no_project =>
+            {
+                vec![MenuItem::submenu(
+                    "Folders",
+                    "folders",
+                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                )]
+            }
             "copyRemoteUrl" => group
                 .git_remote_origin_url
                 .filter(|url| !url.is_empty())

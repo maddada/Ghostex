@@ -24,7 +24,10 @@
 //! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included),
 //! `remote-screen` (the Remote screen row open with it on, shared with a phone, two always allowed
 //! devices and a saved desktop permission), `remote-screen-off` (the same row with the switch off)
-//! and `remote-screen-machine` (the connected machine's dialog with Open screen). The page reads the other
+//! and `remote-screen-machine` (the connected machine's dialog with Open screen),
+//! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
+//! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
+//! that still needs Accessibility). The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
 //! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
 //! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
@@ -116,7 +119,18 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "locked": false,
             "viewerDeviceId": "dev-1",
             "viewerName": "Pixel 9 Pro",
-            "platform": "linux-wayland-portal",
+            "platform": if state.starts_with("remote-screen-mac-") || state == "remote-screen-mac" {
+                "macos"
+            } else {
+                "linux-wayland-portal"
+            },
+            "permissions": match state {
+                "remote-screen-mac" => json!({ "screenRecording": false, "accessibility": false }),
+                "remote-screen-mac-control" => {
+                    json!({ "screenRecording": true, "accessibility": false })
+                }
+                _ => Value::Null,
+            },
             "portalTokenSaved": true,
             "fileTransferEnabled": true,
             "agentAccessEnabled": false,
@@ -231,6 +245,8 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             // the whole row.
             | "remote-screen"
             | "remote-screen-off"
+            | "remote-screen-mac"
+            | "remote-screen-mac-control"
     ) {
         settings.insert(
             "remoteMachines".into(),
@@ -257,7 +273,12 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             message["initialRemoteMachineId"] = json!("remote-1")
         }
         "remote-machine-failed-sheet" => message["initialRemoteMachineId"] = json!("remote-2"),
-        "remote-screen-machine" => message["initialRemoteMachineId"] = json!("remote-1"),
+        "remote-screen-machine"
+        | "remote-screen-machine-off"
+        | "remote-screen-machine-permission"
+        | "remote-screen-machine-turning-on" => {
+            message["initialRemoteMachineId"] = json!("remote-1")
+        }
         _ => {}
     }
     Some(message)
@@ -404,7 +425,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
 
 /// `probeRemoteGxserverInstall`: the story machine runs gxserver 0.9.3.
 pub(super) fn answers(message: &Value) -> Vec<Value> {
-    // Settings > Remote asks for every computer's icon: this one unpicked (its Apple logo), the
+    // Settings > Devices asks for every computer's icon: this one unpicked (its Apple logo), the
     // connected story machine (an Arch Linux computer) unpicked too; a pick comes back as picked.
     if message.get("type").and_then(Value::as_str) == Some("computerIcon") {
         let mut picked = json!({ "local": null, "remote-1": null });
@@ -432,7 +453,7 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
             "connected": ["remote-1"],
         })];
     }
-    // Settings > Remote opened: the app answers with each saved machine's connection state (the
+    // Settings > Devices opened: the app answers with each saved machine's connection state (the
     // first connected, the second not), which the Remote machines tab counts as 1/2.
     if message.get("type").and_then(Value::as_str) == Some("remoteAppUpdate")
         && message.get("op").and_then(Value::as_str) == Some("refreshAll")
@@ -442,6 +463,21 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
                 "type": "remoteMachineConnectStates",
                 "states": { "remote-1": "connected", "remote-2": "installFailed", "remote-3": "connected" },
                 "messages": { "remote-2": "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start." },
+            })];
+        }
+        // Remote screen off on the connected machine: its dialog offers Turn on (Q1513), or
+        // Turning on while the switch is on its way.
+        let state = STATE.with(|state| state.borrow().clone());
+        if state.starts_with("remote-screen-machine-")
+            && state != "remote-screen-machine-permission"
+        {
+            let turning_on = state == "remote-screen-machine-turning-on";
+            return vec![json!({
+                "type": "remoteMachineConnectStates",
+                "states": { "remote-1": "connected", "remote-2": "sshFailed" },
+                "remoteScreen": [],
+                "remoteScreenOff": ["remote-1"],
+                "remoteScreenTurningOn": if turning_on { json!(["remote-1"]) } else { json!([]) },
             })];
         }
         return vec![json!({

@@ -6,7 +6,7 @@ pub(super) fn network(
     checks: &Checks,
     app: &GhostexGpuiApp,
     cx: &mut Context<GhostexGpuiApp>,
-) -> AnyElement {
+) -> (AnyElement, Option<String>) {
     let ink = titlebar_active_text_color();
     let quiet = ink.opacity(0.72);
     let selected = checks.expanded.as_deref();
@@ -44,7 +44,13 @@ pub(super) fn network(
                     status: if i == 0 {
                         "This computer"
                     } else if local.is_some() {
-                        "Report received"
+                        if report.as_ref().is_ok_and(|v| v["checked"] == true) {
+                            "Checked"
+                        } else {
+                            "Saved"
+                        }
+                    } else if matches!(report, Err(reason) if reason == BUSY_ELSEWHERE) {
+                        "Checking…"
                     } else {
                         "No report"
                     }
@@ -127,11 +133,12 @@ pub(super) fn network(
             });
         if strong {
             nodes[b].highlighted = true;
-            caption = Some(format!(
-                "{source} → {} · {} · {status}",
-                device_name(r),
-                text(r, "route")
-            ));
+            // The card below names the computer and its state from here.
+            caption = Some(if *i == 0 {
+                format!("From {source} · {}", text(r, "route"))
+            } else {
+                format!("From {source} · {} · {status}", text(r, "route"))
+            });
         }
         if a == b {
             continue;
@@ -151,7 +158,7 @@ pub(super) fn network(
     }
     let n = nodes.len();
     if n == 0 {
-        return div().into_any_element();
+        return (div().into_any_element(), None);
     }
     let available = computers(checks);
     let can_drag = available.len() > 1 && !checks.busy;
@@ -257,7 +264,7 @@ pub(super) fn network(
                     .truncate()
                     .text_size(px(12.))
                     .text_color(node.color)
-                    .child(node.status),
+                    .child(crate::app::screenshot_mode::masked_string(node.status)),
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
@@ -277,7 +284,8 @@ pub(super) fn network(
                 )
                 .drag_over::<MeshDrag>(move |s, drag, _, _| {
                     if drag.id != target && drag.generation == generation {
-                        s.border_color(ink).bg(card_fill())
+                        let accent = channel_color(true);
+                        s.border_2().border_color(accent).bg(accent.opacity(0.12))
                     } else {
                         s
                     }
@@ -313,71 +321,22 @@ pub(super) fn network(
                     .border_1()
                     .border_color(titlebar_popup_menu_border_color())
                     .rounded_full()
-                    .hover(move |s| s.bg(titlebar_popup_menu_hover_color()))
+                    .bg(card_fill())
+                    .hover(move |s| s.border_color(ink))
                     .child(titlebar_svg_icon("titlebar/plus.svg", 18., ink))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.review_mesh_pair(a.clone(), b.clone(), cx)
                     })),
             );
     }
-    let mut pairs = h_flex().flex_wrap().gap(px(7.));
-    let mut ids = 0;
-    for (i, a) in available.iter().enumerate() {
-        for b in available.iter().skip(i + 1) {
-            let state = pair_state(checks, &a.id, &b.id);
-            if checks.pair.is_some()
-                || checks.all
-                || matches!(state, PairState::Unknown | PairState::Missing)
-                || (state == PairState::Both && available.len() > 4 && !checks.options)
-            {
-                continue;
-            }
-            let label = pair_label(checks, a, b);
-            let aid = a.id.clone();
-            let bid = b.id.clone();
-            let selected = checks
-                .pair
-                .as_ref()
-                .is_some_and(|(x, y)| (x == &aid && y == &bid) || (x == &bid && y == &aid));
-            pairs = pairs.child(
-                h_flex()
-                    .id(("mesh-review", ids))
-                    .role(gpui::Role::Button)
-                    .aria_label(label.clone())
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(move |s| s.border_color(ink))
-                    .bg(card_fill())
-                    .px(px(10.))
-                    .py(px(8.))
-                    .gap(px(7.))
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(if selected {
-                        ink
-                    } else {
-                        titlebar_popup_menu_border_color()
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.border_color(quiet))
-                    .child(label)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.review_mesh_pair(aid.clone(), bid.clone(), cx)
-                    })),
-            );
-            ids += 1usize;
-        }
-    }
-    v_flex()
+    // Every computer's connections live inside the Selected Device Card below (W593, Q1833).
+    let element = v_flex()
         .w_full()
         .flex_none()
-        .gap(px(12.))
+        .gap(px(10.))
         .child(graph)
-        .when(ids > 0, |v| v.child(pairs))
-        .when_some(caption.filter(|_| checks.pair.is_none()), |v, c| {
-            v.child(muted(c))
-        })
-        .into_any_element()
+        .into_any_element();
+    (element, caption.filter(|_| checks.pair.is_none()))
 }
 
 fn select_mesh_result(
@@ -388,7 +347,6 @@ fn select_mesh_result(
 ) {
     let checks = &mut app.native_sidebar.checks;
     checks.expanded = Some(key);
-    checks.handoff = false;
     checks.pair = None;
     if is_arrow
         && let Some((index, row_id)) = checks.expanded.as_deref().and_then(|k| k.split_once(':'))
@@ -415,8 +373,6 @@ fn select_mesh_result(
             checks.pair = Some((from.into(), to.id.clone()))
         }
     }
-    checks.all = false;
-    checks.connect_from = None;
     checks.screen_help = None;
     cx.notify();
 }
@@ -439,7 +395,12 @@ struct MeshDrag {
 
 impl gpui::Render for MeshDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        drag_ghost(self.label.clone(), None, None, 1.)
+        drag_ghost(
+            format!("Drop onto a computer to connect {}", self.label),
+            None,
+            None,
+            1.,
+        )
     }
 }
 

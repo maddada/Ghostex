@@ -201,8 +201,13 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
+        self.refresh_broadcast_known_values_from_app();
         // This window's Space colour, before anything paints (helpers/space_tint.rs).
         self.sync_space_tint();
+        // Broadcast mode turning on or off covers or uncovers web pages at once, in this app's
+        // window whichever it is (app/broadcast_cover.rs).
+        self.sync_broadcast_cover(cx);
         // A popped-out side panel's own app draws only that panel (app/side_panel_window/instance.rs).
         if self.is_side_panel_instance() {
             self.main_window_handle = Some(gpui::Window::window_handle(window));
@@ -337,10 +342,9 @@ impl Render for GhostexGpuiApp {
                         }))
                 },
             )
-            .when(
-                !self.native_sidebar.checks.open && self.active_mode == TitlebarMode::Browser,
-                |this| this.key_context(BROWSER_KEY_CONTEXT),
-            )
+            .when(self.active_mode == TitlebarMode::Browser, |this| {
+                this.key_context(BROWSER_KEY_CONTEXT)
+            })
             .when(titlebar_popup_dismissal_active, |this| {
                 /*
                 Native titlebar dropdowns live in non-activating panels, while
@@ -354,6 +358,12 @@ impl Render for GhostexGpuiApp {
                 */
                 let this = this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT);
                 let dismiss = cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                    // A press on a dropdown drawn in this window is its own
+                    // (titlebar/in_window_popup.rs); the bell's window-wide listener below
+                    // sees it too.
+                    if app.in_window_popup_contains(event.position) {
+                        return;
+                    }
                     let outside_popup_menu_trigger = app
                         .titlebar_popup_menu
                         .as_ref()
@@ -430,9 +440,7 @@ impl Render for GhostexGpuiApp {
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.sidebar_undo_note_key(event);
-                if !this.native_sidebar.checks.open
-                    && this.voice_agent_space_down(event, window, cx)
-                {
+                if this.voice_agent_space_down(event, window, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -467,9 +475,9 @@ impl Render for GhostexGpuiApp {
                 {
                     return;
                 }
-                // Device checks replaces the work area. Never wake, buffer text
-                // or forward Enter into a hidden composer or terminal.
-                if this.native_sidebar.checks.open {
+                // A dropdown drawn in the window has the keyboard (titlebar/in_window_popup.rs):
+                // its keys neither wake a sleeping terminal under it nor type into one.
+                if this.in_window_popup_has_keyboard(window, cx) {
                     return;
                 }
                 if this
@@ -733,15 +741,7 @@ impl Render for GhostexGpuiApp {
                                     _ => this.bg(workspace_column_background()),
                                 }
                                 })
-                                .child(if self.native_sidebar.checks.open {
-                                    div()
-                                        .size_full()
-                                        .pt(px(self.workarea_header_column_top_inset(false)))
-                                        .child(self.render_device_checks(window, cx))
-                                        .into_any_element()
-                                } else {
-                                    self.render_workspace_with_command_pane(window, cx)
-                                })
+                                .child(self.render_workspace_with_command_pane(window, cx))
                                 .child(self.render_workarea_header(window, cx));
                         // The gutter between the card and the window: the body row holds the top one,
                         // this wrapper the others, the divider's 1pt counting toward it beside the
@@ -824,7 +824,12 @@ impl Render for GhostexGpuiApp {
             .child(self.extension_web_blocks_frame_end(cx))
             // The app's toasts where they are drawn in the window (Linux; window/toast.rs
             // `app_toasts_draw_in_window`), bottom centre above everything.
+            // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
+            // (titlebar/in_window_popup.rs).
+            .children(self.render_in_window_titlebar_popup(window, cx))
             .children(self.render_in_window_app_toasts())
+            // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
+            .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))

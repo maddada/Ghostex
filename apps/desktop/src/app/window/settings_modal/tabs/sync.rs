@@ -29,6 +29,7 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod follow_main;
 mod transfer;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -535,6 +536,11 @@ impl Render for SyncTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        if !search.tab.is_searching {
+            if let Some(card) = self.all_on_offer(&p, cx) {
+                blocks.push(PageBlock::plain(card.into_any_element()));
+            }
+        }
         if shown("syncPrimary")
             && let Some(section) = self.primary(&p, window, cx)
         {
@@ -554,6 +560,11 @@ impl Render for SyncTab {
             && let Some(section) = self.changes(&p, cx)
         {
             blocks.push(PageBlock::section("syncChanges", section));
+        }
+        if !search.tab.is_searching
+            && let Some(section) = self.follow_backup(&p, cx)
+        {
+            blocks.push(PageBlock::plain(section.into_any_element()));
         }
         if shown("settingsTransfer")
             && let Some(section) = self.transfer_section(&p, cx)
@@ -591,7 +602,7 @@ fn describe(prefix: &str) -> &'static str {
             "Theme, colours, fonts, the chat's look and the glass. The glass picture or video, the interface scale and zoom stay on each computer."
         }
         "agents" => {
-            "The default agent, how new sessions open, the title agent, Accept all, and each agent's default model and effort."
+            "The default agent, how new sessions open, the background model, Accept all, and each agent's default model and effort."
         }
         "agentRoster" => {
             "Which agents are on in Settings > Agents, their names, commands and flags, and their order. An agent this computer doesn't have shows Not installed here, with Install."
@@ -600,7 +611,7 @@ fn describe(prefix: &str) -> &'static str {
             "Your own skills in ~/.agents/skills and the Ghostex skills you installed. Skills over 512 KB stay on each computer."
         }
         "accounts" => {
-            "Your Claude and Codex account list: names, numbers, Use this account and the sidebar pins. Logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
+            "Your Claude and Codex account list: names, numbers, Automatically or Manual, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
         }
         "sounds" => {
             "Completion and copy sounds, attention notifications and the finished-work border."
@@ -609,6 +620,9 @@ fn describe(prefix: &str) -> &'static str {
             "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
+        "autopilot" => {
+            "What Autopilot answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning it on, which projects it covers, allowed folders and limit resets stay on each computer."
+        }
         _ => "",
     }
 }

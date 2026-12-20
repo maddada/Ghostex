@@ -19,7 +19,7 @@ pub(crate) async fn handle_open_coordinator_thread_http(
     let worker_request_id = request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let wake_request_id = worker_request_id.clone();
-        handle_domain_http(
+        handle_domain_http_blocking(
             &worker_state,
             worker_endpoint,
             worker_request_id,
@@ -151,7 +151,7 @@ fn open_remote_thread(thread: RemoteThreadRecord) -> std::result::Result<Value, 
             .filter(|computer| computer.agent_access)
             .ok_or_else(|| {
                 DomainStateError::not_found(
-                    "That worker's computer isn't connected. Connect it in Settings › Remote and try again.",
+                    "That worker's computer isn't connected. Connect it in Settings › Devices and try again.",
                 )
             })?;
         let woken = super::coordinator_remote_runtime::remote_rpc(

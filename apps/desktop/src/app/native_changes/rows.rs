@@ -219,7 +219,10 @@ fn line_highlights(
 }
 
 pub(crate) fn code_cell(s: &ChangesStyle, line: &HunkLine, wrap: bool, plain: bool) -> AnyElement {
-    let (display, highlights) = line_highlights(s, &line.text, &line.changed, line.kind, plain);
+    let (display, highlights) = match broadcast_masked(line) {
+        Some((text, changed)) => line_highlights(s, &text, &changed, line.kind, plain),
+        None => line_highlights(s, &line.text, &line.changed, line.kind, plain),
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -228,6 +231,41 @@ pub(crate) fn code_cell(s: &ChangesStyle, line: &HunkLine, wrap: bool, plain: bo
         .when(!wrap, |this| this.whitespace_nowrap().overflow_hidden())
         .child(StyledText::new(display).with_highlights(highlights))
         .into_any_element()
+}
+
+/// The line as Broadcast mode shows it, with its changed ranges moved onto the masked text, or
+/// `None` when nothing in it is masked.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a diff shows `.env` files and configs as they changed, so
+/// each line goes through the screen mask while Broadcast mode is on. The mask keeps one bullet per
+/// character, so the line keeps its width and the changed-word ranges (byte ranges of the real
+/// text) land on the same characters of the masked one. Copy and the commit keep the real text.
+fn broadcast_masked(line: &HunkLine) -> Option<(String, Vec<std::ops::Range<usize>>)> {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return None;
+    }
+    let std::borrow::Cow::Owned(masked) =
+        ghostex_gx_chat_core::screen_mask::mask_text_cells(&line.text)
+    else {
+        return None;
+    };
+    // Byte offset in the real text -> the same character's byte offset in the masked one.
+    let at = |byte: usize| {
+        let chars = line
+            .text
+            .get(..byte.min(line.text.len()))
+            .map_or(0, |before| before.chars().count());
+        masked
+            .char_indices()
+            .nth(chars)
+            .map_or(masked.len(), |(index, _)| index)
+    };
+    let changed = line
+        .changed
+        .iter()
+        .map(|range| at(range.start)..at(range.end))
+        .collect();
+    Some((masked, changed))
 }
 
 pub(crate) fn number_cell(
@@ -501,7 +539,7 @@ impl ChangesView {
                             this.toggle_included(&check_path, cx);
                         }))
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(if included {
+                            crate::app::screenshot_mode::tooltip(if included {
                                 "In the next commit"
                             } else {
                                 "Left out of the next commit"
@@ -924,7 +962,7 @@ impl ChangesView {
                         // A button inside a diff row must not start a line selection under it.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tip).build(window, cx)
                         })
                         .child(modal_icon(icon, ICON_SIZE - 2.0, s.text))
                 };
@@ -1219,7 +1257,7 @@ pub(crate) fn icon_button(
         .cursor_pointer()
         .hover(|this| this.bg(hsla(s.hover)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(tooltip).build(window, cx))
         .on_click(on_click)
         .child(modal_icon(icon, ICON_SIZE, s.muted))
         .into_any_element()

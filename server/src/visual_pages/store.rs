@@ -27,14 +27,71 @@ pub(super) fn visual_pages_dir(gxserver_state_dir: &Path) -> PathBuf {
 /// User chose: a published page is deleted 90 days after it was published, with its record and its card picture; its card in an old chat then no longer opens.
 const PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(90 * crate::storage_cleanup::DAY.as_secs());
+/// CDXC:ServerDaemon 2026-12-16 DECISION (Q1711):
+/// Retired/superseded pages (`retiredAt` present in `<id>.json`) are deleted 7 days after
+/// retirement, and card preview thumbnails expire after 14 days (regenerated if the page is
+/// reopened).
+const RETIRED_PAGE_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(14 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_EXTENSIONS: [&str; 6] = [
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
+const ALL_PAGE_EXTENSIONS: [&str; 8] = [
+    "html",
+    "json",
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
 
-/// Deletes every page published more than [`PAGE_MAX_AGE`] ago (`<id>.html`, `<id>.json`,
-/// `<id>.png`), measured from the page file, which is written once when the page is published.
+fn retired_past_limit(record_path: &Path, now: SystemTime) -> bool {
+    let Ok(bytes) = fs::read(record_path) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let Some(raw) = record.get("retiredAt").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return false;
+    };
+    let Ok(millis) = u64::try_from(parsed.timestamp_millis()) else {
+        return false;
+    };
+    let retired_at = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    now.duration_since(retired_at)
+        .is_ok_and(|age| age > RETIRED_PAGE_MAX_AGE)
+}
+
+fn thumbnail_page_id(file_name: &str) -> Option<&str> {
+    THUMBNAIL_EXTENSIONS.iter().find_map(|ext| {
+        file_name
+            .strip_suffix(ext)
+            .and_then(|rest| rest.strip_suffix('.'))
+            .filter(|id| is_page_id(id))
+    })
+}
+
+/// Deletes pages published more than [`PAGE_MAX_AGE`] ago (90 days), retired pages more than
+/// [`RETIRED_PAGE_MAX_AGE`] after retirement (7 days), and preview thumbnails older than
+/// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails.
 pub(crate) fn prune_old_pages(
     gxserver_state_dir: &Path,
     now: std::time::SystemTime,
 ) -> crate::storage_cleanup::Tally {
-    use crate::storage_cleanup::{is_older, remove_file, Since, Tally};
+    use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let dir = visual_pages_dir(gxserver_state_dir);
     let mut tally = Tally::default();
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -43,24 +100,52 @@ pub(crate) fn prune_old_pages(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut html_pages: Vec<(String, PathBuf)> = Vec::new();
+    let mut stray_thumbnails: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) else {
-            continue;
-        };
-        let page = entry.path();
+        if let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) {
+            html_pages.push((id.to_string(), entry.path()));
+        } else if let Some(id) = thumbnail_page_id(&name) {
+            stray_thumbnails.push((id.to_string(), entry.path()));
+        }
+    }
+    let mut surviving_ids = std::collections::HashSet::new();
+    for (id, page) in html_pages {
         let old = fs::metadata(&page)
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
-        if !old {
+        let retired = !old && retired_past_limit(&dir.join(format!("{id}.json")), now);
+        if old || retired {
+            for extension in ALL_PAGE_EXTENSIONS {
+                let path = dir.join(format!("{id}.{extension}"));
+                if let Ok(metadata) = fs::metadata(&path) {
+                    remove_file(&path, &metadata, &mut tally);
+                    if extension == "json" {
+                        invalidate_record_cache(&path);
+                    }
+                }
+            }
             continue;
         }
-        for extension in ["html", "json", "png", "dark.png", "light.png"] {
+        surviving_ids.insert(id.clone());
+        for extension in THUMBNAIL_EXTENSIONS {
             let path = dir.join(format!("{id}.{extension}"));
-            if let Ok(metadata) = fs::metadata(&path) {
-                remove_file(&path, &metadata, &mut tally);
-                if extension == "json" {
-                    invalidate_record_cache(&path);
+            if let Ok(metadata) = fs::symlink_metadata(&path) {
+                if metadata.is_file()
+                    && is_older(&metadata, Since::Modified, THUMBNAIL_MAX_AGE, now)
+                {
+                    remove_file(&path, &metadata, &mut tally);
                 }
+            }
+        }
+    }
+    for (id, path) in stray_thumbnails {
+        if surviving_ids.contains(&id) {
+            continue;
+        }
+        if let Ok(metadata) = fs::symlink_metadata(&path) {
+            if metadata.is_file() && is_older(&metadata, Since::Modified, DAY, now) {
+                remove_file(&path, &metadata, &mut tally);
             }
         }
     }
@@ -245,19 +330,27 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
     }
 }
 
+pub(super) enum RecordRead {
+    Found(Arc<serde_json::Value>),
+    Missing,
+    ReadFailed,
+}
+
 /// Cached read of `<id>.json`, validated against the file's length and modification time so
-/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
-pub(super) fn read_record_shared(
-    gxserver_state_dir: &Path,
-    id: &str,
-) -> Option<Arc<serde_json::Value>> {
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON,
+/// while distinguishing absent records from transient read/parse failures.
+pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) -> RecordRead {
     if !is_page_id(id) {
-        return None;
+        return RecordRead::Missing;
     }
     let path = record_path(gxserver_state_dir, id);
-    let Ok(metadata) = fs::metadata(&path) else {
-        invalidate_record_cache(&path);
-        return None;
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     if let Ok(mut cache) = record_cache().lock() {
@@ -266,12 +359,22 @@ pub(super) fn read_record_shared(
         if let Some(entry) = cache.entries.get_mut(&path) {
             if entry.len == len && entry.modified == modified {
                 entry.used = clock;
-                return Some(Arc::clone(&entry.record));
+                return RecordRead::Found(Arc::clone(&entry.record));
             }
         }
     }
-    let bytes = fs::read(&path).ok()?;
-    let record = Arc::new(serde_json::from_slice::<serde_json::Value>(&bytes).ok()?);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
+    };
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return RecordRead::ReadFailed;
+    };
+    let record = Arc::new(parsed);
     if let Ok(mut cache) = record_cache().lock() {
         if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(&path) {
             if let Some(oldest) = cache
@@ -294,7 +397,19 @@ pub(super) fn read_record_shared(
             },
         );
     }
-    Some(record)
+    RecordRead::Found(record)
+}
+
+/// Cached read of `<id>.json`, validated against the file's length and modification time so
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
+pub(super) fn read_record_shared(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    match read_record_shared_checked(gxserver_state_dir, id) {
+        RecordRead::Found(record) => Some(record),
+        RecordRead::Missing | RecordRead::ReadFailed => None,
+    }
 }
 
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
@@ -732,6 +847,13 @@ pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<se
 }
 
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
+static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever any visual page record or answer record is written.
+pub(crate) fn page_records_generation() -> u64 {
+    PAGE_RECORDS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 fn write_record(
     gxserver_state_dir: &Path,
     id: &str,
@@ -745,6 +867,7 @@ fn write_record(
     )
     .and_then(|()| fs::rename(&temporary, &path))?;
     store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 
@@ -765,6 +888,7 @@ fn write_answers_record(
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
     store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 

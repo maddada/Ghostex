@@ -16,6 +16,8 @@
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 
+use crate::transcript::internal_wake::is_system_prompt;
+
 /// Under a coordinator's next message after its shipped guide changed (a Ghostex update, or the
 /// Marked handovers setting, which picks the guide's reply format). It names no change: the guide
 /// says what holds now. Every client, the phone apps already out included, recognises this text.
@@ -246,6 +248,7 @@ pub fn with_note(text: &str, note: &str) -> String {
 /// the row it draws, wherever in the text it sits (`without_notes`).
 pub const SYSTEM_OPEN: &str = "<ghostex-system>";
 pub const SYSTEM_CLOSE: &str = "</ghostex-system>";
+const SYSTEM_HEADER: &str = "Ghostex system note, not written by the user:";
 
 /// Ghostex's `notes` as a message of their own: one `<ghostex-system>` block, sent to the agent
 /// right after the user's message as a separate submit; `None` for none.
@@ -282,14 +285,53 @@ const NOTE_ONLY_REPLY: &str = "From Ghostex, not the user: background context; o
 /// Whether `message` is a user row that holds only Ghostex's notes: no words of the user's, no
 /// picture. No chat draws it.
 pub fn is_system_only(message: &ChatMessage) -> bool {
-    message.role == ChatRole::User
-        && !message.blocks.is_empty()
-        && message.blocks.iter().all(|block| match block {
-            ChatBlock::Text { text } => {
-                text.contains(SYSTEM_OPEN) && without_notes(text).trim().is_empty()
+    if message.role != ChatRole::User {
+        return false;
+    }
+    let only_notes =
+        |text: &str| without_system_blocks(text).is_some_and(|plain| plain.trim().is_empty());
+    match message.blocks.as_slice() {
+        [ChatBlock::Text { text }] => only_notes(text),
+        blocks
+            if blocks
+                .iter()
+                .all(|block| matches!(block, ChatBlock::Text { .. })) =>
+        {
+            joined_note_text(blocks).is_some_and(|text| only_notes(&text))
+        }
+        _ => false,
+    }
+}
+
+/// A provider can split a single prompt into several text blocks, including inside a tag.
+/// Only combine them for parsing a possible note. Ordinary blocks stay as recorded.
+fn joined_note_text(blocks: &[ChatBlock]) -> Option<String> {
+    if blocks.len() < 2
+        || !blocks
+            .iter()
+            .any(|block| matches!(block, ChatBlock::Text { text } if text.contains('<')))
+    {
+        return None;
+    }
+    let mut joined = String::new();
+    for block in blocks {
+        if let ChatBlock::Text { text } = block {
+            // Preserve the chat's normal paragraph breaks except inside the delimiters.
+            let inside_tag = joined.rsplit_once('<').is_some_and(|(_, suffix)| {
+                !suffix.contains('>')
+                    && [SYSTEM_OPEN, SYSTEM_CLOSE].iter().any(|tag| {
+                        tag[1..]
+                            .strip_prefix(suffix)
+                            .is_some_and(|rest| text.starts_with(rest) || rest.starts_with(text))
+                    })
+            });
+            if !joined.is_empty() && !inside_tag {
+                joined.push_str("\n\n");
             }
-            _ => false,
-        })
+            joined.push_str(text);
+        }
+    }
+    joined.contains(SYSTEM_OPEN).then_some(joined)
 }
 
 /// The transcript as the chat draws it: without Ghostex's notes sent as messages of their own, and
@@ -314,10 +356,14 @@ pub fn without_note_turns(rows: Vec<crate::state::ChatRow>) -> Vec<crate::state:
 /// be read on their own (`session/composition.rs` `refresh_boundaried`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteTurns {
+    /// A coordinator's chat, which draws no row for a prompt Ghostex typed (`internal_wake.rs`).
+    coordinator: bool,
     /// The role of the last row read that was not a system row.
     previous: Option<ChatRole>,
     /// That row's time, when it has one.
     previous_at: Option<i64>,
+    /// A Codex note can follow commentary and still belong to the same turn.
+    previous_turn: Option<String>,
     /// Whether that row is in a turn a note opened.
     in_note_turn: bool,
     /// Whether that row is in a turn a message from another agent (a thread's report) opened.
@@ -327,6 +373,16 @@ pub struct NoteTurns {
     note_joined: bool,
     /// Whether the agent wrote a real reply (more than an acknowledgement) since that message.
     replied: bool,
+}
+
+impl NoteTurns {
+    /// Nothing read yet, in a coordinator's chat or another one.
+    pub fn in_chat(coordinator: bool) -> Self {
+        Self {
+            coordinator,
+            ..Self::default()
+        }
+    }
 }
 
 /// What an agent answers a message that needs nothing of it: a bare acknowledgement, matched
@@ -456,7 +512,9 @@ pub fn without_note_turns_after(
     if !turns.in_note_turn
         && !turns.in_report_turn
         && !turns.note_joined
-        && !rows.iter().any(|row| is_system_only(row) || is_report(row))
+        && !rows.iter().any(|row| {
+            is_system_only(row) || is_report(row) || (turns.coordinator && is_system_prompt(row))
+        })
     {
         for row in &rows {
             if row.role == ChatRole::User {
@@ -468,6 +526,7 @@ pub fn without_note_turns_after(
         if let Some(last) = rows.iter().rev().find(|row| row.role != ChatRole::System) {
             turns.previous = Some(last.role.clone());
             turns.previous_at = last.timestamp;
+            turns.previous_turn.clone_from(&last.turn_id);
         }
         return rows;
     }
@@ -486,14 +545,32 @@ pub fn without_note_turns_after(
             // right after the message), or with nothing loaded before it, the note joined a
             // running turn, and nothing is hidden (`opens_own_turn`).
             if !row.queued {
-                turns.in_note_turn = opens_own_turn(&row, turns);
+                let same_turn = row
+                    .turn_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty() && turns.previous_turn.as_deref() == Some(id));
+                turns.in_note_turn = !same_turn && opens_own_turn(&row, turns);
                 turns.note_joined |= !turns.in_note_turn;
             }
             turns.previous = Some(row.role.clone());
             turns.previous_at = row.timestamp;
+            turns.previous_turn.clone_from(&row.turn_id);
             continue;
         }
-        if row.role == ChatRole::User {
+        if turns.coordinator && is_system_prompt(&row) {
+            // Its row stays in the list, undrawn (`presentation::drop_hidden_rows`). One that
+            // opened a turn is answered like a report; one that joined a running turn is a note.
+            turns.in_note_turn = false;
+            if !row.queued {
+                // With nothing loaded before it, its bare "ok" would answer a row nobody sees.
+                if turns.previous.is_none() || opens_own_turn(&row, turns) {
+                    turns.in_report_turn = true;
+                    turns.replied = false;
+                } else {
+                    turns.note_joined = true;
+                }
+            }
+        } else if row.role == ChatRole::User {
             // Any user row ends a note's turn, a report included: the report card always shows.
             turns.in_note_turn = false;
             turns.note_joined = false;
@@ -511,6 +588,7 @@ pub fn without_note_turns_after(
         }
         turns.previous = Some(row.role.clone());
         turns.previous_at = row.timestamp;
+        turns.previous_turn.clone_from(&row.turn_id);
         let acknowledges = is_acknowledgement(&row);
         if (turns.in_note_turn && !carries_user_card(&row))
             || (acknowledges && (turns.in_report_turn || (turns.note_joined && turns.replied)))
@@ -534,10 +612,21 @@ pub fn with_system_notes(text: &str, notes: &[&str]) -> String {
         return text.to_string();
     }
     format!(
-        "{}\n\n{SYSTEM_OPEN}\nGhostex system note, not written by the user:\n{}\n{SYSTEM_CLOSE}",
+        "{}\n\n{SYSTEM_OPEN}\n{SYSTEM_HEADER}\n{}\n{SYSTEM_CLOSE}",
         text.trim_end(),
         notes.join("\n\n")
     )
+}
+
+/// `text` with `notes` in one `<ghostex-system>` block before it, so an agent that runs a message
+/// opening with `/` as a command reads this one as a message. The chat drops the block like any
+/// other ([`without_system_blocks`]) and shows `text` as the user sent it.
+pub fn with_leading_system_notes(text: &str, notes: &[&str]) -> String {
+    let block = with_system_notes("", notes);
+    if block.is_empty() {
+        return text.to_string();
+    }
+    format!("{}\n\n{}", block.trim_start(), text.trim_start())
 }
 
 /// Each message `ghostex agents send --with-next` held for a Claude Code session, inside the
@@ -628,16 +717,55 @@ pub fn neutralised_held_note(note: &str) -> String {
     note
 }
 
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User (R55): keep internal digests out of chat, including on phones. Tags in a fenced example or mentioned in a sentence are the user's words. Only the generated header identifies an unfinished block while a preview is arriving.
+fn system_blocks(text: &str) -> Vec<std::ops::Range<usize>> {
+    if !text.contains(SYSTEM_OPEN) {
+        return Vec::new();
+    }
+    let fences = crate::composer::code_blocks::fenced_code_blocks(text);
+    let mut ranges = Vec::new();
+    let mut start = None;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim() == SYSTEM_CLOSE {
+            if let Some(open) = start.take() {
+                ranges.push(open..offset + line.trim_end().len());
+            }
+        } else if let Some(prefix) = line.trim_end().strip_suffix(SYSTEM_OPEN) {
+            // Some providers join prompts with a space. Only accept a tag following
+            // words (or superseding a literal opener) with the generated header.
+            let open = offset + prefix.len();
+            if !fences.iter().any(|fence| fence.range.contains(&open))
+                && ((prefix.trim().is_empty() && start.is_none())
+                    || text[open + SYSTEM_OPEN.len()..]
+                        .trim_start()
+                        .starts_with(SYSTEM_HEADER))
+            {
+                start = Some(open);
+            }
+        }
+        offset += line.len();
+    }
+    if let Some(open) = start {
+        let after = &text[open + SYSTEM_OPEN.len()..];
+        let body = after.trim_start();
+        if body.starts_with(SYSTEM_HEADER) || (!after.is_empty() && SYSTEM_HEADER.starts_with(body))
+        {
+            ranges.push(open..text.len());
+        }
+    }
+    ranges
+}
+
 /// The held messages ([`held_notes_note`]) inside `text`'s `<ghostex-system>` blocks, in order.
 pub fn held_notes(text: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find(SYSTEM_OPEN) {
-        let block = &rest[open + SYSTEM_OPEN.len()..];
-        let Some(close) = block.find(SYSTEM_CLOSE) else {
-            break;
-        };
-        let mut inside = &block[..close];
+    if !text.contains(HELD_NOTE_OPEN) {
+        return found;
+    }
+    for range in system_blocks(text) {
+        let mut inside = &text[range];
         while let Some(start) = inside.find(HELD_NOTE_OPEN) {
             let after = &inside[start + HELD_NOTE_OPEN.len()..];
             let Some(end) = after.find(HELD_NOTE_CLOSE) else {
@@ -649,26 +777,28 @@ pub fn held_notes(text: &str) -> Vec<String> {
             }
             inside = &after[end + HELD_NOTE_CLOSE.len()..];
         }
-        rest = &block[close + SYSTEM_CLOSE.len()..];
     }
     found
 }
 
-/// `text` without its `<ghostex-system>` blocks, or `None` when it has none.
-fn without_system_blocks(text: &str) -> Option<String> {
-    if !text.contains(SYSTEM_OPEN) {
+/// The visible text, or `None` if unchanged. An empty result is a note-only row.
+pub fn without_system_blocks(text: &str) -> Option<String> {
+    let ranges = system_blocks(text);
+    if ranges.is_empty() {
         return None;
     }
-    let mut kept = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find(SYSTEM_OPEN) {
-        let Some(close) = rest[open..].find(SYSTEM_CLOSE) else {
-            break;
-        };
-        kept.push_str(rest[..open].trim_end());
-        rest = &rest[open + close + SYSTEM_CLOSE.len()..];
+    let mut kept = String::new();
+    let mut from = 0;
+    for range in ranges {
+        kept.push_str(text[from..range.start].trim_end());
+        from = range.end;
     }
-    kept.push_str(rest);
+    let rest = &text[from..];
+    kept.push_str(if kept.is_empty() {
+        rest.trim_start_matches(['\r', '\n'])
+    } else {
+        rest
+    });
     Some(kept.trim_end().to_string())
 }
 
@@ -741,30 +871,50 @@ pub fn shown_message(message: &ChatMessage) -> Option<ChatMessage> {
     }
     let mut changed = false;
     let mut held = Vec::new();
+    let joined = joined_note_text(&message.blocks);
+    // A fence may itself be in the previous block. Do not parse its contents a second
+    // time in isolation when the whole prompt contains only a quoted example.
+    if joined
+        .as_deref()
+        .is_some_and(|text| without_system_blocks(text).is_none())
+    {
+        return None;
+    }
+    let mut joined_text = joined.as_deref();
     let blocks = message
         .blocks
         .iter()
-        .map(|block| match block {
+        .filter_map(|block| match block {
             ChatBlock::Text { text } => {
+                let text = if joined.is_some() {
+                    changed = true;
+                    joined_text.take()?
+                } else {
+                    text.as_str()
+                };
                 held.extend(held_notes(text));
                 let stripped = without_notes(text);
                 let plain = if stripped.len() != text.trim_end().len() {
                     stripped
                 } else {
-                    text.clone()
+                    text.to_owned()
                 };
-                match without_thread_title_reminder(&plain) {
+                if plain.is_empty() && !text.is_empty() {
+                    changed = true;
+                    return None;
+                }
+                Some(match without_thread_title_reminder(&plain) {
                     Some(stripped) => {
                         changed = true;
                         ChatBlock::Text { text: stripped }
                     }
                     None => {
-                        changed |= plain != *text;
+                        changed |= plain != text;
                         ChatBlock::Text { text: plain }
                     }
-                }
+                })
             }
-            other => other.clone(),
+            other => Some(other.clone()),
         })
         .collect();
     changed |= !held.is_empty();

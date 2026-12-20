@@ -22,7 +22,13 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if account.user_disabled() || account.needs_sign_in() {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory found an account's plan and
+        // usage still showing in Broadcast mode; they say who the account is, so its usage block
+        // is left out while Broadcast mode is on (in app/screenshot_mode.rs).
+        if account.user_disabled()
+            || account.needs_sign_in()
+            || crate::app::screenshot_mode::screenshot_mode_on()
+        {
             return None;
         }
         let bars = account.usage_bars();
@@ -96,6 +102,12 @@ impl AccountsTab {
                         .filter(|v| v["id"].is_string())
                         .min_by_key(|c| c["expiresAt"].as_str().unwrap_or("~"))
                 });
+            // The reset Use spends: "Fable" when it only covers Fable, nothing when it covers all
+            // usage (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
+            let scope = credit
+                .and_then(|v| v["scope"].as_str())
+                .map(str::trim)
+                .filter(|scope| !scope.is_empty());
             let expires = credit
                 .and_then(|v| v["expiresAt"].as_str())
                 .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
@@ -106,11 +118,16 @@ impl AccountsTab {
                             .format("%a %-d %b, %-H:%M")
                     )
                 });
-            let note = draft
-                .reset_notice
-                .clone()
-                .or_else(|| credit.and_then(|v| v["note"].as_str()).map(str::to_owned))
+            let detail = credit
+                .and_then(|v| v["note"].as_str())
+                .map(str::to_owned)
                 .or(expires);
+            let detail = match (scope, detail) {
+                (Some(scope), Some(detail)) => Some(format!("{detail} · {scope}")),
+                (Some(scope), None) => Some(scope.to_string()),
+                (None, detail) => detail,
+            };
+            let note = draft.reset_notice.clone().or(detail);
             let mut buttons = h_flex().gap(px(8.));
             let mut title = match count {
                 0 => "No resets available".to_string(),
@@ -125,8 +142,9 @@ impl AccountsTab {
                 let confirm = draft.confirm_reset.as_ref() == Some(&key);
                 if confirm {
                     title = format!(
-                        "Use one reset for {}?",
-                        account_text(&account.name(), self.hide_emails(cx))
+                        "Use one {}reset for {}?",
+                        scope.map(|scope| format!("{scope} ")).unwrap_or_default(),
+                        account_text(&account.shown_name(), self.hide_emails(cx))
                     );
                     let cancel = id.clone();
                     buttons = buttons.child(settings_sized_button(

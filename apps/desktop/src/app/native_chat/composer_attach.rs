@@ -232,6 +232,7 @@ fn upload_failed_message(noun: &str, reason: &str) -> String {
 /// Where an upload goes: the parts of the chat's config it needs, which cross threads.
 #[derive(Clone)]
 struct UploadTarget {
+    machine_id: String,
     remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
     project_id: String,
     session_id: String,
@@ -239,6 +240,13 @@ struct UploadTarget {
 
 /// One try at saving a picture or copying a file onto the session's machine.
 async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
+    if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID && config.remote.is_none() {
+        return Attached {
+            paths: Vec::new(),
+            pictures: Vec::new(),
+            error: Some("Remote gxserver tunnel is not reachable.".to_string()),
+        };
+    }
     let image = match upload {
         Upload::Text { text, .. } => {
             let saved = super::long_paste::save_pasted_text(
@@ -360,6 +368,25 @@ impl NativeChatView {
         self.paste_tiles.in_flight() > 0
             || !self.failed_uploads.is_empty()
             || self.snapshot["pendingAttachments"].as_u64().unwrap_or(0) > 0
+    }
+
+    /// Whether this view owns unfinished composer uploads (`paste_tiles`, including tokenless long
+    /// pastes, image-markup uploads, uploads whose stand-in token was removed while in flight, and
+    /// optimistic-send-claimed uploads), live failed upload tiles awaiting retry or dismissal, an
+    /// active clipboard read, or cross-computer attachment copies in flight.
+    ///
+    /// Warm-pool eviction checks this alongside `draft.trim().is_empty()` so an in-flight paste or
+    /// upload cannot vanish when switching sessions before `finish_composer_attach` settles.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_unfinished_composer_uploads(&self) -> bool {
+        let has_live_failed_upload = self
+            .failed_uploads
+            .iter()
+            .any(|failed| failed.token.is_none_or(|token| self.has_stand_in(token)));
+        self.paste_tiles.has_pending()
+            || has_live_failed_upload
+            || self.paste_reading()
+            || self.carry.in_flight()
     }
 
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
@@ -579,6 +606,7 @@ impl NativeChatView {
         // and a send made before this lands takes it by this id.
         self.invoke(json!({"type":"attachmentsStarted","id":paste}), cx);
         let config = UploadTarget {
+            machine_id: self.config.machine_id.clone(),
             remote: self.config.remote.clone(),
             project_id: self.config.project_id.clone(),
             session_id: self.config.session_id.clone(),

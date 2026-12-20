@@ -1,9 +1,9 @@
-//! The Connect a device window's Tailscale way: what it is for, the checklist Settings > Remote's
+//! The Connect a device window's Tailscale way: what it is for, the checklist Settings > Devices's
 //! Tailscale row shows (the same four lines, from the same function), and a button to that row,
 //! where the code to scan and the switch are.
 //!
 //! CDXC:RemotePairing 2026-11-11 DECISION:
-//! User picked the list of three ways (the decision record in window/connect_device_modal.rs), which makes Tailscale a way with a screen of its own; before, its word closed the window and opened Settings. Via the coordinator: the screen is kept simple and honest, it says what Tailscale is for and what the reader needs to see to use it, it reuses what Settings > Remote's Tailscale row shows instead of a second copy of its logic, its row always shows, and while Tailscale is off the screen says so and its button leads to where it is turned on. So the checklist's titles, details and ticks are `tailscale_checklist` (settings_modal/tabs/remote/tailscale.rs), read from `/api/remoteAccessStatus` when the way is picked and every few seconds while it shows; the code stays in Settings, behind its own Show QR.
+//! User picked the list of three ways (the decision record in window/connect_device_modal.rs), which makes Tailscale a way with a screen of its own; before, its word closed the window and opened Settings. Via the coordinator: the screen is kept simple and honest, it says what Tailscale is for and what the reader needs to see to use it, it reuses what Settings > Devices's Tailscale row shows instead of a second copy of its logic, its row always shows, and while Tailscale is off the screen says so and its button leads to where it is turned on. So the checklist's titles, details and ticks are `tailscale_checklist` (settings_modal/tabs/remote/tailscale.rs), read from `/api/remoteAccessStatus` when the way is picked and every few seconds while it shows; the code stays in Settings, behind its own Show QR.
 use super::super::settings_modal::tabs::remote::{TAILSCALE_OFF_NOTE, TailscaleCheck};
 use super::*;
 
@@ -132,13 +132,15 @@ impl GpuiConnectDeviceWindow {
                             .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
-                            .child(check.detail.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                check.detail.clone(),
+                            )),
                     ),
             )
             .into_any_element()
     }
 
-    /// The button to Settings > Remote's Tailscale row.
+    /// The button to Settings > Devices's Tailscale row.
     fn tailscale_button(&self, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         div()
             .pt(px(2.0))
@@ -191,7 +193,7 @@ impl GpuiConnectDeviceWindow {
                             .map(|(index, check)| self.tailscale_check(index + 1, check)),
                     ),
                 )
-                .child(self.muted("The code is in Settings > Remote, under Tailscale."))
+                .child(self.muted("The code is in Settings > Devices, under Tailscale."))
                 .child(self.tailscale_button("Open Tailscale in Settings", cx)),
         }
         .into_any_element()

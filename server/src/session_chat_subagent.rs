@@ -352,7 +352,8 @@ pub(crate) async fn handle_read_subagent(
             _ => claude_child(&root, &selector)?,
         };
         let newest = before_offset.is_none();
-        match read_session_chat_tail_page(family, &child.path, limit, before_offset)? {
+        let page = read_session_chat_tail_page(family, &child.path, limit, before_offset)?;
+        match &*page {
             SessionChatTailPage::NotFound => anyhow::bail!("This subagent's transcript is not available yet."),
             SessionChatTailPage::Page { messages, lifecycle, has_more, before_offset, .. } => {
                 let mut read_model = model::read(&child.path, family)?;
@@ -385,7 +386,7 @@ pub(crate) async fn handle_read_subagent(
                 // `yield` or its exit, so the newest page takes the run its roster row reads.
                 let lifecycle = match family {
                     SessionChatTranscriptAgent::Pi if newest => Some(crate::session_chat_omp_fleet::child_lifecycle(&child.path)?),
-                    _ => lifecycle,
+                    _ => lifecycle.clone(),
                 };
                 if let Some(lifecycle) = lifecycle { result["lifecycle"] = serde_json::to_value(lifecycle)?; }
                 Ok(result)

@@ -119,6 +119,36 @@ pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool
     should_hold_finished_text(message)
 }
 
+/// Coordinator v2 variant of [`should_hold_finished_report`] (CDXC:Coordinators 2026-12-18, Q1125
+/// `quieter-worker-wakes`):
+/// 1. Silent v2 `ghostex coordinator note` updates no longer defeat holding an in-progress turn.
+/// 2. Explicit mid-work `In progress` / `Kicked off` worker handover replies
+///    (`report_page::reply_still_working`) are held in the passive digest instead of waking the
+///    coordinator whenever they carry no blocker, `Needs you`, or error/attention signal.
+pub fn should_hold_finished_report_v2(message: &str, thread: &ThreadRecord) -> bool {
+    if thread.is_resolved() {
+        return false;
+    }
+    if should_hold_finished_text(message) {
+        return true;
+    }
+    still_working_text_holds(message)
+}
+
+/// Text-only half of [`should_hold_finished_report_v2`]'s mid-work rule, shared by local and remote
+/// threads: an `In progress` / `Kicked off` reply is held unless it carries a blocker, an error,
+/// a PR, `Needs you`, or an explicit request for the coordinator (`Needs coordinator`, `Wake
+/// coordinator`, which `reply_needs_coordinator_attention` answers).
+pub fn still_working_text_holds(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    super::report_page::reply_still_working(message)
+        && !report_needs_user_or_blocked(message)
+        && !has_blocker_or_error(&lower)
+        && !has_pr_reference(&lower)
+        && !lower.contains("needs coordinator")
+        && !lower.contains("wake coordinator")
+}
+
 /// Text-only classifier shared by local and remote threads: returns true when `message` carries no
 /// result signal (no result markers, PRs, questions, blockers/errors, finished outcomes, or
 /// substantive findings) and positively matches an ongoing/polling/waiting or no-op turn

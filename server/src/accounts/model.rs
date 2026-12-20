@@ -108,6 +108,10 @@ pub(crate) struct SavedAccount {
     /// SEE-ALSO: helpers.rs (`discover_row` skips it), store.rs (`user_disabled`), default_account.rs, recovery.rs, limit_wait.rs, launch.rs, endpoint.rs (`setEnabled`, `select`), endpoint_state.rs (`state_value`), packages/gx-core/src/sidebar_accounts/data.rs, packages/gx-chat-core/src/menus/native_accounts.rs, apps/desktop/src/app/new_thread_picker_lifecycle.rs, Settings > Accounts (`editor.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub user_disabled: bool,
+    /// Manual (rigid): sessions on it never leave it (`keeps_its_sessions`). Kept with `eligible`
+    /// false; an older Ghostex ignores it and reads the account as Only when I pick it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rigid: bool,
     /// When a session on this account last reported that its login expired (login_expired.rs);
     /// cleared when the account signs in again or a session on it answers afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +120,13 @@ pub(crate) struct SavedAccount {
     /// login error from before then never marks it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_confirmed_at: Option<String>,
+    /// When the account last signed in through Ghostex, and only that: a refusal (disabled.rs)
+    /// from before then never marks it again. Never set from a reply or a usage reading.
+    ///
+    /// CDXC:AgentProviders 2026-12-19 DECISION:
+    /// User picked "Add the saved time" (Q2003, GitHub #1881) over reusing `login_confirmed_at`, which a good usage reading also moves and which could so hide a real refusal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in_at: Option<String>,
     /// Arrived through settings sync from another computer and not signed in here yet: it has no
     /// slot (`selector` is empty) until the user signs in on this computer (CDXC:SettingsSync
     /// 2026-11-07 in gx-core settings_sync/lists.rs). Cleared by that sign-in (`register`).
@@ -168,6 +179,17 @@ impl SavedAccount {
             })
     }
 
+    /// The account is set to Manual (rigid): Ghostex never moves a session off it by itself. At a
+    /// limit the session waits for the reset and says so, and a login that stops working shows its
+    /// card instead of switching. Turned off (`user_disabled`) wins.
+    ///
+    /// CDXC:AgentProviders 2026-12-15 DECISION:
+    /// User (W477, Q1575 A, then Q1595 to Q1597 and Q1603): two manual modes. "Manual (flexible)" is the old Only when I pick it: never picked automatically, but a session on it moves to an Automatically account at a limit or when its login stops working. "Manual (rigid)" is also never picked automatically, and a session on it never leaves it: "If #2 genuinely can't be used, the session must say so visibly instead of silently switching". Recovery, the wake, a refused login and an expired login all leave a rigid session on its account; a coordinator on a rigid account starts its threads of the same agent on it (ghostex_cli/coordinator/thread_account.rs). Turning an account off still moves its sessions on their next start (the 2026-10-21 DECISION in wake_account.rs).
+    /// SEE-ALSO: launch.rs (`effective_policy` waits at a limit), wake_account.rs, disabled.rs, login_expired.rs, gx-core settings_sync/lists.rs (`pick: rigid`), Settings > Accounts (`editor.rs`).
+    pub(crate) fn keeps_its_sessions(&self) -> bool {
+        self.rigid && !self.user_disabled
+    }
+
     /// Automatic switching and the automatic new-session rules may pick this account.
     pub(crate) fn auto_switchable(&self) -> bool {
         self.eligible
@@ -189,6 +211,11 @@ pub(crate) struct SyncedAccount {
 pub(crate) struct DisabledAccount {
     pub reason: String,
     pub at: String,
+    /// Whether the account was set to Automatic before the refusal set it to Manual, so clearing
+    /// the refusal gives it back the rule the user chose (`disabled.rs` `clear_if_working`).
+    /// `None` in a record written before 2026-12-15, which goes back to Automatic as it did then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_eligible: Option<bool>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -279,6 +306,11 @@ pub(crate) struct ResetCredit {
     /// `menus/limits_cards.rs`); an older computer leaves it out and the card says less.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clears: Option<Vec<String>>,
+    /// The model a reset is limited to ("Fable"), shown beside it in Settings > Accounts, the
+    /// usage pop-up, Usage > Limits (desktop and phone), `ghostex accounts` and its confirmation;
+    /// `None` for a reset that covers all usage, which shows no label (claude_resets.rs `scope`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 #[derive(Clone, Default)]
 pub(crate) struct Snapshot {

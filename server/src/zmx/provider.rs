@@ -280,7 +280,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     } else {
         None
     };
-    let probed_session = if probe.lifecycle_state == "missing"
+    let mut probed_session = if probe.lifecycle_state == "missing"
         && explicit_startup_text.is_none()
         && queued_launch_startup_text.is_none()
     {
@@ -366,8 +366,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             &probed_session,
             &cwd,
         );
-        crate::agent_folder_trust::allow_ghostex_in_codex_before_launch(&probed_session);
         let startup_text = startup_text.unwrap_or_default();
+        crate::agent_folder_trust::allow_ghostex_in_codex_before_launch(
+            &probed_session,
+            crate::agent_folder_trust::codex_launches_at_full_access(&startup_text),
+        );
         // OpenCode's TUI opens its conversation only when it exists already (GitHub #538).
         crate::session_chat_opencode::create_before_terminal_launch(
             &probed_session,
@@ -413,12 +416,44 @@ pub(crate) fn start_session_provider_with_observed_state(
             &lifecycle.session_id,
             &launch_env,
         );
+        if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
+            == Some("codex")
+        {
+            launch_env.extend(crate::codex_workers::launch_environment(
+                &probed_session,
+                &startup_text,
+                &launch_env,
+            ));
+        }
         launched_acp = crate::acp::acp_family_from_launch_command(&startup_text).map(|family| {
             (
                 family,
                 crate::acp::acp_approval_level_from_launch_command(&startup_text),
             )
         });
+        // The host's channel hands it the saved level as soon as it connects, so a chat that
+        // follows the level settings has its saved level brought in line before it starts
+        // (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
+        if let Some((_, level)) = launched_acp.as_ref() {
+            let mut runtime_settings = probed_session
+                .get("runtimeSettings")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if crate::acp::approval::follow_settings_level(&mut runtime_settings, *level) {
+                let mut update = Map::new();
+                update.insert("projectId".to_string(), json!(lifecycle.project_id));
+                update.insert("sessionId".to_string(), json!(lifecycle.session_id));
+                update.insert(
+                    "runtimeSettings".to_string(),
+                    Value::Object(runtime_settings.clone()),
+                );
+                repository.update_session(&update)?;
+                if let Some(slot) = probed_session.get_mut("runtimeSettings") {
+                    *slot = Value::Object(runtime_settings);
+                }
+            }
+        }
         if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
             if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
                 if let Some(secret) = crate::acp::channel::channel_secret_for_session(
@@ -537,7 +572,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level) {
+        let followed =
+            crate::acp::approval::follow_settings_level(&mut runtime_settings, *approval_level);
+        if crate::acp::apply_acp_runtime_settings(&mut runtime_settings, family, *approval_level)
+            || followed
+        {
             update.insert(
                 "runtimeSettings".to_string(),
                 Value::Object(runtime_settings),
@@ -991,7 +1030,7 @@ pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'s
         if wmx_lock_held(zmx_name) {
             return Ok(Some("lock"));
         }
-        if zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+        if wmx_endpoint_owner_pid(zmx_name).is_some() {
             return Ok(Some("endpoint"));
         }
     }
@@ -1000,6 +1039,40 @@ pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'s
 
 fn probe_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderProbe {
     let probed_at = now_iso();
+    #[cfg(unix)]
+    {
+        match super::unix_client::probe_session_info(session_name) {
+            super::unix_client::SocketProbeOutcome::Alive(_) => {
+                return ProviderProbe {
+                    error: None,
+                    lifecycle_state: "exists".to_string(),
+                    probed_at,
+                    zmx_name: session_name.to_string(),
+                };
+            }
+            super::unix_client::SocketProbeOutcome::Missing
+            | super::unix_client::SocketProbeOutcome::TimedOut
+            | super::unix_client::SocketProbeOutcome::Unresponsive => {
+                let (lifecycle_state, error) = match session_daemon_alive_fallback(session_name) {
+                    Ok(Some(_)) => ("exists", None),
+                    Ok(None) => ("missing", None),
+                    Err(()) => (
+                        "unknown",
+                        Some("Could not inspect session daemon process list.".to_string()),
+                    ),
+                };
+                return ProviderProbe {
+                    error,
+                    lifecycle_state: lifecycle_state.to_string(),
+                    probed_at,
+                    zmx_name: session_name.to_string(),
+                };
+            }
+            super::unix_client::SocketProbeOutcome::ProtocolMismatch => {
+                // Already logged once in `unix_client`; fall back to `zmx list --short`.
+            }
+        }
+    }
     let result = run_zmx_probe_script(
         build_zmx_exists_command(session_name, zmx_executable_path),
         ZmxCommandOptions::default(),
@@ -1077,6 +1150,32 @@ pub(crate) fn kill_zmx_session(session_name: &str, zmx_executable_path: &str) ->
     }
 }
 
+/// The agent process of one session, read now: `Ok(None)` only when its daemon answered (or is
+/// gone) and no agent runs in it. [`read_zmx_session_process_identities`] reads a daemon that did
+/// not answer in time as having no agent, which is no proof that the agent exited.
+pub(crate) fn read_proven_zmx_session_process_identity(
+    session_name: &str,
+    home_dir: &Path,
+) -> ZmxEndpointResult<Option<ZmxProcessIdentity>> {
+    let names = [session_name.to_string()];
+    #[cfg(unix)]
+    let mut identities = {
+        use super::unix_client::SocketProbeOutcome;
+        let root_pids = match super::unix_client::probe_session_info(session_name) {
+            SocketProbeOutcome::Alive(pid) => HashMap::from([(session_name.to_string(), pid)]),
+            SocketProbeOutcome::Missing => return Ok(None),
+            SocketProbeOutcome::TimedOut | SocketProbeOutcome::Unresponsive => {
+                return Err(process_snapshot_unreadable())
+            }
+            SocketProbeOutcome::ProtocolMismatch => run_unix_zmx_list_cli_pids()?,
+        };
+        zmx_session_process_identities_from_root_pids(&root_pids, &names, home_dir)
+    };
+    #[cfg(windows)]
+    let mut identities = read_zmx_session_process_identities(&names, home_dir)?;
+    Ok(identities.remove(session_name))
+}
+
 pub fn read_zmx_session_process_identities(
     session_names: &[String],
     home_dir: &Path,
@@ -1084,15 +1183,44 @@ pub fn read_zmx_session_process_identities(
     if session_names.is_empty() {
         return Ok(HashMap::new());
     }
-    let (stdout, whole) = run_zmx_process_snapshot_probe()?;
-    if !whole {
-        return Err(process_snapshot_unreadable());
+    #[cfg(unix)]
+    {
+        let root_pids_by_session_name = if session_names.len() == 1 {
+            let session_name = &session_names[0];
+            match super::unix_client::probe_session_info(session_name) {
+                super::unix_client::SocketProbeOutcome::Alive(pid) => {
+                    let mut pids = HashMap::with_capacity(1);
+                    pids.insert(session_name.clone(), pid);
+                    pids
+                }
+                super::unix_client::SocketProbeOutcome::Missing
+                | super::unix_client::SocketProbeOutcome::TimedOut
+                | super::unix_client::SocketProbeOutcome::Unresponsive => HashMap::new(),
+                super::unix_client::SocketProbeOutcome::ProtocolMismatch => {
+                    run_unix_zmx_list_cli_pids()?
+                }
+            }
+        } else {
+            read_unix_zmx_session_pids()?
+        };
+        Ok(zmx_session_process_identities_from_root_pids(
+            &root_pids_by_session_name,
+            session_names,
+            home_dir,
+        ))
     }
-    Ok(zmx_session_process_identities_from_probe(
-        &stdout,
-        session_names,
-        home_dir,
-    ))
+    #[cfg(windows)]
+    {
+        let (stdout, whole) = run_zmx_process_snapshot_probe()?;
+        if !whole {
+            return Err(process_snapshot_unreadable());
+        }
+        Ok(zmx_session_process_identities_from_probe(
+            &stdout,
+            session_names,
+            home_dir,
+        ))
+    }
 }
 
 pub(super) fn process_snapshot_unreadable() -> ZmxEndpointError {
@@ -1101,10 +1229,25 @@ pub(super) fn process_snapshot_unreadable() -> ZmxEndpointError {
     )
 }
 
-/// The process-snapshot probe's output (`zmx list` on macOS and Linux; on Windows `wmx
-/// process-snapshot`, its session list and then every process row) and whether it is whole:
-/// `false` when it was cut at the stdout cap, where only its head can be read.
-pub(super) fn run_zmx_process_snapshot_probe() -> ZmxEndpointResult<(String, bool)> {
+/// Lists live Unix `zmx` sessions (`name -> pid`) directly over `ZMX_DIR` sockets, falling back
+/// to the existing `zmx list` CLI path on unexpected `read_dir` errors or wire mismatches.
+#[cfg(unix)]
+pub(super) fn read_unix_zmx_session_pids() -> ZmxEndpointResult<HashMap<String, i64>> {
+    match super::unix_client::list_live_sessions() {
+        Ok(sessions) => Ok(sessions),
+        Err(
+            super::unix_client::UnixListError::ReadDir
+            | super::unix_client::UnixListError::ProtocolMismatch,
+        ) => run_unix_zmx_list_cli_pids(),
+        Err(
+            super::unix_client::UnixListError::TimedOut
+            | super::unix_client::UnixListError::Incomplete,
+        ) => Err(process_snapshot_unreadable()),
+    }
+}
+
+#[cfg(unix)]
+fn run_unix_zmx_list_cli_pids() -> ZmxEndpointResult<HashMap<String, i64>> {
     let zmx = require_zmx()?;
     let result = run_zmx_probe_script(
         build_zmx_process_snapshot_command(&zmx.executable_path),
@@ -1115,40 +1258,72 @@ pub(super) fn run_zmx_process_snapshot_probe() -> ZmxEndpointResult<(String, boo
     )
     .map_err(ZmxEndpointError::DependencyUnavailable)?;
     match result.exit_code {
-        0 => Ok((result.stdout, true)),
-        // `run_zmx_probe_script`'s code for output cut at the cap (a timeout is 124).
-        125 if result.stdout_truncated => Ok((result.stdout, false)),
+        0 => Ok(parse_all_zmx_list_pids(&result.stdout)),
         _ => Err(process_snapshot_unreadable()),
     }
 }
 
+/// The process-snapshot probe's output on Windows (`wmx process-snapshot`, its session list and
+/// then every process row) and whether it is whole: `false` when it was cut at the stdout cap,
+/// where only its head can be read.
+#[cfg(windows)]
+pub(super) fn run_zmx_process_snapshot_probe() -> ZmxEndpointResult<(String, bool)> {
+    let directory = super::session_directory();
+    super::wmx_client::windows_process_snapshot(Path::new(&directory))
+        .map_err(|_| process_snapshot_unreadable())
+}
+
+/// Each named session's agent identity from a Unix `name -> pid` snapshot (`read_unix_zmx_session_pids`).
+#[cfg(unix)]
+pub(super) fn zmx_session_process_identities_from_root_pids(
+    all_pids_by_session_name: &HashMap<String, i64>,
+    session_names: &[String],
+    home_dir: &Path,
+) -> HashMap<String, ZmxProcessIdentity> {
+    let mut root_pids_by_session_name = HashMap::new();
+    for session_name in session_names {
+        if let Some(&pid) = all_pids_by_session_name.get(session_name) {
+            if pid > 0 {
+                root_pids_by_session_name.insert(session_name.clone(), pid);
+            }
+        }
+    }
+    let mut root_pids = root_pids_by_session_name
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    root_pids.sort_unstable();
+    #[cfg(target_os = "macos")]
+    let processes = super::process_table_macos::process_tree_rows(&root_pids);
+    #[cfg(not(target_os = "macos"))]
+    let processes = super::session_tree::linux_process_tree_rows(&root_pids);
+    let mut identities = resolve_zmx_session_process_identities(
+        processes,
+        session_names,
+        &root_pids_by_session_name,
+    );
+    enrich_zmx_session_process_identities(&mut identities, home_dir);
+    identities
+}
+
 /// Each named session's agent identity from one probe output (`run_zmx_process_snapshot_probe`).
+#[cfg(windows)]
 pub(super) fn zmx_session_process_identities_from_probe(
     stdout: &str,
     session_names: &[String],
     home_dir: &Path,
 ) -> HashMap<String, ZmxProcessIdentity> {
-    // macOS and Linux read the process rows in-process (process_table_macos.rs,
-    // session_tree.rs); the script ran `zmx list` only.
-    #[cfg(unix)]
-    let mut identities = {
-        let root_pids_by_session_name = parse_zmx_root_pids(stdout, session_names);
-        let mut root_pids = root_pids_by_session_name
-            .values()
-            .copied()
-            .collect::<Vec<_>>();
-        root_pids.sort_unstable();
-        #[cfg(target_os = "macos")]
-        let processes = super::process_table_macos::process_tree_rows(&root_pids);
-        #[cfg(not(target_os = "macos"))]
-        let processes = super::session_tree::linux_process_tree_rows(&root_pids);
-        resolve_zmx_session_process_identities(processes, session_names, &root_pids_by_session_name)
-    };
-    #[cfg(windows)]
-    let mut identities = {
-        let (ps_output, zmx_list_output) = parse_zmx_process_snapshot_sections(stdout);
-        parse_zmx_session_process_identities(&ps_output, session_names, &zmx_list_output)
-    };
+    let (ps_output, zmx_list_output) = parse_zmx_process_snapshot_sections(stdout);
+    let mut identities =
+        parse_zmx_session_process_identities(&ps_output, session_names, &zmx_list_output);
+    enrich_zmx_session_process_identities(&mut identities, home_dir);
+    identities
+}
+
+fn enrich_zmx_session_process_identities(
+    identities: &mut HashMap<String, ZmxProcessIdentity>,
+    home_dir: &Path,
+) {
     let needs_open_files = |identity: &ZmxProcessIdentity| {
         identity.agent_id.as_deref() == Some("codex")
             && (identity.agent_session_id.is_none() || identity.agent_session_path.is_none())
@@ -1203,7 +1378,6 @@ pub(super) fn zmx_session_process_identities_from_probe(
         identity.agent_session_id = Some(agent_session_id);
         identity.agent_session_path = Some(agent_session_path);
     }
-    identities
 }
 
 /// Every session `wmx process-snapshot` listed, the same set `wmx list --short` prints (both are
@@ -1227,34 +1401,39 @@ pub(super) fn process_snapshot_live_names(stdout: &str) -> Option<HashSet<String
 }
 
 pub fn read_zmx_existing_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
-    let zmx = require_zmx()?;
-    let result = run_zmx_profileless_command(
-        {
-            #[cfg(windows)]
-            {
-                super::scripts_windows::list_command(&zmx.executable_path, true)
-            }
-            #[cfg(not(windows))]
-            {
-                format!(
-                    "unset ZMX_SESSION ZMX_SESSION_PREFIX\nexec {} list --short",
-                    shell_quote(&zmx.executable_path)
-                )
-            }
-        },
-        ZmxCommandOptions {
-            stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
-            timeout_ms: Some(ZMX_LIFECYCLE_COMMAND_TIMEOUT_MS),
-            ..ZmxCommandOptions::default()
-        },
-    )?;
-    Ok(result
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect())
+    #[cfg(windows)]
+    {
+        let directory = super::session_directory();
+        let endpoints = super::wmx_client::list_live_endpoints(Path::new(&directory))
+            .map_err(ZmxEndpointError::DependencyUnavailable)?;
+        return Ok(endpoints.into_iter().map(|ep| ep.name).collect());
+    }
+    #[cfg(unix)]
+    {
+        read_unix_zmx_session_pids().map(|sessions| sessions.into_keys().collect())
+    }
+    #[cfg(all(not(unix), not(windows)))]
+    {
+        let zmx = require_zmx()?;
+        let result = run_zmx_profileless_command(
+            format!(
+                "unset ZMX_SESSION ZMX_SESSION_PREFIX\nexec {} list --short",
+                shell_quote(&zmx.executable_path)
+            ),
+            ZmxCommandOptions {
+                stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
+                timeout_ms: Some(ZMX_LIFECYCLE_COMMAND_TIMEOUT_MS),
+                ..ZmxCommandOptions::default()
+            },
+        )?;
+        Ok(result
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
 }
 
 pub fn parse_zmx_session_process_identities(
@@ -1293,6 +1472,7 @@ fn resolve_zmx_session_process_identities(
     identities
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub(super) fn build_zmx_process_snapshot_command(zmx_executable_path: &str) -> String {
     #[cfg(windows)]
     return super::scripts_windows::process_snapshot_command(zmx_executable_path);
@@ -1358,6 +1538,25 @@ pub(super) fn parse_zmx_root_pids(
 }
 
 fn parse_zmx_list_name(line: &str) -> Option<String> {
+    // Full `zmx list` lines are tab-delimited (`  name=work space\tpid=123\t...`),
+    // so parse tab fields first to preserve spaces in session names while keeping
+    // the space-delimited fallback for Windows `windows_process_snapshot` lines.
+    if line.contains('\t') {
+        for part in line.split('\t') {
+            let trimmed = part.trim_start();
+            let without_arrow = trimmed
+                .strip_prefix('→')
+                .map(str::trim_start)
+                .unwrap_or(trimmed);
+            let Some(value) = without_arrow.strip_prefix("name=") else {
+                continue;
+            };
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+        return None;
+    }
     for part in line.split_whitespace() {
         let Some(value) = part
             .strip_prefix("name=")
@@ -1372,15 +1571,42 @@ fn parse_zmx_list_name(line: &str) -> Option<String> {
     None
 }
 
-fn parse_zmx_list_pid(line: &str) -> Option<i64> {
+#[cfg(unix)]
+fn parse_all_zmx_list_pids(zmx_list_output: &str) -> HashMap<String, i64> {
+    let mut sessions = HashMap::new();
+    for line in zmx_list_output.lines() {
+        let Some(name) = parse_zmx_list_name(line) else {
+            continue;
+        };
+        // Healthy `zmx list` lines always carry `pid=<n>`; error/unreachable lines carry `err=`
+        // without `pid=`, matching `zmx list --short` which omits errored sessions.
+        let Some(pid) = parse_zmx_list_pid_raw(line) else {
+            continue;
+        };
+        sessions.insert(name, pid);
+    }
+    sessions
+}
+
+fn parse_zmx_list_pid_raw(line: &str) -> Option<i64> {
+    if line.contains('\t') {
+        for part in line.split('\t') {
+            let Some(value) = part.trim().strip_prefix("pid=") else {
+                continue;
+            };
+            return value.parse::<i64>().ok();
+        }
+        return None;
+    }
     for part in line.split_whitespace() {
         let Some(value) = part.strip_prefix("pid=") else {
             continue;
         };
-        let pid = value.parse::<i64>().ok()?;
-        if pid > 0 {
-            return Some(pid);
-        }
+        return value.parse::<i64>().ok();
     }
     None
+}
+
+fn parse_zmx_list_pid(line: &str) -> Option<i64> {
+    parse_zmx_list_pid_raw(line).filter(|&pid| pid > 0)
 }

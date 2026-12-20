@@ -170,7 +170,7 @@ fn sidebar_state(settings: &serde_json::Map<String, Value>) -> Value {
 }
 
 thread_local! {
-    /// Answers to posts sent while the window was still opening (Settings > Remote asks for the
+    /// Answers to posts sent while the window was still opening (Settings > Devices asks for the
     /// machines' connection states on its first frame); `open` hands them over once it has the window.
     static EARLY_PAYLOADS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
 }
@@ -422,6 +422,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 // This computer's Dictation under the machine picker stories.
                 let voice_story = if host_state == "machines-dictation-open" {
                     "dictation"
+                } else if host_state.starts_with("machines-voice-agent") {
+                    "voice-agent"
                 } else {
                     host_state.as_str()
                 };
@@ -476,6 +478,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         let result = background
                             .spawn(async move { settings_machines::forward_memory(true, &params) })
                             .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                if settings_machines::forwards_voice_agent(&host_state, &path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result =
+                            background
+                                .spawn(async move {
+                                    settings_machines::forward_voice_agent(&path, &params)
+                                })
+                                .await;
                         let _ = cx.update(|cx| reply(result, cx));
                     })
                     .detach();
@@ -676,6 +692,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         request,
         sidebar_state: sidebar_state(&settings.borrow()),
         open_forms: serde_json::Value::Null,
+        devices_page: None,
     };
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
         .parse::<f32>()
@@ -955,6 +972,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
         request,
         sidebar_state: sidebar_state(&initial),
         open_forms: Value::Null,
+        devices_page: None,
     };
     let host: SettingsModalHost = Rc::new(|command, cx| match command {
         SettingsModalCommand::Close => cx.quit(),

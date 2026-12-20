@@ -262,7 +262,7 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The Computer tab's Agent access card: Settings > Remote here, where the switch for a
+    /// The Computer tab's Agent access card: Settings > Devices here, where the switch for a
     /// computer connected to this one is. A GBot on another computer uses the computers connected
     /// to that one, whose switches are in Ghostex there.
     fn open_gbot_remote_settings(&mut self, remote: bool, cx: &mut gpui::Context<Self>) {
@@ -270,7 +270,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "info",
                 "It's on the GBot's computer",
-                "Turn on Agent access in Settings > Remote in Ghostex on the GBot's computer.",
+                "Turn on Agent access in Settings > Devices in Ghostex on the GBot's computer.",
                 cx,
             );
             return;

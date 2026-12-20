@@ -10,6 +10,7 @@ pub(crate) mod anchor;
 pub(crate) mod band;
 pub(crate) mod box_chip;
 pub(crate) mod breadcrumb;
+pub(crate) mod broadcast_pill;
 pub(crate) mod claude_cloud_button;
 pub(crate) mod git_summary;
 pub(crate) mod header_pins;

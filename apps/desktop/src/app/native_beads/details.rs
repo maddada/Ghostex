@@ -451,7 +451,13 @@ impl BeadsView {
                                 .text_color(p.faint)
                                 .child(other.clone()),
                         )
-                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::app::screenshot_mode::masked_string(title)),
+                        )
                         .child(div().text_size(px(12.0)).text_color(p.muted).child(status))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_details(&select, window, cx)
@@ -528,7 +534,9 @@ impl BeadsView {
                 div()
                     .text_size(px(18.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(row.title.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        row.title.clone(),
+                    )),
             )
             .child(
                 div()
@@ -772,7 +780,9 @@ impl BeadsView {
                             .id("beads-details-epic")
                             .cursor_pointer()
                             .underline()
-                            .child(epic.title.clone())
+                            .child(crate::app::screenshot_mode::masked_string(
+                                epic.title.clone(),
+                            ))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_details(&epic_id, window, cx)
                             })),
@@ -802,7 +812,7 @@ impl BeadsView {
         }
         let claimed = match (row.assignee.as_deref(), actor.as_deref()) {
             (Some(assignee), Some(actor)) if assignee == actor => "You".to_string(),
-            (Some(assignee), _) => assignee.to_string(),
+            (Some(assignee), _) => crate::app::screenshot_mode::masked_string(assignee),
             (None, _) => "Nobody yet".to_string(),
         };
         body = body.child(field_row(
@@ -889,7 +899,10 @@ impl BeadsView {
                                         if agent.session_title.is_empty() {
                                             agent.agent.clone()
                                         } else {
-                                            format!("{} · {}", agent.agent, agent.session_title)
+                                            crate::app::screenshot_mode::masked_string(format!(
+                                                "{} · {}",
+                                                agent.agent, agent.session_title
+                                            ))
                                         },
                                     ))
                                     .child(
@@ -950,7 +963,7 @@ impl BeadsView {
                 } else if description.is_empty() {
                     "No description.".to_string()
                 } else {
-                    description
+                    crate::app::screenshot_mode::masked_string(description)
                 }),
         );
         body = body
@@ -962,7 +975,7 @@ impl BeadsView {
                     .unwrap_or_default();
                 let author = match actor.as_deref() {
                     Some(actor) if actor == author => "You".to_string(),
-                    _ => author,
+                    _ => crate::app::screenshot_mode::masked_string(author),
                 };
                 div()
                     .flex()
@@ -986,11 +999,12 @@ impl BeadsView {
                                     .child(div().font_weight(FontWeight::MEDIUM).child(author))
                                     .child(div().text_color(p.muted).child(format!("· {when}"))),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .child(shown_text(Some(comment), "text")),
-                            ),
+                            .child(div().text_size(px(13.0)).child(
+                                crate::app::screenshot_mode::masked_string(shown_text(
+                                    Some(comment),
+                                    "text",
+                                )),
+                            )),
                     )
             }))
             .child(

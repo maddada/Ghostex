@@ -86,6 +86,8 @@ export interface GxserverPresentationAttentionState {
   handoverNeedsYou?: boolean;
   /** gxserver's verdict on whether this attention alerts (packages/gx-core/src/alert_rule.rs); absent on an older daemon. */
   alerts?: boolean;
+  /** Short plain-text excerpt of the agent's final reply for desktop completion banners (GitHub #1609); absent on an older daemon. */
+  replyPreview?: string;
 }
 
 export interface GxserverPresentationSessionActions {
@@ -226,6 +228,10 @@ export interface GxserverPresentationProject {
   groupIds: readonly string[];
   isFavorite: boolean;
   isPinned: boolean;
+  /** The project's extra folders beside its main folder `path` (server/src/domain/project_folders.rs); absent when it has none and from an older gxserver. */
+  extraFolders?: readonly string[];
+  /** The extra folders the folder watch found gone (server/src/project_folder_problem.rs). */
+  missingExtraFolders?: readonly string[];
   path?: string;
   pathState?: 'available' | 'missing' | 'notDirectory' | 'unavailable';
   projectId: GxserverProjectId;

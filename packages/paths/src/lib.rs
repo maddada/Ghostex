@@ -8,6 +8,7 @@ use std::{
 pub mod agent_homes;
 pub mod antigravity_plugins;
 pub mod chat_link;
+pub mod codex_workers;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
@@ -16,6 +17,7 @@ pub mod loopback_owner;
 #[cfg(target_os = "macos")]
 pub mod macos_launch_agent;
 pub mod missing_folder;
+pub mod port_conflict;
 pub mod portable;
 pub mod powershell;
 pub mod same_folder;
@@ -27,6 +29,7 @@ pub mod tailcat;
 pub mod tailcat_forward;
 pub mod tool_path;
 pub mod vscode_user_config;
+pub mod windowless_pages;
 pub mod windows_gxserver_port;
 pub mod windows_tray_pause;
 
@@ -228,9 +231,22 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-gbots-pinned")
     }
 
-    /// Written once Remote has joined the saved rail pins.
-    pub fn sidebar_rail_remote_marker_file(&self) -> PathBuf {
-        self.state_dir.join("sidebar-rail-remote-pinned")
+    /// Written once Devices has come off the saved rail pins
+    /// (`migrate_sidebar_rail_devices_once` in the desktop app).
+    pub fn sidebar_rail_devices_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-devices-unpinned")
+    }
+
+    /// Written once Remote screen has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_remote_screen_once` in the desktop app).
+    pub fn sidebar_rail_remote_screen_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-remote-screen-pinned")
+    }
+
+    /// Written once Freefall has been pinned on the rail's saved pins
+    /// (`migrate_sidebar_rail_freefall_once` in the desktop app).
+    pub fn sidebar_rail_freefall_marker_file(&self) -> PathBuf {
+        self.state_dir.join("sidebar-rail-freefall-pinned")
     }
 
     pub fn hub_secret_folders_marker_file(&self) -> PathBuf {

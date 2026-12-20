@@ -26,18 +26,17 @@ pub(crate) fn transcript_pending_question_prompt(
         crate::file_memo::FileMemo<Option<crate::session_chat::SessionChatInteractivePrompt>>,
     > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
     MEMO.get_or_read(&path, || {
-        let crate::session_chat::SessionChatTailPage::Page { messages, .. } =
-            crate::session_chat::read_session_chat_tail_page(
-                transcript_agent,
-                &path,
-                SESSION_CHAT_PROMPT_SCAN_LIMIT,
-                None,
-            )
-            .ok()?
-        else {
+        let page = crate::session_chat::read_session_chat_tail_page(
+            transcript_agent,
+            &path,
+            SESSION_CHAT_PROMPT_SCAN_LIMIT,
+            None,
+        )
+        .ok()?;
+        let crate::session_chat::SessionChatTailPage::Page { messages, .. } = &*page else {
             return None;
         };
-        crate::session_chat::scan_transcript_prompt_state(&messages)
+        crate::session_chat::scan_transcript_prompt_state(messages)
             .pending()
             .cloned()
     })
@@ -359,21 +358,32 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             );
             let worker_state = state.clone();
             let thread = relayed.thread.clone();
-            let title = tokio::task::spawn_blocking(move || {
+            let parent = relayed.coordinator.clone();
+            let (title, is_coordinator) = tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&worker_state.paths).ok()?;
                 let repository =
                     DomainRepository::new(&db, worker_state.metadata.server_id.as_str());
-                repository
+                let title = repository
                     .get_session(&thread.0, &thread.1)
                     .ok()
                     .flatten()
                     .map(|session| crate::coordinators::thread_title_of(&session))
+                    .unwrap_or_default();
+                let is_coord = crate::coordinators::read_coordinator(&db, &parent.0, &parent.1)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                Some((title, is_coord))
             })
             .await
             .ok()
             .flatten()
-            .unwrap_or_default();
-            let message = crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id);
+            .unwrap_or_else(|| (String::new(), true));
+            let message = if is_coordinator {
+                crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id)
+            } else {
+                crate::coordinators::switch_agent_lead_message(&thread_ref, &title, agent_id)
+            };
             let send_id = format!("switch-agent-{}-{}", relayed.thread.1, relayed.key);
             if let Err(error) =
                 crate::server::send_to_coordinator(state, &relayed.coordinator, &message, &send_id)
@@ -468,6 +478,42 @@ async fn answer_session_chat_prompt(
                 rpc_success(request_id, json!({ "queued": false })),
             ),
             Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
+    // The stopped-threads card's Automatically continue next time (W541): the Settings >
+    // Coordinators switch, saved the way every settings write is, then the card redrawn.
+    if kind == crate::coordinators::AUTO_CONTINUE_WORKERS_ANSWER {
+        let checked = params.get("checked").and_then(Value::as_bool) == Some(true);
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
+            json!(checked),
+        );
+        let mut payload = serde_json::Map::new();
+        payload.insert("patch".to_string(), Value::Object(patch));
+        payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
+        let saved = crate::server::save_settings_patch(state, payload, 10_000).await;
+        let agent = session_chat_agent_for_session(&target.session);
+        schedule_session_chat_option_redetect(
+            state,
+            &target.project_id,
+            &target.session_id,
+            agent.as_deref(),
+        );
+        return match saved {
+            Ok(_) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            ),
+            Err(failure) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: failure.message,
+                },
+            ),
         };
     }
     // The every-account-full card's Sign in opens Settings > Accounts in the app that drew it
@@ -856,6 +902,19 @@ async fn answer_session_chat_prompt(
     // nothing is typed (crate::connectors::agent). Only a question answer can be meant for one.
     if let Some(answered) =
         crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+    {
+        return match answered {
+            Ok(result) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
+    // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
+    if let Some(answered) =
+        crate::media::answer_media_card_from_chat(state, &target.session, &params)
     {
         return match answered {
             Ok(result) => routed_json(

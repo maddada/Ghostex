@@ -89,6 +89,8 @@ pub(super) struct ServedKey {
     /// Whether the page's pictures were split out (assets.rs).
     pub(super) assets: bool,
     pub(super) policy: String,
+    /// Served with its text masked for Broadcast mode (broadcast_mask.rs).
+    pub(super) broadcast: bool,
 }
 
 #[derive(PartialEq, Eq)]

@@ -33,7 +33,7 @@ use crate::{
 };
 
 use super::store::{
-    earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record,
+    earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record_shared,
 };
 
 pub(crate) const RETIRE_VISUAL_PAGES_ENDPOINT: &str = "/api/retireVisualPages";
@@ -67,8 +67,14 @@ pub(crate) async fn handle_retire_visual_pages_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    let given: Vec<String> = read_domain_rpc_params(body)
-        .ok()
+    let params = read_domain_rpc_params(body).ok();
+    let discard = params
+        .as_ref()
+        .and_then(|params| params.get("discardAnswers"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let given: Vec<String> = params
+        .as_ref()
         .and_then(|params| params.get("pageIds").and_then(Value::as_array).cloned())
         .unwrap_or_default()
         .iter()
@@ -78,10 +84,11 @@ pub(crate) async fn handle_retire_visual_pages_http(
         .collect();
     let worker = state.clone();
     let caller = caller.clone();
-    let result =
-        tokio::task::spawn_blocking(move || retire_for_caller(&worker, &caller, &given, None))
-            .await
-            .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
+    let result = tokio::task::spawn_blocking(move || {
+        retire_for_caller(&worker, &caller, &given, None, discard)
+    })
+    .await
+    .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
@@ -136,6 +143,8 @@ struct RetireCaller {
     title: String,
     /// Present when `session` is an unresolved worker thread of this coordinator.
     coordinator: Option<(String, String)>,
+    /// Present when `session` is a linked worker of this local lead.
+    lead: Option<(String, String)>,
 }
 
 fn resolve_retire_caller(
@@ -156,6 +165,14 @@ fn resolve_retire_caller(
         .flatten()
         .filter(|t| !t.is_resolved())
         .map(|t| t.coordinator_key());
+    let lead = if coordinator.is_none() {
+        crate::agents::lead_links::read_lead_link(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|l| l.lead_key())
+    } else {
+        None
+    };
     let repo = crate::domain::DomainRepository::new(db, state.metadata.server_id.as_str());
     let title = repo
         .get_session(project_id, session_id)
@@ -168,6 +185,7 @@ fn resolve_retire_caller(
         session: (project_id.clone(), session_id.clone()),
         title,
         coordinator,
+        lead,
     })
 }
 
@@ -210,7 +228,7 @@ fn page_ids_for_source_path(
             if ids.iter().any(|known| known == &id) {
                 continue;
             }
-            if let Some(record) = read_record(dir, &id) {
+            if let Some(record) = read_record_shared(dir, &id) {
                 if record.get("retiredAt").is_none() && matches_source(&record) {
                     ids.push(id);
                 }
@@ -221,6 +239,9 @@ fn page_ids_for_source_path(
         scan_session(&caller.session);
         if let Some(coord) = &caller.coordinator {
             scan_session(coord);
+        }
+        if let Some(lead) = &caller.lead {
+            scan_session(lead);
         }
         return ids;
     }
@@ -239,7 +260,7 @@ fn page_ids_for_source_path(
         if !is_page_id(stem) {
             continue;
         }
-        if let Some(record) = read_record(dir, stem) {
+        if let Some(record) = read_record_shared(dir, stem) {
             if record.get("retiredAt").is_none() && matches_source(&record) {
                 ids.push(stem.to_string());
             }
@@ -259,12 +280,16 @@ fn authorize_retire(
     if publisher == Some(&caller.session) || chats.contains(&caller.session) {
         return Ok(false);
     }
-    // A coordinator may retire any page owned by one of its threads (active or resolved).
+    // A coordinator or lead may retire any page owned by one of its threads / linked workers.
     if let Some((pub_pid, pub_sid)) = publisher {
         if crate::coordinators::read_thread(db, pub_pid, pub_sid)
             .ok()
             .flatten()
             .is_some_and(|t| t.coordinator_key() == caller.session)
+            || crate::agents::lead_links::read_lead_link(db, pub_pid, pub_sid)
+                .ok()
+                .flatten()
+                .is_some_and(|l| l.lead_key() == caller.session)
         {
             return Ok(false);
         }
@@ -281,6 +306,10 @@ fn authorize_retire(
                 .ok()
                 .flatten()
                 .is_some_and(|t| t.coordinator_key() == caller.session)
+                || crate::agents::lead_links::read_lead_link(db, fp, fs)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|l| l.lead_key() == caller.session)
             {
                 return Ok(false);
             }
@@ -306,6 +335,7 @@ pub(super) fn retire_for_caller(
     caller: &crate::security::Principal,
     given: &[String],
     replaced_by: Option<(&str, &str)>,
+    discard_answers: bool,
 ) -> Value {
     let dir = &state.paths.root_dir;
     let db = match crate::storage::open_gxserver_database(&state.paths) {
@@ -324,7 +354,7 @@ pub(super) fn retire_for_caller(
 
     for text in given {
         let resolved_ids: Vec<String> = if let Some(id) = page_id_of(text) {
-            if read_record(dir, &id).is_some() {
+            if read_record_shared(dir, &id).is_some() {
                 vec![id]
             } else {
                 Vec::new()
@@ -340,7 +370,7 @@ pub(super) fn retire_for_caller(
             if allowed.iter().any(|known| known == &id) {
                 continue;
             }
-            let Some(record) = read_record(dir, &id) else {
+            let Some(record) = read_record_shared(dir, &id) else {
                 not_found.push(json!(text));
                 continue;
             };
@@ -386,6 +416,13 @@ pub(super) fn retire_for_caller(
                 .collect();
             super::draft_carry::carry_to_replacement(&state.paths.root_dir, &allowed, new_id);
             super::draft_carry::carry_to_replacement(&state.paths.root_dir, &unshown, new_id);
+        }
+        None if discard_answers => {
+            for id in &allowed {
+                if let Some(id) = page_id_of(id) {
+                    super::draft_carry::discard_draft(&state.paths.root_dir, &id);
+                }
+            }
         }
         None => (allowed, kept_with_draft) = keep_unsent(state, allowed),
     }
@@ -453,7 +490,7 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
     let mut sections: Vec<String> = Vec::new();
     for text in given {
         let Some((id, record)) =
-            page_id_of(text).and_then(|id| read_record(dir, &id).map(|record| (id, record)))
+            page_id_of(text).and_then(|id| read_record_shared(dir, &id).map(|record| (id, record)))
         else {
             not_found.push(json!(text));
             continue;
@@ -606,7 +643,8 @@ fn page_retired(dir: &std::path::Path, id: &str) -> bool {
     {
         return known;
     }
-    let retired = read_record(dir, id).is_some_and(|record| record.get("retiredAt").is_some());
+    let retired =
+        read_record_shared(dir, id).is_some_and(|record| record.get("retiredAt").is_some());
     if let Ok(mut memo) = retired_memo().lock() {
         memo.insert(id.to_string(), retired);
     }

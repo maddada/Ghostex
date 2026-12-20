@@ -5,12 +5,15 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const GPUI_X11_SCALE_FACTOR: &str = "GPUI_X11_SCALE_FACTOR";
 
 static PINNED_SCALE_FACTOR: OnceLock<f32> = OnceLock::new();
 static DETECTED_SCALE: OnceLock<DetectedScale> = OnceLock::new();
+/// The scale Automatic gives now, once the desktop changed it while Ghostex runs
+/// (`linux_display_scale_watch`).
+static LIVE_AUTOMATIC_SCALE: Mutex<Option<f32>> = Mutex::new(None);
 
 /// Where the scale the app runs at came from, for Settings > Interface > Display scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,15 +107,57 @@ pub(crate) fn pin_gpui_x11_scale_factor(
     unsafe { env::set_var(GPUI_X11_SCALE_FACTOR, scale.to_string()) };
 }
 
-/// What the scale picker found at launch, once it has run.
+/// What the scale picker found at launch, once it has run, with the scale Automatic gives now when
+/// the desktop changed it since.
 pub(crate) fn detected_scale() -> Option<DetectedScale> {
-    DETECTED_SCALE.get().copied()
+    let mut detected = DETECTED_SCALE.get().copied()?;
+    if let Some(live) = *LIVE_AUTOMATIC_SCALE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+    {
+        detected.automatic = Some(live);
+    }
+    Some(detected)
+}
+
+/// Records the scale Automatic gives after the desktop changed it while Ghostex runs.
+pub(crate) fn note_live_automatic_scale(scale: f32) {
+    *LIVE_AUTOMATIC_SCALE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = Some(scale);
+}
+
+/// The scale Automatic gives right now, read from the same sources as at launch, for a session
+/// that started at an automatic XWayland scale (`linux_display_scale_watch`). `Xft.dpi` is read
+/// the way GPUI reads it when it chose the launch scale itself (a whole XSettings window scale
+/// above 1 first), and Hyprland's answer is the scale of the monitor Ghostex's window is on rather
+/// than the focused one.
+pub(crate) fn automatic_scale_now(
+    connection: &x11rb::rust_connection::RustConnection,
+    screen_index: usize,
+) -> Option<f32> {
+    let server = XServerScaleHints::read_from(connection, screen_index)?;
+    if let Some(dpi) = server.xft_dpi {
+        let gdk_scale_set = env::var_os("GDK_SCALE").is_some_and(|value| !value.is_empty());
+        return Some(
+            server
+                .xsettings_window_scaled
+                .filter(|_| !gdk_scale_set)
+                .unwrap_or(dpi / 96.0),
+        );
+    }
+    if let Some(scale) =
+        HyprlandSocket::find().and_then(|socket| socket.xwayland_scale_for(std::process::id()))
+    {
+        return Some(scale);
+    }
+    Some(server.xsettings_scale.unwrap_or(1.0))
 }
 
 /// Settings > Interface > Display scale when it is fixed, read straight from the settings file
 /// because this runs before anything else has loaded it. Only read: a damaged file is left for
 /// the app's own settings load to repair, and counts as Automatic here.
-fn fixed_display_scale() -> Option<f32> {
+pub(crate) fn fixed_display_scale() -> Option<f32> {
     let path = ghostex_paths::GhostexPaths::resolve().sidebar_settings_file();
     let bytes = std::fs::read(path).ok()?;
     // A byte order mark, as the settings reader allows (packages/paths/src/settings_file.rs).
@@ -143,6 +188,9 @@ struct XServerScaleHints {
     xft_dpi: Option<f32>,
     /// The scale the screen's XSettings manager announces, read the way GTK reads it.
     xsettings_scale: Option<f32>,
+    /// That scale when the manager scales windows by a whole number above 1, the case GPUI's own
+    /// picker puts ahead of `Xft.dpi`.
+    xsettings_window_scaled: Option<f32>,
 }
 
 impl XServerScaleHints {
@@ -180,13 +228,18 @@ impl XServerScaleHints {
                     .filter(|value| !value.is_empty())
             })
             .map(|value| parse_scale(&value).unwrap_or(96.0));
-        let xsettings_scale = read_xsettings(&connection, screen_index)
-            .as_deref()
-            .and_then(scale_from_xsettings);
+        let xsettings = read_xsettings(&connection, screen_index);
+        let xsettings_scale = xsettings.as_deref().and_then(scale_from_xsettings);
+        let window_scaled = xsettings.as_deref().is_some_and(|settings| {
+            settings
+                .iter()
+                .any(|(name, value)| name == "Gdk/WindowScalingFactor" && *value > 1)
+        });
         Some(Self {
             xwayland,
             xft_dpi,
             xsettings_scale,
+            xsettings_window_scaled: xsettings_scale.filter(|_| window_scaled),
         })
     }
 }
@@ -319,12 +372,12 @@ fn parse_xsettings_ints(data: &[u8]) -> Option<Vec<(String, i32)>> {
 
 /// Hyprland's request socket (`$XDG_RUNTIME_DIR/hypr/<instance>/.socket.sock`, what `hyprctl`
 /// talks to).
-struct HyprlandSocket(PathBuf);
+pub(crate) struct HyprlandSocket(PathBuf);
 
 impl HyprlandSocket {
     /// The instance named by `HYPRLAND_INSTANCE_SIGNATURE`, or, when the launcher dropped that
     /// variable, the newest instance under the runtime directory whose socket answers.
-    fn find() -> Option<Self> {
+    pub(crate) fn find() -> Option<Self> {
         let hypr_dir = runtime_dir()?.join("hypr");
         if let Some(signature) = env::var("HYPRLAND_INSTANCE_SIGNATURE")
             .ok()
@@ -356,11 +409,56 @@ impl HyprlandSocket {
         &self.0
     }
 
+    /// Hyprland's event socket (`.socket2.sock`) beside the request socket.
+    pub(crate) fn event_socket_path(&self) -> Option<PathBuf> {
+        Some(self.0.parent()?.join(".socket2.sock"))
+    }
+
     /// The focused monitor's scale when Hyprland shows X clients at native pixels
     /// (`xwayland:force_zero_scaling`), 1.0 when Hyprland scales X clients itself, and nothing
     /// when Hyprland does not answer. Uses the plain `hyprctl` text format (`bool: true` /
     /// `int: 1`, and `Monitor … scale: 1.25 … focused: yes` blocks).
     fn xwayland_scale(&self) -> Option<f32> {
+        self.xwayland_scale_on(None)
+    }
+
+    /// [`Self::xwayland_scale`] for the monitor of the most recently focused window of process
+    /// `pid` (Ghostex's own windows), or the focused monitor when it has none.
+    pub(crate) fn xwayland_scale_for(&self, pid: u32) -> Option<f32> {
+        let monitor = self.request("clients").and_then(|clients| {
+            let pid = pid.to_string();
+            // (focus order, monitor id, is Ghostex's) of each window block.
+            let mut blocks: Vec<(Option<i64>, Option<i64>, bool)> = Vec::new();
+            for line in clients.lines() {
+                if line.starts_with("Window ") {
+                    blocks.push((None, None, false));
+                    continue;
+                }
+                let Some(block) = blocks.last_mut() else {
+                    continue;
+                };
+                let Some((key, value)) = line.trim().split_once(':') else {
+                    continue;
+                };
+                let value = value.trim();
+                match key.trim() {
+                    "focusHistoryID" => block.0 = value.parse().ok(),
+                    "monitor" => block.1 = value.parse().ok(),
+                    "pid" => block.2 = value == pid,
+                    _ => {}
+                }
+            }
+            blocks
+                .into_iter()
+                .filter(|(_, monitor, ours)| *ours && monitor.is_some_and(|id| id >= 0))
+                .min_by_key(|(focus, _, _)| focus.unwrap_or(i64::MAX))
+                .and_then(|(_, monitor, _)| monitor)
+        });
+        self.xwayland_scale_on(monitor)
+    }
+
+    /// The scale of monitor `monitor` (Hyprland's monitor id), or of the focused monitor.
+    fn xwayland_scale_on(&self, monitor: Option<i64>) -> Option<f32> {
         let option = self.request("getoption xwayland:force_zero_scaling")?;
         let force_zero_scaling = option.lines().find_map(|line| {
             let (key, value) = line.split_once(':')?;
@@ -374,10 +472,15 @@ impl HyprlandSocket {
             return Some(1.0);
         }
         let monitors = self.request("monitors")?;
-        let mut blocks: Vec<(Option<f32>, bool)> = Vec::new();
+        // (scale, focused, is the monitor asked for) of each `Monitor NAME (ID n):` block.
+        let mut blocks: Vec<(Option<f32>, bool, bool)> = Vec::new();
         for line in monitors.lines() {
             if line.starts_with("Monitor ") {
-                blocks.push((None, false));
+                let id = line
+                    .rsplit_once("(ID ")
+                    .and_then(|(_, rest)| rest.split_once(')'))
+                    .and_then(|(id, _)| id.trim().parse::<i64>().ok());
+                blocks.push((None, false, monitor.is_some() && id == monitor));
                 continue;
             }
             let Some(block) = blocks.last_mut() else {
@@ -394,9 +497,15 @@ impl HyprlandSocket {
         }
         blocks
             .iter()
-            .find(|(_, focused)| *focused)
-            .and_then(|(scale, _)| *scale)
-            .or_else(|| blocks.iter().find_map(|(scale, _)| *scale))
+            .find(|(_, _, asked)| *asked)
+            .and_then(|(scale, _, _)| *scale)
+            .or_else(|| {
+                blocks
+                    .iter()
+                    .find(|(_, focused, _)| *focused)
+                    .and_then(|(scale, _, _)| *scale)
+            })
+            .or_else(|| blocks.iter().find_map(|(scale, _, _)| *scale))
     }
 
     fn request(&self, request: &str) -> Option<String> {

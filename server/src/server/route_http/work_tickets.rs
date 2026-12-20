@@ -51,7 +51,7 @@ pub(super) async fn route_work_tickets_http(
             let worker_request_id = request_id.clone();
             let response = tokio::task::spawn_blocking(move || {
                 let path = worker_endpoint.clone();
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,

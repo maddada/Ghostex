@@ -9,18 +9,28 @@ use crate::GhostexGpuiApp;
 use crate::app::claude_web::{TakeoverPage, WebPlace};
 use crate::app::native_sidebar::actions::NativeSidebarAction;
 
+/// Whether another computer is saved in Settings › Devices.
+fn remote_computer_saved() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|machines| !machines.is_empty())
+}
+
 fn rail_web_place(key: &str) -> Option<WebPlace> {
     match key {
         "claude" => Some(WebPlace::Claude),
         "grok" => Some(WebPlace::Grok),
         "codexWeb" => Some(WebPlace::Codex),
+        "hermesWeb" => Some(WebPlace::Hermes),
         _ => None,
     }
 }
 
 impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
-    pub(crate) fn sidebar_rail_item_state(&self, key: &str, _cx: &gpui::App) -> RailItemState {
+    pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = RailItemState::default();
         let snapshot = self.native_sidebar.snapshot.as_ref();
         if let Some(place) = rail_web_place(key) {
@@ -31,15 +41,20 @@ impl GhostexGpuiApp {
         match key {
             // Settings and the compact Theme editor are windows over the app, never a view on the
             // rail, so neither shows as on (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`).
-            "search" | "commands" | "settings" | "theme" => state.available = true,
+            // Devices opens Settings on its page (CDXC:RemoteMachines 2026-12-14 in
+            // settings_modal/shell.rs `DevicesPage`), so like Settings it never shows as on.
+            // Docs is a window of its own like Settings (CDXC:GhostexDocs 2026-12-18 in gx-core
+            // sidebar_rail.rs), so it never shows as on either.
+            "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
+                state.available = true
+            }
+            // Drawn while another computer is saved (CDXC:RemoteScreen 2026-12-14 in gx-core
+            // sidebar_rail.rs); its menu says which ones have Remote screen on.
+            "remoteScreen" => state.available = remote_computer_saved(),
             // The Usage takeover (app/window/usage_window/): on while it is on screen.
             "usage" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
-            }
-            "remote" => {
-                state.available = true;
-                state.showing = self.native_sidebar.checks.open;
             }
             // CDXC:Chief 2026-11-27 DECISION:
             // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.
@@ -48,6 +63,18 @@ impl GhostexGpuiApp {
                     .and_then(|snapshot| snapshot.chiefs.iter().find(|chief| chief.is_local));
                 state.available = true;
                 state.showing = chief.is_some_and(|chief| chief.is_focused) && !self.claude_on();
+            }
+            // The Storage page (app/native_storage/), drawn while the Storage scanner is installed
+            // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs) and, before
+            // that, while its page is open from ⋯ to install it, so the button can leave it.
+            "storage" => {
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Storage);
+                state.available =
+                    crate::app::native_storage::storage_installed_here(cx) || state.showing;
+            }
+            "mediaGen" => {
+                state.available = true;
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::MediaGen);
             }
             "agentsHub" => {
                 state.available = true;
@@ -77,6 +104,10 @@ impl GhostexGpuiApp {
             "voiceCall" => {
                 state.available = crate::app::voice_agent::voice_agent_on();
                 state.showing = self.voice_agent.active();
+            }
+            "freefall" => {
+                state.available = crate::app::freefall::freefall_on();
+                state.showing = self.freefall.active();
             }
             _ => {}
         }
@@ -200,6 +231,45 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The Remote screen button's menu (CDXC:RemoteScreen 2026-12-14 in gx-core sidebar_rail.rs):
+    /// the computers whose screen opens now, then the ones that are off but can be turned on from
+    /// here, then Configure (Remote screen's settings).
+    fn remote_screen_rail_menu(&self) -> serde_json::Value {
+        let mut items = vec![json!({"label": "Remote screen", "heading": true})];
+        let open = self.remote_screen_open_machines();
+        for (id, name) in &open {
+            items.push(json!({"label": name, "icon": "device-desktop", "command": {"type": "openRemoteScreen", "machineId": id}}));
+        }
+        let mut off: Vec<(String, String)> = self
+            .remote_screen_turn_on_machines()
+            .into_iter()
+            .map(|id| {
+                let name = crate::app::helpers::gpui_remote_machine_name_from_settings(&id)
+                    .unwrap_or_else(|| id.clone());
+                (id, name)
+            })
+            .collect();
+        off.sort_by(|a, b| a.1.cmp(&b.1));
+        for (id, name) in &off {
+            let turning_on = self.remote_screen_turning_on(id);
+            items.push(json!({
+                "label": name,
+                "icon": "device-desktop",
+                // The shared menu draws a suffix as given, so it is translated here.
+                "suffix": ghostex_i18n::tr(if turning_on { "Turning on…" } else { "Turn on" }),
+                "disabled": turning_on,
+                "command": {"type": "turnOnRemoteScreen", "machineId": id},
+            }));
+        }
+        if open.is_empty() && off.is_empty() {
+            items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
+        }
+        items.push(json!({"separator": true}));
+        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen tab.
+        items.push(json!({"label": "Configure", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
+        serde_json::Value::Array(items)
+    }
+
     /// A click on item `key`, on the rail or its ⋯ menu.
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
@@ -226,11 +296,26 @@ impl GhostexGpuiApp {
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
+            "remoteScreen" => {
+                let anchor = self
+                    .sidebar_rail
+                    .item_bounds("remoteScreen")
+                    .get()
+                    .or(self.sidebar_rail.more_bounds.get());
+                if let Some(anchor) = anchor {
+                    let menu = self.remote_screen_rail_menu();
+                    Self::show_native_rail_menu(&menu, anchor, 1.0, window, cx);
+                }
+            }
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
+            "freefall" => self.toggle_freefall(cx),
             "usage" => self.toggle_usage_takeover(cx),
+            "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
+            "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),
+            "docs" => self.open_docs_window(None, None, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
@@ -304,7 +389,7 @@ impl GhostexGpuiApp {
     }
 
     /// A menu of the rail's (⋯, a pinned icon's right-click) is open.
-    fn sidebar_rail_menu_open(&self) -> bool {
+    pub(crate) fn sidebar_rail_menu_open(&self) -> bool {
         self.native_sidebar
             .menu
             .as_ref()

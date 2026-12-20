@@ -164,7 +164,7 @@ fn note_failed_read(account: &mut Value, counted: bool, now: f64) {
     }
 }
 
-/// A computer's name as the user saved it in Settings > Remote, or this computer's own name.
+/// A computer's name as the user saved it in Settings > Devices, or this computer's own name.
 pub(crate) fn machine_label(machine: &str) -> String {
     if matches!(machine, "" | "local") {
         return crate::host_name::local_computer_name();
@@ -228,7 +228,7 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
     let unreachable = |account: &Value| account["machineUnreachable"] == true;
     let sign_in = if signed_out(copies[0]) {
         MeterSignIn::SignedOut
-    } else if copies[1..].iter().any(|copy| signed_out(copy)) {
+    } else if !on_hub(copies[0]) && copies[1..].iter().any(|copy| signed_out(copy)) {
         MeterSignIn::SignedOutElsewhere
     } else {
         MeterSignIn::SignedIn
@@ -313,8 +313,20 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         })
         .collect();
     let mut account = shown.clone();
-    account["signInComputers"] = json!(computers);
+    account["signInComputers"] = if on_hub(shown) {
+        json!([])
+    } else {
+        json!(computers)
+    };
     Some(account)
+}
+
+/// Whether new sessions of this copy's agent start on a CLIProxyAPI hub on its computer.
+///
+/// CDXC:AgentProviders 2026-12-14 DECISION:
+/// User: "if we have hub configured and user is using it for connections please don't show this area at the top of usage since we login just once for all machines there in cliproxyapi hub". An agent whose new sessions start on a hub leaves out the pop-up's Computers card, and its card no longer turns amber for another computer's signed-out copy.
+fn on_hub(copy: &Value) -> bool {
+    copy["providerOnHub"] == true
 }
 
 /// Whether a hub account's meter gives way to the Swap account of the same login (see
@@ -471,7 +483,7 @@ fn icon(codex: bool) -> Arc<gpui::Image> {
 /// The account's name as the user wants it shown: masked when Settings hides
 /// account emails. Shared by the titlebar account popup and the New Thread picker.
 pub(crate) fn account_display_name(account: &Value) -> String {
-    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-11-20 in
+    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-12-16 in
     // app/screenshot_mode.rs).
     if crate::app::screenshot_mode::screenshot_mode_on() {
         return match text(account, "selector") {
@@ -502,6 +514,11 @@ pub(crate) fn account_display_text(value: &str) -> String {
     let hidden = crate::app::screenshot_mode::account_emails_hidden();
     if !hidden {
         return value.to_string();
+    }
+    // Broadcast mode also hides keys, hosts and the other private values an account error can
+    // hold (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return crate::app::screenshot_mode::masked_string(value);
     }
     value
         .split_inclusive(char::is_whitespace)
@@ -668,18 +685,36 @@ impl GhostexGpuiApp {
     /// Re-places the open usage popup for its panel's measured `height`: above its tile, as tall
     /// as the content or the room there (CDXC:AgentProviders 2026-10-30 on
     /// `account_usage_popup_frame`). Moved where the platform can move a window, else resized.
+    /// CDXC:AgentProviders 2026-12-13 WHY:
+    /// The panel asks for its fit while its own popup window is being drawn (a deferred callback,
+    /// or its render while the resets list folds), so reading or resizing that window failed
+    /// silently: on Linux the popup kept its first estimate, 17px short on opening and unchanged
+    /// when "More model limits" opened. The fit runs from a task, once the popup window is free.
     pub(crate) fn fit_account_usage_popup(
         &mut self,
         id: ExtensionId,
         height: f32,
         cx: &mut gpui::Context<Self>,
     ) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |app, cx| {
+                app.fit_account_usage_popup_now(id, height, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn fit_account_usage_popup_now(
+        &mut self,
+        id: ExtensionId,
+        height: f32,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let kind = GpuiTitlebarPopupKind::AccountUsage(id);
-        let (Some(state), Some(popup), Some(main)) = (
+        let (Some(state), Some(main)) = (
             self.titlebar_popup_menu
                 .as_ref()
                 .filter(|state| state.kind == kind),
-            self.titlebar_popup_window,
             self.main_window_handle,
         ) else {
             return;
@@ -701,11 +736,22 @@ impl GhostexGpuiApp {
         }) else {
             return;
         };
+        // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
+        if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            return;
+        }
+        let Some(popup) = self.titlebar_popup_window else {
+            return;
+        };
         let popup = gpui::AnyWindowHandle::from(popup);
         let current = popup.update(cx, |_, window, _| window.bounds().size).ok();
         if current == Some(frame.size) {
             return;
         }
+        // Linux has no native parent view (`window_native_view` is None) but places the popup
+        // relative to its owner by itself, so it moves as well as resizes and stays above the tile.
+        let parent = parent
+            .or(cfg!(all(target_os = "linux", not(ghostex_web))).then_some(std::ptr::null_mut()));
         let moved = parent.is_some_and(|parent| {
             crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         });
@@ -746,6 +792,23 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// A computer row's settings button: the popup closes and Settings > Accounts opens on
+    /// `account`'s page on `machine` (a remote computer's id), with no sign-in started.
+    pub(crate) fn open_account_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        account: String,
+        machine: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        self.open_gpui_settings_accounts_on(Some(&account), machine.as_deref(), false, None, cx);
+    }
+
     /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
     /// update check, or Settings > Updates opens on `machine` (another computer's id).
     pub(crate) fn update_ghostex_from_usage_popup(
@@ -781,10 +844,13 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str())
-            && let Some(popup) = self.titlebar_popup_window
-        {
-            let account = popup_account(&account);
+        let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str()) else {
+            return;
+        };
+        let account = popup_account(&account);
+        if let Some(view) = self.in_window_popup_view() {
+            view.update(cx, |popup, cx| popup.update_account_usage(account, cx));
+        } else if let Some(popup) = self.titlebar_popup_window {
             let _ = popup.update(cx, |popup, _, cx| popup.update_account_usage(account, cx));
         }
     }
@@ -974,6 +1040,11 @@ impl GhostexGpuiApp {
                                         .map(|history| history[text(account, "provider")].clone())
                                         .unwrap_or_else(|| json!({"status":"unavailable"}));
                                     entry["providerAccountCount"] = result["accountCounts"][text(account, "provider")].clone();
+                                    // New sessions of this agent start on a CLIProxyAPI hub there, which signs in
+                                    // once for every computer: the pop-up's Computers card leaves it out.
+                                    entry["providerOnHub"] = json!(result["hubProviders"].as_array().is_some_and(|providers| {
+                                        providers.iter().any(|provider| provider.as_str() == Some(text(account, "provider")))
+                                    }));
                                     this.titlebar_accounts.push(entry);
                                 }
                             }
@@ -1009,7 +1080,7 @@ impl GhostexGpuiApp {
     }
 
     /// Every account the user asked to see, in the order gxserver publishes them, once each; none
-    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-11-20 in
+    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-12-16 in
     /// app/screenshot_mode.rs).
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         if crate::app::screenshot_mode::screenshot_mode_on() {
@@ -1359,8 +1430,12 @@ impl GhostexGpuiApp {
         let previous_focus = window.focused(cx);
         self.set_gpui_titlebar_popup_open(kind, opening, Some(trigger_bounds), window, cx);
         if opening {
-            self.titlebar_dropdown_previous_focus_handle = previous_focus;
-            self.titlebar_dropdown_focus_handle.focus(window, cx);
+            // Drawn inside the window the panel keeps the focus it took (titlebar/in_window_popup.rs);
+            // the root's handle only forwards keys to a popup in a window of its own.
+            if self.titlebar_popup_in_window.is_none() {
+                self.titlebar_dropdown_previous_focus_handle = previous_focus;
+                self.titlebar_dropdown_focus_handle.focus(window, cx);
+            }
             #[cfg(target_os = "macos")]
             {
                 self.begin_programmatic_focus();

@@ -110,6 +110,24 @@ impl ChatMermaidCache {
             })
             .collect()
     }
+
+    /// Drops cached diagrams that have not been drawn within `recent_grace` (both SVG strings and
+    /// any remaining rasters) when a hidden view pauses, preserving `showing_source` toggles and
+    /// any in-flight `Rendering` entries.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn prune_stale(&self, recent_grace: std::time::Duration) -> Vec<Arc<RenderImage>> {
+        let mut rasters = Vec::new();
+        self.entries.borrow_mut().retain(|_, entry| match entry {
+            Entry::Ready(diagram) if diagram.drawn_at.elapsed() >= recent_grace => {
+                if let Some((_, raster)) = diagram.raster.take() {
+                    rasters.push(raster);
+                }
+                false
+            }
+            _ => true,
+        });
+        rasters
+    }
 }
 
 /// The diagram's Mermaid text: the fence's lines without its opening and closing runs.
@@ -299,10 +317,14 @@ impl NativeChatView {
     }
 
     /// One marked ```mermaid fence, drawn in the card a fenced block sits in.
+    ///
+    /// `real` is the same fence in its message's real twin (`rich_markdown::paired_segments`):
+    /// Copy copies its source while Broadcast mode is on; the drawing uses `fence`.
     pub(super) fn mermaid_card(
         &self,
         key: String,
         fence: &str,
+        real: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -427,7 +449,10 @@ impl NativeChatView {
                         },
                     )
                     .child({
-                        let source = source.clone();
+                        let source = crate::app::screenshot_mode::real_piece(
+                            &source,
+                            real.map(fence_source).as_deref(),
+                        );
                         button("mermaid-copy", "titlebar/copy.svg", None, p, move |cx| {
                             crate::app::helpers::gpui_copy_to_clipboard(
                                 ClipboardItem::new_string(source.clone()),

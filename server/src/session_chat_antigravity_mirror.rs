@@ -40,12 +40,14 @@ mirrors applies, so `session_chat_decode_antigravity.rs` stays line-local.
 */
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs;
+use std::fs::{self, File};
 use std::hash::Hasher;
-use std::io::Write;
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
+use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde_json::{json, Map, Value};
 
 use crate::resume_lookup::home_dir;
@@ -828,6 +830,119 @@ fn write_mirror(
     fs::rename(&temp_path, mirror_path).ok()
 }
 
+/// CDXC:ServerDaemon 2026-12-16 DECISION (Q1712):
+/// Inactive `antigravity-chat-mirror` `.jsonl` files older than 7 days are gzip-compressed in
+/// place to `.jsonl.gz` during the daily storage sweep and transparently decompressed when read.
+const MIRROR_GZIP_MIN_AGE: Duration =
+    Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+
+fn compressed_mirror_path(mirror_path: &Path) -> PathBuf {
+    let mut os = mirror_path.as_os_str().to_os_string();
+    os.push(".gz");
+    PathBuf::from(os)
+}
+
+fn decompress_mirror(gz_path: &Path, mirror_path: &Path) -> io::Result<()> {
+    let temp_path = mirror_path.with_extension(format!("jsonl.tmp-{}", std::process::id()));
+    let result = (|| {
+        let mut decoder = GzDecoder::new(BufReader::new(File::open(gz_path)?));
+        let mut output = BufWriter::new(File::create(&temp_path)?);
+        io::copy(&mut decoder, &mut output)?;
+        output.flush()?;
+        drop(output);
+        fs::rename(&temp_path, mirror_path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+/// Compresses inactive `antigravity-chat-mirror/<id>.jsonl` files older than
+/// [`MIRROR_GZIP_MIN_AGE`] to `<id>.jsonl.gz`, preserving mtime and reporting net bytes saved.
+pub(crate) fn compress_inactive_mirrors(
+    gxserver_state_dir: &Path,
+    now: SystemTime,
+) -> crate::storage_cleanup::Tally {
+    use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
+    let dir = gxserver_state_dir.join("antigravity-chat-mirror");
+    let mut tally = Tally::default();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return tally;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.contains(".tmp") {
+            if let Ok(metadata) = fs::symlink_metadata(&path) {
+                if metadata.is_file() && is_older(&metadata, Since::Modified, DAY, now) {
+                    remove_file(&path, &metadata, &mut tally);
+                }
+            }
+            continue;
+        }
+        let Some(session_id) = name
+            .strip_suffix(".jsonl")
+            .filter(|id| is_safe_antigravity_session_id(id))
+        else {
+            continue;
+        };
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() || !is_older(&metadata, Since::Modified, MIRROR_GZIP_MIN_AGE, now) {
+            continue;
+        }
+        let Ok(mut states_guard) = MIRROR_STATES.lock() else {
+            continue;
+        };
+        // Re-check under the mirror lock so an active sync cannot race with compression.
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() || !is_older(&metadata, Since::Modified, MIRROR_GZIP_MIN_AGE, now) {
+            continue;
+        }
+        let plain_len = metadata.len();
+        let modified = metadata.modified().ok();
+        let gz_path = compressed_mirror_path(&path);
+        let temp_path = dir.join(format!("{session_id}.jsonl.gz.tmp-{}", std::process::id()));
+        let compressed = (|| -> io::Result<u64> {
+            let mut input = BufReader::new(File::open(&path)?);
+            let output_file = File::create(&temp_path)?;
+            let mut encoder = GzEncoder::new(BufWriter::new(output_file), Compression::default());
+            io::copy(&mut input, &mut encoder)?;
+            let mut buffered = encoder.finish()?;
+            buffered.flush()?;
+            let output_file = buffered.into_inner().map_err(io::Error::other)?;
+            if let Some(mtime) = modified {
+                let _ = output_file.set_modified(mtime);
+            }
+            drop(output_file);
+            fs::rename(&temp_path, &gz_path)?;
+            Ok(fs::metadata(&gz_path).map_or(0, |meta| meta.len()))
+        })();
+        match compressed {
+            Ok(gz_len) => {
+                if fs::remove_file(&path).is_ok() {
+                    if let Some(states) = states_guard.as_mut() {
+                        if let Some(state) = states.get_mut(session_id) {
+                            state.output_len = 0;
+                            state.output_hash = 0;
+                        }
+                    }
+                    tally.files += 1;
+                    tally.bytes += plain_len.saturating_sub(gz_len);
+                }
+            }
+            Err(_) => {
+                let _ = fs::remove_file(&temp_path);
+            }
+        }
+    }
+    tally
+}
+
 /// One sync pass for one conversation. `raw_hint` is the hook-supplied log
 /// path, used when it exists so the mirror follows the file the CLI named.
 fn sync_antigravity_transcript_mirror(
@@ -838,6 +953,7 @@ fn sync_antigravity_transcript_mirror(
         return None;
     }
     let mirror_path = antigravity_mirror_dir().join(format!("{session_id}.jsonl"));
+    let gz_path = compressed_mirror_path(&mirror_path);
 
     let mut states_guard = MIRROR_STATES.lock().ok()?;
     let states = states_guard.get_or_insert_with(HashMap::new);
@@ -846,7 +962,21 @@ fn sync_antigravity_transcript_mirror(
         .filter(|path| path.is_file())
         .map(Path::to_path_buf)
         .or_else(|| state.raw_path.clone().filter(|path| path.is_file()))
-        .or_else(|| find_antigravity_transcript(session_id))?;
+        .or_else(|| find_antigravity_transcript(session_id));
+    let Some(raw_path) = raw_path else {
+        // `agy` prunes `~/.gemini/antigravity-cli/brain/` after ~10-14 days, so the mirror (plain
+        // or gzip-archived) may be the only readable copy left.
+        if mirror_path.is_file() {
+            return Some(mirror_path);
+        }
+        if gz_path.is_file() && decompress_mirror(&gz_path, &mirror_path).is_ok() {
+            let _ = fs::remove_file(&gz_path);
+            state.output_len = 0;
+            state.output_hash = 0;
+            return Some(mirror_path);
+        }
+        return None;
+    };
     state.raw_path = Some(raw_path.clone());
     let raw_meta = fs::metadata(&raw_path).ok()?;
     let raw_len = raw_meta.len();
@@ -868,6 +998,9 @@ fn sync_antigravity_transcript_mirror(
     let raw = fs::read(&raw_path).ok()?;
     let output = build_mirror(&raw);
     write_mirror(&mirror_path, &output, state, mirror_exists)?;
+    if gz_path.is_file() {
+        let _ = fs::remove_file(&gz_path);
+    }
     state.raw_len = raw_len;
     state.raw_modified = raw_modified;
     state.output_len = output.len();

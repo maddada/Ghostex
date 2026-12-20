@@ -81,6 +81,7 @@ fn landed_rank(landed: &str) -> u8 {
         "app" => 4,
         "phone" => 3,
         "main" => 2,
+        "posted" => 1,
         "" | "none" => 0,
         _ => 1,
     }

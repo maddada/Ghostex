@@ -17,18 +17,12 @@ use super::apply_wal_durability;
 /// The busy wait every borrow gets unless it asks for its own: spent in turn (`fair_busy`). A pooled connection is reset to it on each borrow, because a caller may have changed it for its own statements.
 pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
-/// Open connections kept for reuse. Further concurrent borrowers open their own connection, which is closed when they drop it.
-///
-/// CDXC:ServerDaemon 2026-12-08 WHY: 16 still overflowed under load (a live Linux gxserver held 103 state.db descriptors, each extra borrower opening and closing its own connection, whose descriptor SQLite keeps until no lock is held on the file), so the pool keeps up to 40. Earlier (2026-11-26):
-/// with 6, busy moments (the supervisor's tick, the sweeps and
-/// HTTP requests at once) borrowed more than were idle, so each extra borrower opened a fresh
-/// connection, ran its PRAGMAs and reparsed the whole schema, then closed it: 8.5% of gxserver's
-/// CPU in one sample on the profiled Mac. 16 keeps those warm for a few MB of page cache.
-const POOLED_CONNECTIONS_MAX_IDLE: usize = 40;
+/// Open connections kept for reuse.
+const POOLED_CONNECTIONS_MAX_IDLE: usize = 16;
 /// Connections kept warm indefinitely when the server is quiet; burst connections above this count
 /// are trimmed once they sit idle for `POOLED_CONNECTION_IDLE_TTL` so post-burst SQLite page
-/// caches do not linger forever while burst capacity stays at `POOLED_CONNECTIONS_MAX_IDLE`.
-const POOLED_CONNECTIONS_WARM_IDLE: usize = 6;
+/// caches do not linger forever.
+const POOLED_CONNECTIONS_WARM_IDLE: usize = 4;
 const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
@@ -37,6 +31,8 @@ const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 struct PooledConnection {
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
+    coordinator_threads_dirty: Arc<AtomicBool>,
+    sessions_dirty: Arc<AtomicBool>,
     last_used: Instant,
 }
 
@@ -55,6 +51,8 @@ static POOL: Mutex<Option<ConnectionPool>> = Mutex::new(None);
 pub struct GxserverDatabase {
     connection: Option<Connection>,
     work_items_dirty: Arc<AtomicBool>,
+    coordinator_threads_dirty: Arc<AtomicBool>,
+    sessions_dirty: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -84,26 +82,46 @@ impl Drop for GxserverDatabase {
             if self.work_items_dirty.swap(false, Ordering::AcqRel) {
                 crate::coordinators::note_work_items_write_finished();
             }
+            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_coordinator_threads_write_finished();
+            }
+            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+                crate::domain::note_sessions_written();
+            }
             return;
         };
         if !connection.is_autocommit() {
             // Closing an uncommitted connection rolls back its transaction first, then clears any
-            // active-writer mark so `WORK_ITEMS_ACTIVE_WRITERS` can never leak.
+            // active-writer marks so `*_ACTIVE_WRITERS` can never leak.
             drop(connection);
             if self.work_items_dirty.swap(false, Ordering::AcqRel) {
                 crate::coordinators::note_work_items_write_finished();
             }
+            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_coordinator_threads_write_finished();
+            }
+            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+                crate::domain::note_sessions_written();
+            }
             return;
         }
         // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
-        // Bump the generation strictly post-commit and release the active-writer hold.
+        // Bump generations strictly post-commit and release active-writer holds.
         if self.work_items_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_work_items_write_finished();
+        }
+        if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_coordinator_threads_write_finished();
+        }
+        if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+            crate::domain::note_sessions_written();
         }
         let now = Instant::now();
         let pooled = PooledConnection {
             connection,
             work_items_dirty: Arc::clone(&self.work_items_dirty),
+            coordinator_threads_dirty: Arc::clone(&self.coordinator_threads_dirty),
+            sessions_dirty: Arc::clone(&self.sessions_dirty),
             last_used: now,
         };
         let path = std::mem::take(&mut self.path);
@@ -155,25 +173,43 @@ pub(super) fn borrow_gxserver_database(
             .and_then(|pool| pool.idle.pop())
     };
     // rusqlite 0.41+: installing a hook or busy handler needs `&mut Connection`.
-    let (mut connection, work_items_dirty) = match pooled {
-        Some(pooled) => (pooled.connection, pooled.work_items_dirty),
+    let (mut connection, work_items_dirty, coordinator_threads_dirty, sessions_dirty) = match pooled
+    {
+        Some(pooled) => (
+            pooled.connection,
+            pooled.work_items_dirty,
+            pooled.coordinator_threads_dirty,
+            pooled.sessions_dirty,
+        ),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
             connection.set_prepared_statement_cache_capacity(POOLED_STATEMENT_CACHE_CAPACITY);
             let work_items_dirty = Arc::new(AtomicBool::new(false));
+            let coordinator_threads_dirty = Arc::new(AtomicBool::new(false));
+            let sessions_dirty = Arc::new(AtomicBool::new(false));
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
                 super::fair_busy::release_current_thread();
                 false
             }))?;
             let dirty_for_rollback = Arc::clone(&work_items_dirty);
+            let threads_dirty_for_rollback = Arc::clone(&coordinator_threads_dirty);
+            let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
             connection.rollback_hook(Some(move || {
                 super::fair_busy::release_current_thread();
                 if dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::coordinators::note_work_items_write_finished();
                 }
+                if threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_coordinator_threads_write_finished();
+                }
+                if sessions_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::domain::note_sessions_written();
+                }
             }))?;
             let dirty_for_update = Arc::clone(&work_items_dirty);
+            let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
+            let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
             connection.update_hook(Some(
                 move |_action: rusqlite::hooks::Action, _db: &str, table: &str, _rowid: i64| {
                     if table == "coordinator_work_items" {
@@ -182,10 +218,24 @@ pub(super) fn borrow_gxserver_database(
                         } else {
                             crate::coordinators::note_work_items_written();
                         }
+                    } else if table == "coordinator_threads" {
+                        if !threads_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_coordinator_threads_write_started();
+                        } else {
+                            crate::coordinators::note_coordinator_threads_written();
+                        }
+                    } else if table == "sessions" {
+                        sessions_dirty_for_update.store(true, Ordering::Release);
+                        crate::domain::note_sessions_written();
                     }
                 },
             ))?;
-            (connection, work_items_dirty)
+            (
+                connection,
+                work_items_dirty,
+                coordinator_threads_dirty,
+                sessions_dirty,
+            )
         }
     };
     // The default wait is taken in turn (`fair_busy`); a caller's own timeout keeps SQLite's.
@@ -196,6 +246,8 @@ pub(super) fn borrow_gxserver_database(
     Ok(GxserverDatabase {
         connection: Some(connection),
         work_items_dirty,
+        coordinator_threads_dirty,
+        sessions_dirty,
         path: path.to_path_buf(),
     })
 }

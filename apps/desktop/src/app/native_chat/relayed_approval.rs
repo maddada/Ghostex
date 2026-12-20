@@ -248,7 +248,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.text_color(p.foreground))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
                 })
                 .child(note)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -542,13 +542,16 @@ impl NativeChatView {
             .hover(move |style| style.bg(hover))
             .when(!tooltip.is_empty(), |row| {
                 row.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(tile)
             .child(
                 shape
@@ -836,7 +839,7 @@ impl NativeChatView {
                             .hover(|style| style.bg(p.foreground.opacity(0.1)))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .child(div().min_w_0().truncate().child(label))
                     .on_click(cx.listener(move |this, _, _, cx| {

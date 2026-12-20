@@ -240,27 +240,27 @@ impl NativeChatView {
     /// The transcript rows for a message that just left as `action`: the core's own projection of
     /// it, plain and with the spinner. Only a send has one.
     fn sent_rows_for(&self, id: &str, action: &serde_json::Value) -> Option<[TranscriptItem; 2]> {
-        use ghostex_gx_chat_core::composer::delivery::{SentRow, sent_row, sent_row_state};
+        use ghostex_gx_chat_core::composer::delivery::{
+            SentRow, sent_row, sent_row_on_its_way, sent_row_state,
+        };
         if action["type"] != "send" {
             return None;
         }
         let text = action["text"]
             .as_str()
             .filter(|text| !text.trim().is_empty())?;
-        let sessions = crate::app::gx_chat::known_sessions();
-        let project = |on_its_way: bool| {
-            let row = SentRow {
-                id,
-                text,
-                agent: self.snapshot["agent"].as_str(),
-                working: self.snapshot["working"] == true,
-                on_its_way,
-                sessions: &sessions,
-            };
-            let state = sent_row_state(&row, crate::app::gx_chat::now_millis());
-            sent_row(&state, &crate::app::gx_chat::chat_context(&state))
+        let row = SentRow {
+            id,
+            text,
+            agent: self.snapshot["agent"].as_str(),
+            working: self.snapshot["working"] == true,
+            on_its_way: false,
+            sessions: crate::app::gx_chat::known_sessions(),
         };
-        Some([project(false)?, project(true)?])
+        let state = sent_row_state(&row, crate::app::gx_chat::now_millis());
+        let plain = sent_row(&state, &crate::app::gx_chat::chat_context(&state))?;
+        let on_its_way = sent_row_on_its_way(&plain, id);
+        Some([plain, on_its_way])
     }
 
     /// The rows the view draws for messages the core has not drawn yet: this session's, oldest

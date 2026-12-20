@@ -324,6 +324,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Value {
         self.gx_store.notifications.hold(machine, message);
+        crate::app::computer_load_warning::refresh_soon();
         self.gx_store_publish_notification_feeds(cx)
     }
 

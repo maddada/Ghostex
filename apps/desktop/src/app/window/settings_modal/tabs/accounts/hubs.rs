@@ -92,7 +92,7 @@ impl Hub {
     fn custom_label(&self) -> String {
         text(&self.raw, "customLabel")
     }
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         text(&self.raw, "url")
     }
     fn host(&self) -> String {
@@ -357,7 +357,7 @@ impl AccountsTab {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .child(account_text(&account.name(), hide))
+            .child(account_text(&account.shown_name(), hide))
             .into_any_element();
         let select_id = id.clone();
         div()
@@ -478,6 +478,20 @@ impl AccountsTab {
             |page: &mut Self, window, cx| page.open_cliproxy_guide(window, cx),
             cx,
         );
+        let step_two = self.hub_wizard_step_two;
+        let set_up_btn = settings_sized_button(
+            p,
+            "accounts-hub-add-set-up",
+            "Let Ghostex set it up",
+            Some("modals/settings/server.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            |page: &mut Self, _window, cx| page.open_hub_setup(cx),
+            cx,
+        );
         v_flex()
             .id("accounts-hub-add-pane")
             .w_full()
@@ -496,8 +510,16 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("Add a CLIProxyAPI hub")),
+                            .child(ghostex_i18n::tr(if step_two {
+                                "Connect a hub you run"
+                            } else {
+                                "Add a CLIProxyAPI hub"
+                            })),
                     )
+                    .when(step_two, |row| {
+                        row.child(super::hub_wizard::step_label(p, "Step 2 of 2"))
+                    })
+                    .when(!step_two, |row| row.child(set_up_btn))
                     .child(guide_btn),
             )
             .child(muted(p, "Point Ghostex at a CLIProxyAPI instance running on your always-on machine. With a management key, Ghostex enables session affinity by default (for prompt caching) and lets you sign in, check status/cooldowns, and remove Claude and Codex accounts here."))
@@ -998,7 +1020,7 @@ impl AccountsTab {
                                 .text_ellipsis()
                                 .text_size(px(13.0))
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()
@@ -1138,7 +1160,12 @@ impl AccountsTab {
         None
     }
 
-    fn start_hub_oauth(&mut self, hub_id: String, provider: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn start_hub_oauth(
+        &mut self,
+        hub_id: String,
+        provider: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(provider, "claude" | "codex") {
             return;
         }
@@ -1735,7 +1762,7 @@ impl AccountsTab {
             .map(|(state, tone)| status_tag(p, state, tone))
             .or_else(|| {
                 account
-                    .plan()
+                    .shown_plan()
                     .map(|plan| status_tag(p, plan, TagTone::Plain))
             });
         let provider_name = match provider.as_str() {
@@ -1780,7 +1807,7 @@ impl AccountsTab {
                                 .line_height(px(22.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()

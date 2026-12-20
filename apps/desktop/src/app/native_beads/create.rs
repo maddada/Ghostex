@@ -354,7 +354,9 @@ impl BeadsView {
         let can_submit = !title_empty || (can_generate && !description_empty);
         let busy = self.create_in_flight;
         let heading = match &epic_title {
-            Some((_, title)) => format!("New bead in {title}"),
+            Some((_, title)) => {
+                crate::app::screenshot_mode::masked_string(format!("New bead in {title}"))
+            }
             None => "New bead".to_string(),
         };
         let field = |label: &'static str, body: AnyElement| {
@@ -423,7 +425,11 @@ impl BeadsView {
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .text_color(if placeholder { p.muted } else { p.foreground })
-                .child(div().truncate().child(text))
+                .child(
+                    div()
+                        .truncate()
+                        .child(crate::app::screenshot_mode::masked_string(text)),
+                )
                 .child(titlebar_svg_icon(
                     "titlebar/chevron-down.svg",
                     12.0,

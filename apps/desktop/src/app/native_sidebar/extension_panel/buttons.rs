@@ -61,7 +61,9 @@ impl GhostexGpuiApp {
                         13.0 * scale,
                         appearance.chrome_icon,
                     ))
-                    .child(div().min_w_0().truncate().child(button.title.clone()))
+                    .child(div().min_w_0().truncate().child(
+                        crate::app::screenshot_mode::masked_string(button.title.clone()),
+                    ))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         cx.stop_propagation();
                         app.run_native_panel_action(

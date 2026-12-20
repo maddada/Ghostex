@@ -1,14 +1,15 @@
-//! Remote screen, the row at the bottom of Settings > Remote: its switch, then (only while it is
+//! Remote screen, the row at the bottom of Settings > Devices: its switch, then (only while it is
 //! on) whether this computer can capture its screen, file transfers, agent access and the devices
 //! that are always allowed. Also the Open screen row in a connected computer's dialog.
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
-//! The user picked a section inside Settings > Remote for Remote screen's controls (Q664, option A
+//! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
 //! of the controls page), with the rows as drawn there: Allow remote screen, Screen capture
 //! permission, File transfers, Allow agents to use this screen and the always allowed devices with
 //! Remove. The rows under the switch hide while it is off (the Settings dependent-row rule). A
-//! connected computer's dialog shows "Remote screen" with Open screen only while that computer has
-//! Remote screen on (Q665).
+//! connected computer's dialog shows "Remote screen" with Open screen while that computer has
+//! Remote screen on (Q665), and with Turn on while it is off there (Q1513, CDXC:RemoteScreen
+//! 2026-12-14 in app/remote_screen_state.rs).
 //! SEE-ALSO: apps/desktop/src/app/remote_screen_state.rs, server/src/remote_screen/endpoint.rs,
 //! packages/settings-catalog/src/pages/remote.rs (`remote_screen`).
 
@@ -31,7 +32,29 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) const ENABLED: &str = "remoteScreenEnabled";
 const FILE_TRANSFER: &str = "remoteScreenFileTransfer";
+const SOUND: &str = "remoteScreenSound";
 const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
+const QUALITY: &str = "remoteScreenQuality";
+
+/// The Picture while things move choices: the setting's value, the segment's label and what the
+/// row says it does (server/src/remote_screen/gate.rs `Quality`).
+const QUALITIES: [(&str, &str, &str); 3] = [
+    (
+        "sharp",
+        "Sharp",
+        "Text stays readable while you scroll: the picture changes up to 15 times a second while things move.",
+    ),
+    (
+        "balanced",
+        "Balanced",
+        "The picture changes up to 30 times a second while things move, and text mostly stays readable.",
+    ),
+    (
+        "smooth",
+        "Smooth",
+        "The picture changes up to 60 times a second while things move. Text can turn blocky on a slow connection.",
+    ),
+];
 
 /// What the page keeps about Remote screen on this computer.
 #[derive(Default)]
@@ -41,6 +64,8 @@ pub(crate) struct RemoteScreenView {
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
+    /// Open Screen Recording / Open Accessibility is asking macOS.
+    pub(super) asking: bool,
     /// Why the last Remove did not work.
     pub(super) error: Option<String>,
     /// Why the last Reset permission did not work.
@@ -48,14 +73,36 @@ pub(crate) struct RemoteScreenView {
 }
 
 impl RemoteTab {
-    /// A setting's switch, as the settings file has it (gxserver's default when unset: only File
-    /// transfers starts on, server/src/remote_screen/gate.rs).
+    /// A setting's switch, as the settings file has it (gxserver's default when unset: File
+    /// transfers and Sound start on, server/src/remote_screen/gate.rs).
     fn remote_screen_switch(&self, key: &str, cx: &gpui::App) -> bool {
         self.store
             .read(cx)
             .value(key)
             .as_bool()
-            .unwrap_or(key == FILE_TRANSFER)
+            .unwrap_or(matches!(key, FILE_TRANSFER | SOUND))
+    }
+
+    /// The Picture while things move choice, as an index into [`QUALITIES`] (Balanced when unset).
+    fn remote_screen_quality(&self, cx: &gpui::App) -> usize {
+        let store = self.store.read(cx);
+        let value = store.value(QUALITY);
+        let value = value.as_str().unwrap_or("balanced");
+        QUALITIES
+            .iter()
+            .position(|(key, _, _)| *key == value)
+            .unwrap_or(1)
+    }
+
+    fn set_remote_screen_quality(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((value, _, _)) = QUALITIES.get(index) else {
+            return;
+        };
+        let mut patch = serde_json::Map::new();
+        patch.insert(QUALITY.to_string(), json!(value));
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
     }
 
     fn set_remote_screen_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
@@ -84,8 +131,13 @@ impl RemoteTab {
                     this.remote_screen.status = Some(status);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
-                    if this.store.read(cx).request().preview_state.is_some()
-                        && this.open_fold == Some(super::RemoteFold::RemoteScreen)
+                    if this
+                        .store
+                        .read(cx)
+                        .request()
+                        .preview_state
+                        .as_deref()
+                        .is_some_and(|state| state.starts_with("remote-screen"))
                     {
                         this.scroll_to_folds_after_layout();
                     }
@@ -109,6 +161,25 @@ impl RemoteTab {
                 if let Err(error) = answer {
                     this.remote_screen.error = Some(error);
                 }
+                this.refresh_remote_screen(cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Has gxserver show macOS's prompt (which also lists GhostexScreen in that pane), then opens
+    /// the pane so the switch is right there.
+    fn ask_remote_screen_permission(&mut self, pane: &'static str, cx: &mut Context<Self>) {
+        self.remote_screen.asking = true;
+        cx.notify();
+        self.rpc(
+            "/api/remoteScreenAskPermissions",
+            json!({}),
+            TIMEOUT,
+            cx,
+            move |this, _answer, cx| {
+                this.remote_screen.asking = false;
+                cx.open_url(pane);
                 this.refresh_remote_screen(cx);
                 cx.notify();
             },
@@ -186,6 +257,16 @@ pub(super) fn remote_screen_rows(
         .render(&t.p)
     });
     rows.push(remote_row_with_card(capture_row(tab, t, cx), reset_card));
+    rows.push(quality_row(tab, t, cx));
+    rows.push(switch_row(
+        t,
+        "remote-screen-sound",
+        "Sound",
+        "Let viewers hear this computer. Nothing is captured until one turns sound on.",
+        tab.remote_screen_switch(SOUND, cx),
+        SOUND,
+        cx,
+    ));
     rows.push(switch_row(
         t,
         "remote-screen-file-transfer",
@@ -294,6 +375,40 @@ fn switch_row(
         .into_any_element()
 }
 
+/// Picture while things move: Sharp, Balanced or Smooth, with what the chosen one does under the
+/// title (CDXC:RemoteScreen 2026-12-18 in server/src/remote_screen/gate.rs).
+fn quality_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    let selected = tab.remote_screen_quality(cx);
+    let items: Vec<ModalSegmentedItem> = QUALITIES
+        .iter()
+        .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
+        .collect();
+    let picker = modal_segmented_control(
+        &t.p.modal,
+        "remote-screen-quality",
+        &items,
+        selected,
+        |tab: &mut RemoteTab, index, _window, cx| tab.set_remote_screen_quality(index, cx),
+        cx,
+    );
+    h_flex()
+        .id("remote-screen-quality-row")
+        .w_full()
+        .min_w_0()
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .gap(px(12.0))
+        .items_center()
+        .child(titled(
+            t,
+            "Picture while things move",
+            QUALITIES[selected].2.to_string(),
+        ))
+        .child(div().flex_shrink_0().w(px(260.0)).child(picker))
+        .into_any_element()
+}
+
 /// A row's title and line, with the muted value at its right end.
 fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
     v_flex()
@@ -358,11 +473,15 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             false,
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
-        "macos" => (
-            "macOS asks for Screen Recording and Accessibility, under System Settings > Privacy & Security.",
-            "Needs permission",
-            false,
-        ),
+        "macos" => match status.permissions {
+            Some(permissions) => return mac_permissions_row(tab, t, permissions, cx),
+            // An older gxserver can't check.
+            None => (
+                "macOS asks for Screen & System Audio Recording and Accessibility, under System Settings > Privacy & Security.",
+                "Needs permission",
+                false,
+            ),
+        },
         "windows" => ("The screen is captured directly.", "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
@@ -390,6 +509,78 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         })
         .into_any_element();
     remote_row(titled(t, TITLE, line.to_string()), Some(value))
+}
+
+/// System Settings' pane for each permission GhostexScreen needs.
+const SCREEN_RECORDING_PANE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+const ACCESSIBILITY_PANE: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// On a Mac: whether GhostexScreen may record the screen and use Accessibility, with a button to
+/// each pane that is still off (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).
+fn mac_permissions_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    const TITLE: &str = "Screen capture permission";
+    let Some(missing) = permissions.missing_words() else {
+        return remote_row(
+            titled(
+                t,
+                TITLE,
+                "Screen & System Audio Recording and Accessibility are on for GhostexScreen."
+                    .to_string(),
+            ),
+            Some(value_text(t, "Ready")),
+        );
+    };
+    let effect = if permissions.screen_recording {
+        "your other devices can see this Mac but not control it"
+    } else {
+        "your other devices can't see this Mac"
+    };
+    let line = format!(
+        "Turn on GhostexScreen under {missing} in System Settings > Privacy & Security. Until then {effect}."
+    );
+    let asking = tab.remote_screen.asking;
+    let button =
+        |id: &'static str, label: &'static str, pane: &'static str, cx: &mut Context<RemoteTab>| {
+            compact_button(
+                &t.p,
+                id,
+                label,
+                None,
+                Look::Filled,
+                24.0,
+                12.0,
+                None,
+                asking,
+                None,
+                move |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(pane, cx),
+                cx,
+            )
+        };
+    let mut value = h_flex().flex_shrink_0().items_center().gap(px(8.0));
+    if !permissions.screen_recording {
+        value = value.child(button(
+            "remote-screen-open-screen-recording",
+            "Open Screen Recording",
+            SCREEN_RECORDING_PANE,
+            cx,
+        ));
+    }
+    if !permissions.accessibility {
+        value = value.child(button(
+            "remote-screen-open-accessibility",
+            "Open Accessibility",
+            ACCESSIBILITY_PANE,
+            cx,
+        ));
+    }
+    remote_row(titled(t, TITLE, line), Some(value.into_any_element()))
 }
 
 /// The devices answered with Always allow, each with Remove.
@@ -467,8 +658,13 @@ fn approved_devices_row(
 
 /// The connected computers whose Open screen shows (`remoteMachineConnectStates`'s `remoteScreen`).
 pub(super) fn read_open_machines(message: &Value) -> std::collections::HashSet<String> {
+    read_machine_ids(message, "remoteScreen")
+}
+
+/// A list of machine ids in the app's `remoteMachineConnectStates` message.
+pub(super) fn read_machine_ids(message: &Value, key: &str) -> std::collections::HashSet<String> {
     message
-        .get("remoteScreen")
+        .get(key)
         .and_then(Value::as_array)
         .map(|ids| {
             ids.iter()
@@ -479,17 +675,20 @@ pub(super) fn read_open_machines(message: &Value) -> std::collections::HashSet<S
 }
 
 /// "Remote screen" with Open screen in a connected computer's dialog, while that computer has
-/// Remote screen on (Q665).
+/// Remote screen on (Q665), or with Turn on while it is off there and lets you turn it on from here
+/// (Q1513, CDXC:RemoteScreen 2026-12-14 in app/remote_screen_state.rs).
 pub(super) fn open_screen_panel(
     tab: &RemoteTab,
     t: &RemoteTokens,
     machine_id: &str,
+    name: &str,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
-    if !tab.remote_screen_machines.contains(machine_id)
-        || tab.connect_states.get(machine_id).map(String::as_str) != Some("connected")
-    {
+    if tab.connect_states.get(machine_id).map(String::as_str) != Some("connected") {
         return None;
+    }
+    if !tab.remote_screen_machines.contains(machine_id) {
+        return turn_on_panel(tab, t, machine_id, cx);
     }
     let open_id = machine_id.to_string();
     Some(
@@ -506,7 +705,10 @@ pub(super) fn open_screen_panel(
             .child(titled(
                 t,
                 "Remote screen",
-                "Opens this computer's screen in its own window.".to_string(),
+                crate::app::remote_screen_state::remote_screen_permission_hint(machine_id, name)
+                    .unwrap_or_else(|| {
+                        "Opens this computer's screen in its own window.".to_string()
+                    }),
             ))
             .child(compact_button(
                 &t.p,
@@ -522,6 +724,62 @@ pub(super) fn open_screen_panel(
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.post(
                         json!({ "type": "openRemoteScreen", "machineId": open_id }),
+                        cx,
+                    );
+                },
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// "Remote screen" with Turn on in a connected computer's dialog while it is off there.
+fn turn_on_panel(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    machine_id: &str,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
+    if !tab.remote_screen_off_machines.contains(machine_id) {
+        return None;
+    }
+    let turning_on = tab.remote_screen_turning_on.contains(machine_id);
+    let turn_on_id = machine_id.to_string();
+    Some(
+        h_flex()
+            .id("remote-machine-turn-on-screen")
+            .w_full()
+            .min_w_0()
+            .gap(px(12.0))
+            .p(px(12.0))
+            .items_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .border_1()
+            .border_color(hsla(t.edge(0.76)))
+            .child(titled(
+                t,
+                "Remote screen",
+                "Off on that computer. Turn it on to see and control its screen from here."
+                    .to_string(),
+            ))
+            .child(compact_button(
+                &t.p,
+                "remote-machine-turn-on-screen-button",
+                if turning_on {
+                    "Turning on…"
+                } else {
+                    "Turn on"
+                },
+                Some(settings_icon(ICON_DEVICE_DESKTOP, 14.0, t.p.foreground).into_any_element()),
+                Look::Filled,
+                28.0,
+                13.0,
+                None,
+                turning_on,
+                None,
+                move |tab: &mut RemoteTab, _window, cx| {
+                    tab.post(
+                        json!({ "type": "turnOnRemoteScreen", "machineId": turn_on_id }),
                         cx,
                     );
                 },

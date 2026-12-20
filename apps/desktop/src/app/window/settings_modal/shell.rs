@@ -32,6 +32,15 @@ const HEADING_HEIGHT: f32 = 20.0;
 /// `.settings-modal-body-layout { padding: 0 1rem 1rem; gap: 1rem }`.
 pub(crate) const BODY_PADDING: f32 = 16.0;
 
+/// Draws Settings > Devices: the app owns that page's state (the connection graph, its reports
+/// and the section tabs), so Settings asks the app for it on every frame the page shows.
+///
+/// CDXC:RemoteMachines 2026-12-14 DECISION: the user picked one home for computers and phones in
+/// Settings, named Devices (Live page "Remote: a better home for computers and phones", A), with
+/// the graph kept as its front page and the same tabs and layout the rail's Remote page had.
+/// Supersedes the 2026-12-13 rail page that Settings forwarded to.
+pub(crate) type DevicesPage = std::rc::Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
 pub(crate) struct SettingsModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) request: SettingsOpenRequest,
@@ -40,6 +49,8 @@ pub(crate) struct SettingsModalConfig {
     /// The dialogs and forms Settings had open when it last closed, as stored
     /// (`OPEN_FORMS_STORAGE_KEY`); `Null` when none.
     pub(crate) open_forms: Value,
+    /// Settings > Devices' page; `None` draws the Remote settings page itself (previews).
+    pub(crate) devices_page: Option<DevicesPage>,
 }
 
 pub(crate) struct GpuiSettingsModalWindow {
@@ -60,6 +71,12 @@ pub(crate) struct GpuiSettingsModalWindow {
     frame_save: Option<Task<()>>,
     /// The search result row's Install Collab while it waits or runs (search_hits.rs).
     pub(crate) collab_install: super::search_hits::CollabInstallState,
+    devices_page: Option<DevicesPage>,
+    /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
+    /// while the app that owns the Devices page is still being updated, so the page waits a frame.
+    devices_ready: bool,
+    /// The search words Devices' page last heard (`next_devices_search`).
+    devices_query: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -116,7 +133,14 @@ impl GpuiSettingsModalWindow {
                 if shell.search_input.read(cx).value().as_ref() != query.as_str() {
                     shell
                         .search_input
-                        .update(cx, |input, cx| input.set_value(query, window, cx));
+                        .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+                }
+                // The app draws Devices, so it shows the controls the new words match (or the
+                // overview again once the box is empty), whichever way the words changed.
+                let active = store.read(cx).active_tab();
+                let draws_devices = shell.draws_devices_page(active, cx);
+                if next_devices_search(&mut shell.devices_query, &query, draws_devices) {
+                    store.update(cx, |store, cx| store.forward_devices_search(cx));
                 }
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
@@ -139,8 +163,16 @@ impl GpuiSettingsModalWindow {
             open_forms_save: None,
             frame_save: None,
             collab_install: Default::default(),
+            devices_page: config.devices_page,
+            devices_ready: false,
+            devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
+        // Runs after the update that opened the window has finished, so the app is free again.
+        cx.defer_in(window, |shell, _window, cx| {
+            shell.devices_ready = true;
+            cx.notify();
+        });
         // However the window goes away, the forms it had open are kept for the next open, and
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
@@ -184,7 +216,7 @@ impl GpuiSettingsModalWindow {
     }
 
     fn ensure_tab_view(&mut self, tab: SettingsTabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.contains_key(&tab) {
+        if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
             return;
         }
         let view = settings_tab_view(tab, &self.store, window, cx);
@@ -256,6 +288,24 @@ impl GpuiSettingsModalWindow {
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
+        cx.notify();
+    }
+
+    /// Devices' page comes from the app, outside a preview (the demo and previews draw the Remote
+    /// settings page itself).
+    fn draws_devices_page(&self, tab: SettingsTabId, cx: &App) -> bool {
+        tab == SettingsTabId::Remote
+            && self.devices_page.is_some()
+            && self.store.read(cx).request().preview_state.is_none()
+    }
+
+    /// The app opened Devices' page on what was asked (`route_remote`): show it without asking
+    /// the app for its overview again.
+    pub(crate) fn show_devices(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        store.update(cx, |store, cx| {
+            store.show_tab_quietly(SettingsTabId::Remote, cx)
+        });
         cx.notify();
     }
 
@@ -537,7 +587,16 @@ impl Render for GpuiSettingsModalWindow {
                         .child(hits),
                 )
         });
-        let page = self.tabs.get(&active_tab).cloned();
+        let page = match self.devices_page.clone() {
+            Some(devices) if self.draws_devices_page(active_tab, cx) => {
+                self.devices_ready.then(|| devices(window, cx)).flatten()
+            }
+            _ => self
+                .tabs
+                .get(&active_tab)
+                .cloned()
+                .map(|view| view.into_any_element()),
+        };
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -619,5 +678,42 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
         self.tabs
             .values()
             .any(|view| super::tabs::settings_tab_holds_unsaved_input(view, cx))
+    }
+}
+
+/// Whether Devices' page must hear the search words `query`, remembering them in `last`.
+///
+/// CDXC:Settings 2026-12-15 WHY: Escape, the clear button and a letter typed outside the field
+/// change the search with `set_value`, which sends no change event, so forwarding from the
+/// field's event left Devices on its old words: a search cleared that way and typed again stayed
+/// on the Overview tab. Forwarding follows the store's query instead; words that only came along
+/// with a page switch (which carries them itself) are remembered without being sent again.
+fn next_devices_search(last: &mut String, query: &str, draws_devices: bool) -> bool {
+    if last == query {
+        return false;
+    }
+    *last = query.to_string();
+    draws_devices
+}
+
+#[cfg(test)]
+mod devices_search_tests {
+    use super::next_devices_search;
+
+    #[test]
+    fn every_change_of_words_reaches_devices() {
+        let mut last = String::new();
+        assert!(next_devices_search(&mut last, "Devices", true));
+        assert!(!next_devices_search(&mut last, "Devices", true));
+        assert!(next_devices_search(&mut last, "", true));
+        assert!(next_devices_search(&mut last, "Devices", true));
+    }
+
+    #[test]
+    fn words_typed_on_another_page_are_not_sent_on_switch() {
+        let mut last = String::new();
+        assert!(!next_devices_search(&mut last, "tail", false));
+        assert!(!next_devices_search(&mut last, "tail", true));
+        assert!(next_devices_search(&mut last, "", true));
     }
 }

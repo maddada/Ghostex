@@ -23,8 +23,7 @@ const GUIDE: &str = include_str!("ghostex_app_guide.md");
 
 const USAGE: &str = "Usage: ghostex app <command>
 
-Ghostex Apps (Beta): HTML apps the user keeps, opened like a Live page and
-installable as their own app.
+Ghostex Apps (Beta): HTML apps the user keeps, opened like a Live page.
 
   ghostex app show <app.html> [--title <name>] [--json]
                      Publish the app, or its next version when the same file

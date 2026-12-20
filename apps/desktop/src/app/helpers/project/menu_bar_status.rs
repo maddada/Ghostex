@@ -12,7 +12,7 @@ pub(crate) fn gpui_menu_bar_status_native_project_owner(
     project: &GpuiStatusIndicatorProjectState,
 ) -> Option<GpuiMenuBarStatusNativeProjectOwner> {
     let project_id = std::ffi::CString::new(project.project_id.as_str()).ok()?;
-    let title = std::ffi::CString::new(project.title.as_str()).ok()?;
+    let title = std::ffi::CString::new(status_indicator_shown_title(&project.title)).ok()?;
     let sessions = project
         .sessions
         .iter()
@@ -35,7 +35,7 @@ pub(crate) fn gpui_menu_bar_status_native_session_owner(
     session: &GpuiStatusIndicatorSessionState,
 ) -> Option<GpuiMenuBarStatusNativeSessionOwner> {
     let session_id = std::ffi::CString::new(session.session_id.as_str()).ok()?;
-    let title = std::ffi::CString::new(session.title.as_str()).ok()?;
+    let title = std::ffi::CString::new(status_indicator_shown_title(&session.title)).ok()?;
     let last_active_at = session
         .last_active_at
         .as_ref()

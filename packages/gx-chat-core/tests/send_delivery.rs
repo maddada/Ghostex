@@ -495,7 +495,7 @@ fn the_row_drawn_at_enter_is_the_row_the_core_draws() {
             agent: Some("claude"),
             working,
             on_its_way: false,
-            sessions: &[],
+            sessions: std::sync::Arc::new(Vec::new()),
         };
         let state = sent_row_state(&row, host.now_ms as i64);
         let at_enter = match sent_row(&state, &context).expect("a row") {

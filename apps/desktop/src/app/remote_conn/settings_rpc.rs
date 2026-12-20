@@ -1,4 +1,4 @@
-//! Settings > Agents (its CLIs and session resume hooks), Settings > Integrations, Settings > Accounts, Settings > Dictation and Settings > Extensions with a remote machine
+//! Settings > Agents (its CLIs and session resume hooks), Settings > Coordinators, Settings > Autopilot, Settings > Permissions, Settings > Secrets (read only), Settings > Integrations, Settings > Accounts, Settings > Dictation, Settings > Voice Agent and Settings > Extensions with a remote machine
 //! picked: their gxserver calls go to that machine's gxserver through its tunnel instead of this
 //! computer's.
 //!
@@ -31,6 +31,10 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         // Hub, GBots, CLIProxyAPI); its gxserver lets only the owner's apps flip them
         // (server/src/machine_extensions.rs).
         "/api/machineExtensions" => &["action", "id", "on"],
+        // Settings › Accounts' Set up a hub with that machine picked (tabs/accounts/hub_setup.rs):
+        // that computer sets up or takes over its own CLIProxyAPI hub
+        // (server/src/accounts/hub/setup/), which only the owner's apps may ask for.
+        "/api/cliproxyHubSetup" => &["action", "label", "listen", "connectHere"],
         // The Memory group in Settings › Agents with that machine picked (tabs/agents/memory.rs):
         // that computer's Claude and Codex memory settings (server/src/agent_memory.rs).
         "/api/agentMemory" => &["action", "agent", "on"],
@@ -38,10 +42,33 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         "/api/readAgentHookStatus" | "/api/installAgentHooks" | "/api/uninstallAgentHooks" => {
             &["agentIds"]
         }
+        // Settings › Secrets with another computer picked: its 1Password accounts' names and
+        // whether each is signed in, never a value (server/src/secret_providers/api.rs). Adding,
+        // removing and checking stay on that computer.
+        "/api/readSecretProviders" => &[],
+        // Settings › Permissions with another computer picked (server/src/server/machine_settings.rs):
+        // a patch of its Permissions keys, which that gxserver checks as every API write.
+        "/api/machineSettings" => &["op", "patch"],
         // Settings › Dictation with a remote machine picked: that computer's Dictate engine, old
         // models and clean-up (server/src/voice_agent/speech/http.rs). Keys never cross.
         "/api/readDictateSettings" | "/api/deleteOldSpeechModels" => &[],
         "/api/setDictateSettings" => &["patch"],
+        // Settings › Voice Agent or Dictation with a remote machine picked: that computer's voice
+        // agent settings, its key (pasted once, sealed there; GitHub #1740) and its memory.
+        "/api/readVoiceAgent" | "/api/forgetVoiceAgentMemory" => &[],
+        "/api/setVoiceAgentKey" => &["provider", "apiKey", "chatgptSignIn"],
+        "/api/setVoiceAgentSettings" => &[
+            "selectedProvider",
+            "provider",
+            "voice",
+            "speed",
+            "callMode",
+            "waitForReply",
+            "language",
+            "turnWordsLanguage",
+            "turnWords",
+            "readOut",
+        ],
         // Settings › Accounts with a remote machine picked: that computer's saved accounts, their
         // sign-ins and settings (tabs/accounts/client.rs). Usage-only sign-ins stay local.
         "/api/agentAccounts" => &[
@@ -134,8 +161,132 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "localCallback",
 ];
 
+/// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's
+/// coordinator setup (server/src/coordinators/settings.rs) and its Thread models pickers
+/// (server/src/server/coordinator_work_menu.rs). `flowPage` stays local: it writes a file there.
+fn coordinator_remote_params(path: &str, params: &Map<String, Value>) -> Option<Value> {
+    let keys: &[&str] = match path {
+        "/api/readCoordinatorSettings" => &[],
+        // Copy from <main> (server/src/coordinators/copy_from.rs): the other computer's copyable
+        // setup rides in `source`, bounded by the overall size check.
+        "/api/copyCoordinatorSettings" => &["op", "source"],
+        "/api/setCoordinatorSettings" => {
+            &["work", "lowUsage", "otherAgent", "weeklyCap", "computer"]
+        }
+        "/api/coordinatorWorkMenu" => &[
+            "op",
+            "kind",
+            "tab",
+            "query",
+            "legacyOpen",
+            "favorites",
+            "key",
+            "effort",
+            "trait",
+        ],
+        _ => return None,
+    };
+    let short = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|text| text.chars().count() <= 200)
+    };
+    let small_object = |value: &Value| {
+        value.as_object().is_some_and(|object| {
+            object.len() <= 8 && object.values().all(|v| short(v) || v.is_boolean())
+        })
+    };
+    let mut shaped = Map::new();
+    for (key, value) in params {
+        if !keys.contains(&key.as_str()) {
+            continue;
+        }
+        let allowed = match key.as_str() {
+            "work" | "computer" | "trait" => small_object(value),
+            "source" => value.is_object(),
+            "weeklyCap" => value.is_null() || value.is_number(),
+            "legacyOpen" => value.is_boolean(),
+            "tab" => value.is_null() || short(value),
+            "favorites" => value
+                .as_array()
+                .is_some_and(|items| items.len() <= 200 && items.iter().all(short)),
+            _ => short(value),
+        };
+        if !allowed {
+            return None;
+        }
+        shaped.insert(key.clone(), value.clone());
+    }
+    Some(Value::Object(shaped))
+}
+
+/// Settings › Autopilot with another computer picked (tabs/autopilot.rs): that computer's
+/// Autopilot (server/src/server/autopilot_http.rs). Only the page's own operations cross; `decide`
+/// and the approval card's operations stay on the computer that shows the card.
+fn autopilot_remote_params(params: &Map<String, Value>) -> Option<Value> {
+    const OPS: &[&str] = &[
+        "read",
+        "set",
+        "setProject",
+        "setSession",
+        "supervisorMenu",
+        "supervisorPick",
+    ];
+    if !params
+        .get("op")
+        .and_then(Value::as_str)
+        .is_some_and(|op| OPS.contains(&op))
+    {
+        return None;
+    }
+    let short = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|text| text.chars().count() <= 200)
+    };
+    let mut shaped = Map::new();
+    for (key, value) in params {
+        let allowed = match key.as_str() {
+            "op" | "projectId" | "sessionId" | "slot" | "query" | "key" | "effort" => short(value),
+            "tab" => value.is_null() || short(value),
+            "limit" => value.is_number(),
+            "on" | "legacyOpen" | "automatic" => value.is_boolean(),
+            "patch" | "trait" => value.is_object(),
+            "favorites" => value
+                .as_array()
+                .is_some_and(|items| items.len() <= 200 && items.iter().all(short)),
+            _ => continue,
+        };
+        if !allowed {
+            return None;
+        }
+        shaped.insert(key.clone(), value.clone());
+    }
+    Some(Value::Object(shaped))
+}
+
 /// The params as they cross to the machine, or `None` when the path or a value is not allowed.
 pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value> {
+    if path == "/api/autopilot" {
+        let params = params.as_object()?;
+        if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {
+            return None;
+        }
+        return autopilot_remote_params(params);
+    }
+    if matches!(
+        path,
+        "/api/readCoordinatorSettings"
+            | "/api/setCoordinatorSettings"
+            | "/api/coordinatorWorkMenu"
+            | "/api/copyCoordinatorSettings"
+    ) {
+        let params = params.as_object()?;
+        if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {
+            return None;
+        }
+        return coordinator_remote_params(path, params);
+    }
     let keys = allowed_keys(path)?;
     let params = params.as_object()?;
     if Value::Object(params.clone()).to_string().len() > GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES {
@@ -171,6 +322,9 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                         "input" | "url" | "clientKey" | "managementKey" | "state"
                     ) {
                     2048
+                } else if path == "/api/setVoiceAgentKey" && key == "apiKey" {
+                    // gxserver's own bound (voice_agent/http.rs); a ChatGPT token is ~1,700.
+                    8192
                 } else {
                     200
                 };
@@ -180,12 +334,19 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                 matches!(key.as_str(), "fresh" | "includeDesktopControl")
                     || (matches!(path, "/api/machineExtensions" | "/api/agentMemory")
                         && key == "on")
+                    || (path == "/api/cliproxyHubSetup" && key == "connectHere")
                     || (accounts && ACCOUNT_SWITCHES.contains(&key.as_str()))
+                    || (path == "/api/setVoiceAgentKey" && key == "chatgptSignIn")
+                    || (path == "/api/setVoiceAgentSettings" && key == "waitForReply")
             }
             // Dictate's settings patch; gxserver checks every field and the overall size above
             // keeps it bounded.
+            // The voice agent's speed.
+            Value::Number(_) => path == "/api/setVoiceAgentSettings" && key == "speed",
             Value::Object(_) => {
-                (path == "/api/setDictateSettings" && key == "patch")
+                (path == "/api/machineSettings" && key == "patch")
+                    || (path == "/api/setDictateSettings" && key == "patch")
+                    || (path == "/api/setVoiceAgentSettings" && key == "readOut")
                     || (accounts && key == "policy")
             }
             // The hook calls' agent ids, each one a short id.
@@ -195,6 +356,11 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                     && items
                         .iter()
                         .all(|item| item.as_str().is_some_and(|id| id.chars().count() <= 64)))
+                    // A language's turn words (gxserver checks 1 to 8, each up to 40 characters).
+                    || (path == "/api/setVoiceAgentSettings"
+                        && key == "turnWords"
+                        && items.len() <= 8
+                        && items.iter().all(|item| item.as_str().is_some_and(|word| word.chars().count() <= 40)))
                     // The Codex sessions a sign-in sleeps first: each `{projectId, sessionId}`.
                     || (accounts
                         && key == "sleepSessions"
@@ -248,7 +414,7 @@ pub(crate) fn settings_remote_answer(
     // A gxserver from before the endpoint does not know the path.
     if status_code == 404 {
         return Err(format!(
-            "{name} runs an older Ghostex that can't do this yet. Update Ghostex on {name} (Settings > Remote), then try again."
+            "{name} runs an older Ghostex that can't do this yet. Update Ghostex on {name} (Settings > Devices), then try again."
         ));
     }
     Err(gpui_gxserver_rejection_message(body)
@@ -266,7 +432,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let refused = match gpui_normalize_remote_machine_id(&machine_id) {
-            None => Err("That machine is not in Settings > Remote.".to_string()),
+            None => Err("That machine is not in Settings > Devices.".to_string()),
             Some(machine_id) => {
                 let name = machine_name(&machine_id);
                 match (
@@ -275,7 +441,7 @@ impl GhostexGpuiApp {
                 ) {
                     (None, _) => Err(format!("Ghostex can't send that request to {name}.")),
                     (_, None) => Err(format!(
-                        "{name} is not connected. Connect to it in Settings > Remote first."
+                        "{name} is not connected. Connect to it in Settings > Devices first."
                     )),
                     (Some(params), Some(target)) => Ok((name, params, target)),
                 }
@@ -318,7 +484,7 @@ impl GhostexGpuiApp {
                             settings_remote_answer(&name, status_code, &body)
                         }
                         Err(_) => Err(format!(
-                            "{name} did not answer. Check that it is still connected in Settings > Remote."
+                            "{name} did not answer. Check that it is still connected in Settings > Devices."
                         )),
                     }
                 })
@@ -393,8 +559,20 @@ mod tests {
             Some(json!({}))
         );
         assert_eq!(
-            settings_remote_params("/api/setVoiceAgentKey", &json!({ "apiKey": "x" })),
-            None
+            settings_remote_params(
+                "/api/setVoiceAgentKey",
+                &json!({ "provider": "openai", "apiKey": "sk-x", "extra": "y" })
+            ),
+            Some(json!({ "provider": "openai", "apiKey": "sk-x" }))
+        );
+        assert_eq!(
+            settings_remote_params(
+                "/api/setVoiceAgentSettings",
+                &json!({ "selectedProvider": "openai", "speed": 1.2, "readOut": { "code": "omit" }, "x": 1 })
+            ),
+            Some(
+                json!({ "selectedProvider": "openai", "speed": 1.2, "readOut": { "code": "omit" } })
+            )
         );
     }
 

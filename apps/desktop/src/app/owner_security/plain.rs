@@ -105,7 +105,7 @@ pub(crate) fn this_computer_requires_presence() -> bool {
 /// lower-case (CDXC:Security 2026-11-17 at `super::machine_and_host`).
 pub(crate) fn presence_reason(summary: &str) -> String {
     let mut reason = summary.trim().trim_end_matches('.').to_string();
-    for marker in [" (Ghostex server ", " (key words: "] {
+    for marker in [" (Ghostex server ", " (key words: ", " (PIN: "] {
         while let Some(start) = reason.find(marker) {
             let end = reason[start..]
                 .find(')')
@@ -131,7 +131,7 @@ pub(crate) fn prompt_reason(transport: &Transport, request: &ApprovalRequest) ->
 }
 
 /// What the presence prompt and the cards call the computer `transport` reaches: "this Mac" (or
-/// "this PC", "this computer") here, else the name it has in Settings > Remote.
+/// "this PC", "this computer") here, else the name it has in Settings > Devices.
 pub(crate) fn transport_place(transport: &Transport) -> String {
     match transport {
         Transport::Local => crate::app::window::native_modal_kit::this_computer_place().to_string(),
@@ -181,7 +181,9 @@ pub(crate) fn opens_door(action: &ghostex_gx_protocol::approval::SensitiveAction
     use ghostex_gx_protocol::approval::SensitiveAction;
     matches!(
         action,
-        SensitiveAction::PairingApproveDevice
+        SensitiveAction::InstallExecutor
+            | SensitiveAction::UseLocalExecutor
+            | SensitiveAction::PairingApproveDevice
             | SensitiveAction::PairingShowCode
             | SensitiveAction::AddApproverKey
     )

@@ -49,7 +49,7 @@ pub(super) async fn handle_peer_http_request(
             return Ok(refuse(
                 StatusCode::FORBIDDEN,
                 "agentAccessOff",
-                format!("{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."),
+                format!("{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."),
             ));
         }
         None => {

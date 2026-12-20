@@ -28,7 +28,8 @@ impl Start {
         }
         self.log
             .notice(&format!("Closing running {} {action}.", self.app_name));
-        if include_bundle_id && self.is_darwin {
+        // Quit by bundle id only while no other copy of the app (a smoke or test copy in another folder) shares it: Launch Services may pick that copy instead.
+        if include_bundle_id && self.is_darwin && self.only_bundle_with_bundle_id(bundle_path) {
             let _ = util::output(Command::new("osascript").args([
                 "-e",
                 &format!("tell application id \"{}\" to quit", self.bundle_id),
@@ -78,7 +79,7 @@ impl Start {
 
     fn running_bundle_pids(&self, bundle_path: &Path, include_bundle_id: bool) -> Vec<String> {
         let mut pids = if include_bundle_id {
-            self.pids_by_bundle_id()
+            self.pids_by_bundle_id_inside(bundle_path)
         } else {
             Vec::new()
         };
@@ -115,9 +116,39 @@ impl Start {
         pid_values(&info)
     }
 
+    /// CDXC:Build 2026-12-18 WHY: an install closes the copy it replaces, never another copy of the app the user or a smoke test runs from a different folder with the same bundle id (the 13.7.0 Windows smoke lost its portable copy to an install). Bundle-id matches count only when the process's executable lives inside the bundle.
+    pub fn pids_by_bundle_id_inside(&self, bundle_path: &Path) -> Vec<String> {
+        self.bundle_id_pids_split(bundle_path).0
+    }
+
+    fn only_bundle_with_bundle_id(&self, bundle_path: &Path) -> bool {
+        self.bundle_id_pids_split(bundle_path).1 == 0
+    }
+
+    /// The bundle-id pids inside `bundle_path`, and how many others share the id, from one snapshot.
+    fn bundle_id_pids_split(&self, bundle_path: &Path) -> (Vec<String>, usize) {
+        let pids = self.pids_by_bundle_id();
+        if pids.is_empty() {
+            return (pids, 0);
+        }
+        let inside = format!("{}{MAIN_SEPARATOR}", bundle_path.display());
+        let executables = macos_pid_executables(&pids);
+        let total = pids.len();
+        let ours: Vec<String> = pids
+            .into_iter()
+            .filter(|pid| {
+                executables
+                    .iter()
+                    .any(|(found, path)| found == pid && path.starts_with(&inside))
+            })
+            .collect();
+        let others = total - ours.len();
+        (ours, others)
+    }
+
     pub fn pids_by_bundle_path(&self, bundle_path: &Path) -> Vec<String> {
         if self.targets_windows {
-            return self.windows_app_pids();
+            return self.windows_app_pids(bundle_path);
         }
         let Some(listing) =
             util::stdout_if_ok(Command::new("ps").args(["-axo", "pid=,args=", "-ww"]))
@@ -197,6 +228,22 @@ impl Start {
             }
         }
     }
+}
+
+/// `(pid, executable path)` for each live pid, from one `ps` call (macOS `comm` is the full executable path).
+fn macos_pid_executables(pids: &[String]) -> Vec<(String, String)> {
+    let Some(listing) =
+        util::stdout_if_ok(Command::new("ps").args(["-o", "pid=,comm=", "-p", &pids.join(",")]))
+    else {
+        return Vec::new();
+    };
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, path) = line.trim_start().split_once(char::is_whitespace)?;
+            Some((pid.to_string(), path.trim().to_string()))
+        })
+        .collect()
 }
 
 fn runs_executable(command_line: &str, executable: &Path) -> bool {

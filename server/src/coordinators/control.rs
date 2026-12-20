@@ -136,12 +136,21 @@ pub(crate) struct Draft {
     pub instructions: String,
     pub memory: Vec<String>,
     pub first_request: String,
+    /// Generic event-triggered Standing Rules (`generic-model = triggered-rules`, W181). Stored
+    /// in `coordinatorStandingRules/v1/<pid>/<sid>`, never inside `row["config"]`, and never
+    /// copied into shared profiles. `None` when omitted by an older client or partial draft, in
+    /// which case stored rules remain untouched (W218 review M2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
 }
 impl Draft {
     fn parse(v: &Value) -> Result<Self> {
-        let d: Self = serde_json::from_value(v.clone())
+        let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
+        if let Some(rules) = d.standing_rules.take() {
+            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+        }
         if d.goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS
             || d.instructions.chars().count() > COORDINATOR_INSTRUCTIONS_MAX_CHARS
             || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES
@@ -172,21 +181,41 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
         instructions: c.instructions,
         memory: c.memory.into_iter().map(|n| n.text).collect(),
         first_request: row["firstRequest"].as_str().unwrap_or_default().into(),
+        standing_rules: Some(super::standing_rules::read_standing_rules(db, k)),
     })
 }
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
     Draft::parse(v)
 }
 pub(super) fn save(db: &Connection, k: &SessionKey, d: &Draft) -> Result<()> {
+    let _ = save_with_stale_tags(db, k, d, false)?;
+    Ok(())
+}
+fn save_with_stale_tags(
+    db: &Connection,
+    k: &SessionKey,
+    d: &Draft,
+    from_proposal: bool,
+) -> Result<Vec<String>> {
     let mut c = read_coordinator(db, &k.0, &k.1)?.ok_or_else(|| bad("Coordinator not found."))?;
     let update = json!({"goal":d.goal,"instructions":d.instructions,"memory":d.memory});
     super::endpoint::apply_update(&mut c, update.as_object().unwrap())?;
     write_coordinator(db, &c)?;
+    let stale_tags = if let Some(rules) = &d.standing_rules {
+        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?.1
+    } else {
+        Vec::new()
+    };
     write_metadata(
         db,
         &storage(k),
-        &json!({"config":d.config,"firstRequest":d.first_request,"nonce":uuid::Uuid::new_v4().to_string()}),
-    )
+        &json!({
+            "config": d.config,
+            "firstRequest": d.first_request,
+            "nonce": uuid::Uuid::new_v4().to_string(),
+        }),
+    )?;
+    Ok(stale_tags)
 }
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
     let row = read_metadata(db, &storage(from))?;
@@ -254,7 +283,13 @@ pub(crate) fn handle(
     );
     let op = text(params, "op");
     let agent = caller == Some((k.0.as_str(), k.1.as_str())) && !k.1.is_empty();
-    if !own && !(agent && matches!(op, "show" | "resolve" | "propose")) {
+    if !own
+        && !(agent
+            && matches!(
+                op,
+                "show" | "resolve" | "propose" | "ruleList" | "ruleAdd" | "ruleRemove"
+            ))
+    {
         return Err(bad(
             "Only the user can apply changes. A coordinator can propose edits to its own panel.",
         ));
@@ -324,6 +359,43 @@ pub(crate) fn handle(
                 return resolve(&current.config, &machines, &rev, params);
             }
             "show" | "read" => {}
+            "ruleList" => {
+                return Ok(json!({
+                    "rules": super::standing_rules::read_standing_rules(db, &k),
+                    "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
+                }));
+            }
+            "ruleAdd" if !k.1.is_empty() => {
+                let when = super::standing_rules::RuleTrigger::parse(text(params, "when"))?;
+                let rule_text = text(params, "text");
+                let (rule, needs_confirm) =
+                    super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?;
+                return Ok(json!({
+                    "rule": rule,
+                    "needsConfirm": needs_confirm,
+                    "active": !needs_confirm,
+                }));
+            }
+            "ruleRemove" if !k.1.is_empty() => {
+                let selector = text(params, "id");
+                let removed = super::standing_rules::remove_standing_rule(db, &k, selector, own)?;
+                return Ok(json!({
+                    "removed": removed,
+                }));
+            }
+            "ruleSave" if own && !k.1.is_empty() => {
+                let raw = params
+                    .get("rules")
+                    .ok_or_else(|| bad("Missing rules list."))?;
+                let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
+                let (saved, stale_tags) =
+                    super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?;
+                return Ok(json!({
+                    "rules": saved,
+                    "saved": true,
+                    "_staleConfirmTags": stale_tags,
+                }));
+            }
             "preview" if own => {
                 let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
                 let mut custom =
@@ -372,6 +444,11 @@ pub(crate) fn handle(
                         .and_then(Value::as_object)
                         .ok_or_else(|| bad("Supply a JSON object of changed fields."))?;
                     for (key, v) in patch {
+                        if key == "standingRules" {
+                            return Err(bad(
+                                "Use `ghostex coordinator rule add` to propose a standing rule so the user gets a 1-click confirmation card.",
+                            ));
+                        }
                         if key == "config" {
                             let map = v
                                 .as_object()
@@ -389,13 +466,16 @@ pub(crate) fn handle(
                 } else {
                     return Err(bad("Review required."));
                 }
-                let next = Draft::parse(&value)?;
+                let mut next = Draft::parse(&value)?;
                 if next.first_request != current.first_request {
                     return Err(bad("The opening message has already been sent."));
                 }
                 if op == "propose" {
                     if pending["revision"] == rev {
                         return Err(bad("A change already awaits review in the control panel."));
+                    }
+                    if let Some(rules) = next.standing_rules.as_mut() {
+                        super::standing_rules::sanitize_agent_proposed_rules(db, &k, rules);
                     }
                     let id = uuid::Uuid::new_v4().to_string();
                     write_metadata(
@@ -410,12 +490,13 @@ pub(crate) fn handle(
                 if pending["id"].is_string() && pending["revision"] != rev {
                     return Err(bad("Dismiss the outdated proposal first."));
                 }
-                if text(params, "proposalId") != pending["id"].as_str().unwrap_or_default() {
+                let proposal_id = text(params, "proposalId");
+                if proposal_id != pending["id"].as_str().unwrap_or_default() {
                     return Err(bad("The pending edit changed. Refresh the panel."));
                 }
-                save(db, &k, &next)?;
+                let stale_tags = save_with_stale_tags(db, &k, &next, !proposal_id.is_empty())?;
                 write_metadata(db, &pending_key, &json!({}))?;
-                return Ok(json!({"saved":true}));
+                return Ok(json!({"saved": true, "_staleConfirmTags": stale_tags}));
             }
             "dismiss" if own && !k.1.is_empty() => {
                 check()?;
@@ -427,19 +508,128 @@ pub(crate) fn handle(
             }
             _ => return Err(bad("Unknown or unavailable control panel action.")),
         }
-        let mut response = json!({"draft":current,"revision":rev,"computers":machines,"shared":shared,"pending":pending,"agents":super::settings::lineup_view(&agents)});
+        let mut response = json!({
+            "draft": current,
+            "revision": rev,
+            "computers": machines,
+            "shared": shared,
+            "pending": pending,
+            "agents": super::settings::lineup_view(&agents),
+            "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
+        });
         if own {
             response["profiles"] = profiles;
             response["defaults"] = defaults;
         }
         Ok(response)
     };
-    if matches!(op, "read" | "show" | "resolve" | "preview" | "validate") {
-        run(db)
+    // Before the read, so the revision it returns already counts the new card's tag.
+    if matches!(op, "read" | "show" | "ruleList") {
+        post_missing_confirm_cards(state, db, repo, &k);
+    }
+    let mut answer = if matches!(
+        op,
+        "read" | "show" | "resolve" | "preview" | "validate" | "ruleList"
+    ) {
+        run(db)?
     } else {
-        in_write_transaction(db, run)
+        in_write_transaction(db, run)?
+    };
+    // Post-transaction Inbox/chat 1-click confirmation card management (`smart-confirm`, W181).
+    if op == "ruleAdd" && answer["needsConfirm"] == true {
+        let rule_id = text_of(&answer["rule"]["id"]);
+        match post_confirm_card(state, db, repo, &k, &rule_id) {
+            Ok(tag) => {
+                answer["confirmTag"] = json!(tag);
+                answer["rule"]["confirmTag"] = json!(tag);
+                answer["message"] = json!(
+                    "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
+                );
+            }
+            Err(error) => {
+                answer["confirmError"] = json!(error.message);
+                answer["message"] = json!(
+                    "Rule saved as pending, but its confirmation card could not be posted. Add the same rule again to retry."
+                );
+            }
+        }
+    } else if op == "ruleRemove" {
+        if let Some(tag) = answer["removed"]["confirmTag"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            let _ = crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+        }
+    } else if let Some(obj) = answer.as_object_mut() {
+        if let Some(stale) = obj.remove("_staleConfirmTags") {
+            for tag in stale
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let _ =
+                    crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            }
+        }
+    }
+    Ok(answer)
+}
+fn text_of(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+/// Posts the "Save standing rule?" card of a pending rule and records its tag on the rule, or
+/// returns the tag of the card it already has.
+fn post_confirm_card(
+    state: &AppState,
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+    rule_id: &str,
+) -> Result<String> {
+    // Two requests at once must not post two cards for one rule.
+    static POSTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _posting = POSTING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rule = super::standing_rules::read_standing_rules(db, k)
+        .into_iter()
+        .find(|rule| !rule.confirmed && rule.id == rule_id)
+        .ok_or_else(|| bad("This standing rule no longer waits for confirmation."))?;
+    if !rule.confirm_tag.is_empty() {
+        return Ok(rule.confirm_tag);
+    }
+    let tag = crate::session_needs_you::add_ghostex_question_item(
+        state,
+        db,
+        repo,
+        &k.0,
+        &k.1,
+        "Save standing rule?",
+        &super::standing_rules::confirm_card_detail(&rule),
+        &["Confirm rule", "Reject"],
+        "Confirm rule",
+    )?;
+    super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
+    Ok(tag)
+}
+
+/// Posts the card of every pending rule that has none: one refused by 13.7.0 and older (#1884),
+/// or carried onto a restored coordinator. A failure leaves the rule as it is for the next read.
+fn post_missing_confirm_cards(
+    state: &AppState,
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+) {
+    for rule in super::standing_rules::read_standing_rules(db, k) {
+        if !rule.confirmed && rule.confirm_tag.is_empty() {
+            let _ = post_confirm_card(state, db, repo, k, &rule.id);
+        }
     }
 }
+
 fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> Result<Value> {
     let case = text(p, "rule");
     let inherited = c.rules.is_empty() && case.is_empty();

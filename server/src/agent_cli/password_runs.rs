@@ -72,13 +72,14 @@ fn joined(names: &[String]) -> String {
     }
 }
 
-/// The terminal's title for `agent_ids`: "Update Claude and Codex".
+/// The terminal's title for `agent_ids`: "Update Claude and Codex (password needed)", so the
+/// terminal that waits for sudo is easy to tell apart in the sidebar.
 pub(crate) fn title(agent_ids: &[String]) -> String {
     let names: Vec<String> = agent_ids
         .iter()
         .map(|id| definition(id).map_or_else(|_| id.clone(), name))
         .collect();
-    format!("Update {}", joined(&names))
+    format!("Update {} (password needed)", joined(&names))
 }
 
 /// The terminal of an unfinished run that updates every one of `agent_ids`, so a second click

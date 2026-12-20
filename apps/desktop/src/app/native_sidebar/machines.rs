@@ -153,6 +153,11 @@ impl GhostexGpuiApp {
             text.push_str(&format!(": {message}"));
         }
         if machine.id != ghostex_gx_core::LOCAL_MACHINE_ID
+            && self.remote_screen_open_available(&machine.id)
+        {
+            text.push_str(" · screen available");
+        }
+        if machine.id != ghostex_gx_core::LOCAL_MACHINE_ID
             && let Some(update) = self.remote_app_update_tab_badge(&machine.id)
         {
             text.push_str(&format!(" · {}", update.tooltip));
@@ -177,6 +182,11 @@ impl GhostexGpuiApp {
         let menu_owner = owner.clone();
         let tab_menu = (!local).then(|| self.native_machine_tab_menu(&id));
         let selected = snapshot.selected_machine_id == id;
+        // The connected computer you are on opens its card on a click (`native_machine_card_menu`).
+        let card =
+            (selected && !local && machine.state == ghostex_gx_core::MACHINE_STATE_CONNECTED)
+                .then(|| self.native_machine_card_menu(machine));
+        let card_owner = owner.clone();
         let reconnects = !local
             && machine.state != ghostex_gx_core::MACHINE_STATE_CONNECTED
             && !ghostex_gx_core::machine_state_is_busy(&machine.state);
@@ -276,16 +286,34 @@ impl GhostexGpuiApp {
             )
             // A click picks the computer; one that is not connected (and not already trying) is
             // asked to connect too, as a click on the old tab's icon did.
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.dispatch_native_sidebar_ui(
-                    json!({"type": "selectMachine", "machineId": id}),
-                    cx,
-                );
-                if reconnects {
-                    app.remote_reconnect_from_sidebar(&reconnect, cx);
-                }
-            }))
+            .on_click(
+                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(items) = &card {
+                        Self::show_native_sidebar_menu_hung(
+                            items,
+                            card_owner.get(),
+                            None,
+                            Some((
+                                format!("machine-card:{id}"),
+                                super::menus::press_position(event),
+                            )),
+                            event.position(),
+                            scale,
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    app.dispatch_native_sidebar_ui(
+                        json!({"type": "selectMachine", "machineId": id}),
+                        cx,
+                    );
+                    if reconnects {
+                        app.remote_reconnect_from_sidebar(&reconnect, cx);
+                    }
+                }),
+            )
             .when_some(tab_menu, |tile, items| {
                 tile.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();
@@ -447,6 +475,65 @@ impl GhostexGpuiApp {
     /// A remote machine tab's right-click menu, which the Unified filter dropdown's machine rows open
     /// too. This computer's tab has none.
     pub(crate) fn native_machine_tab_menu(&self, machine_id: &str) -> serde_json::Value {
+        serde_json::Value::Array(self.native_machine_menu_items(machine_id, true))
+    }
+
+    /// CDXC:RemoteScreen 2026-12-14 DECISION:
+    /// The user picked option A of the Remote screen access page (Q1562, "Click the computer tile you're on: its card opens"): a click on the connected computer you are already on opens its card, headed by its name and state, with Open screen as its filled main row, or Turn on Remote screen while it is off there and that computer can be switched from here; the rest are the tile's right-click rows. The tile's tooltip says "screen available" while Open screen is there.
+    /// SEE-ALSO: app/remote_screen_state.rs (when each shows), apps/mobile/app/src/components/sessions (the phone's computer chip opens the same card).
+    fn native_machine_card_menu(&self, machine: &NativeSidebarMachine) -> serde_json::Value {
+        let id = machine.id.as_str();
+        let mut items = vec![json!({
+            "label": format!("{} · {}", machine.label, machine_state_words(machine)),
+            "heading": true,
+        })];
+        if self.remote_screen_open_available(id) {
+            items.push(json!({"label": "Open screen", "icon": "device-desktop", "primary": true, "command": {"type": "openRemoteScreen", "machineId": id}}));
+        } else if self.remote_screen_can_turn_on(id) {
+            let turning_on = self.remote_screen_turning_on(id);
+            items.push(json!({
+                "label": if turning_on { "Turning on Remote screen…" } else { "Turn on Remote screen" },
+                "icon": "device-desktop",
+                "primary": true,
+                "disabled": turning_on,
+                "command": {"type": "turnOnRemoteScreen", "machineId": id},
+            }));
+        }
+        items.push(json!({"separator": true}));
+        items.extend(self.native_machine_menu_items(id, false));
+        serde_json::Value::Array(items)
+    }
+
+    /// Swaps the main row of `machine_id`'s card while it is open, once Turn on has its answer:
+    /// Open screen after it turned on, Turn on again after it failed.
+    pub(crate) fn refresh_native_machine_card(&mut self, machine_id: &str) {
+        let open = self.remote_screen_open_available(machine_id);
+        let trigger = format!("machine-card:{machine_id}");
+        let Some(menu) = self
+            .native_sidebar
+            .menu
+            .as_mut()
+            .filter(|menu| menu.trigger.as_deref() == Some(trigger.as_str()))
+        else {
+            return;
+        };
+        for panel in &mut menu.panels {
+            for item in &mut panel.items {
+                if item["command"]["type"] != "turnOnRemoteScreen" {
+                    continue;
+                }
+                *item = if open {
+                    json!({"label": "Open screen", "icon": "device-desktop", "primary": true, "command": {"type": "openRemoteScreen", "machineId": machine_id}})
+                } else {
+                    json!({"label": "Turn on Remote screen", "icon": "device-desktop", "primary": true, "command": {"type": "turnOnRemoteScreen", "machineId": machine_id}})
+                };
+            }
+        }
+    }
+
+    /// The rows of a remote computer's menu; `screen` puts Open screen first (the right-click
+    /// menu), while its card draws Open screen as its own main row.
+    fn native_machine_menu_items(&self, machine_id: &str, screen: bool) -> Vec<serde_json::Value> {
         let mut items = Vec::new();
         if let Some(label) = self
             .remote_app_update_tab_badge(machine_id)
@@ -455,10 +542,10 @@ impl GhostexGpuiApp {
             items.push(json!({"label": label, "icon": "download", "command": {"type": "remoteAppUpdate", "op": "install", "remoteMachineId": machine_id}}));
             items.push(json!({"separator": true}));
         }
-        // CDXC:RemoteScreen 2026-12-06 DECISION: Open Screen leads a connected computer's menu
+        // CDXC:RemoteScreen 2026-12-06 DECISION: Open screen leads a connected computer's menu
         // while it has Remote screen turned on (Q665, app/remote_screen_state.rs).
-        if self.remote_screen_open_available(machine_id) {
-            items.push(json!({"label": "Open Screen", "icon": "device-desktop", "command": {"type": "openRemoteScreen", "machineId": machine_id}}));
+        if screen && self.remote_screen_open_available(machine_id) {
+            items.push(json!({"label": "Open screen", "icon": "device-desktop", "command": {"type": "openRemoteScreen", "machineId": machine_id}}));
             items.push(json!({"separator": true}));
         }
         items.push(json!({"label": "Hide Machine", "icon": "eye-off", "command": {"type": "machineAction", "action": "hide", "machineId": machine_id}}));
@@ -467,7 +554,7 @@ impl GhostexGpuiApp {
             items.push(workspace_menu);
         }
         items.push(json!({"separator": true}));
-        items.push(json!({"label": "Configure Machines", "icon": "settings", "command": {"type": "machineAction", "action": "configure", "machineId": machine_id}}));
-        serde_json::Value::Array(items)
+        items.push(json!({"label": "Manage Devices", "icon": "settings", "command": {"type": "machineAction", "action": "configure", "machineId": machine_id}}));
+        items
     }
 }

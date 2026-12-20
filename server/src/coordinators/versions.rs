@@ -6,11 +6,12 @@
 //! User: "we must have versions for what we do here please so we can have different releases to the client / so we need coordinator 2.1 2.2 etc when we do updates and sometimes we have breaking change we do 3.0 3.1 etc. / this is so we track on posthog which coordinator ppl are using". Picked on the options page: versions are major.minor and set by us, written here next to the instructions they number. A minor (2.1, 2.2) is new or changed instructions or behaviour a running coordinator can pick up as it is; a major (3.0) is anything it can't (a new way of keeping memory or work items) and needs a fresh coordinator, as v1 to v2 did (since 2026-12-07 without an import page: the user asks the new one to bring back what they want, v2_rollout.rs). v2 starts at 2.0 and v1 at 1.0. `cargo xtask typecheck` fails when a generation's playbook or chapters change without a new release here (tooling/xtask/src/coordinator_versions.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
-//! User: "we need to be better about updating older coordinators to newer instructions/behavior, i feel it's very bad previously". Picked: minors land by themselves, majors ask. When the app brings 2.2 and a coordinator is on 2.1, Ghostex sends it the "What changed in 2.2" note written below at its next idle moment (only the changes, never the whole guide) and marks it 2.2 (version_upgrades.rs). A major shows the Upgrade button instead (v2_rollout.rs). v1 gets minors too: it is what new coordinators start on while "Use Coordinator v2" is off, the default for everyone, so a fix to `playbook_v1.md` ships as 1.1 instead of waiting for a move to v2.
+//! User: "we need to be better about updating older coordinators to newer instructions/behavior, i feel it's very bad previously". Picked: minors land by themselves, majors ask. When the app brings 2.2 and a coordinator is on 2.1, Ghostex sends it the "What changed in 2.2" note written below at its next idle moment (only the changes, never the whole guide) and marks it 2.2 (version_upgrades.rs). A major shows the Upgrade button instead (v2_rollout.rs). (v1 originally got minors too, until the 2026-12-16 decision below froze v1 at 1.4 and stopped waking v1 sessions for updates.)
 //! SEE-ALSO: server/src/coordinators/v2_rollout.rs (each coordinator's recorded version), server/src/coordinators/version_upgrades.rs (the note at idle), server/src/telemetry/taxonomy.rs (`coordinator.started`, `coordinator.upgraded`, `coordinator.daily`), tooling/xtask/src/coordinator_versions.rs (the check).
 
 use std::fmt;
 
+use ghostex_gx_chat_core::session::appended_notes::{with_system_notes, SYSTEM_CLOSE, SYSTEM_OPEN};
 use serde_json::Value;
 
 use super::v2_rollout::CoordinatorVersion;
@@ -29,6 +30,13 @@ pub struct CoordinatorRelease {
 }
 
 /// Coordinators v1 (`playbook_v1.md`, `playbook_chapters_v1.md`), oldest first.
+///
+/// CDXC:Coordinators 2026-12-16 DECISION:
+/// User: "let's please not wake these coordinator v1 sessions again in next updates. I want to
+/// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
+/// code about migrating from them to coordinator v2, nothing else".
+/// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
+/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",
@@ -204,6 +212,41 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "35a495cbf3017448",
         changes: "- **Zero decorative emojis & no legacy v1 global overrides on v2:** v2 coordinators no longer append legacy global `coordinatorPlaybooks.overrides` (use Control Panel, per-section overrides, and memory instead), and neither v2 coordinators nor their worker threads use decorative emojis anywhere in replies, reports, or headings.\n- **Quieter chat:** on internal worker notes, thread reports, or peer coordinator messages that need no user update, reply only `ok` (Ghostex hides it from chat). Ghostex no longer sends sticky `Unlinked Live pages` chat-echo nudges on v2 (Live page cards already insert automatically into Inbox and chat), and workers reserve `--wake` for genuine blockers or user decisions.",
     },
+    CoordinatorRelease {
+        version: "2.29",
+        instructions: "f8730c2cc6b4c001",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+    },
+    CoordinatorRelease {
+        version: "2.30",
+        instructions: "308886eb49f542d4",
+        changes: "- **Posted results reach Finished:** when a thread posts, sends, emails, uploads or shares something for the user (a Slack or Teams post, an email, a file, a ticket comment), it finishes with `item done \"<what was posted>\" --landed posted --link <url of the post>`. That always posts an unread **Finished** card labelled Posted with the link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in **Recent**. Tell threads you start for such tasks to use it.",
+    },
+    CoordinatorRelease {
+        version: "2.31",
+        instructions: "3c1cb5240654f064",
+        changes: "- **Active pipeline follow-through:** keep one Outcome Item open through verified delivery (`--target`, `--done-when`, `--parent`), and prioritize the user's requested target machine first instead of holding it behind other devices or late fixes. Ghostex now wakes you automatically on unowned open Outcome Items (~2m sweep), open parents whose last child finished, unmet `--target` merges, `item delivered`, due `--until` dates, plain `## Blocked` headings, and remote thread completions/idle cues (with exact unblocked `W<n>` IDs listed).\n- **Scope-version guard & non-code Finished cards:** run `item scope W<n> \"<updated criteria>\"` whenever direction changes mid-flight to push the update immediately to active workers and retire stale review asks/pages before Inbox. Completed non-code work (alongside `--landed posted`) posts unread in **Finished** when no open Live page covers it, keeping routine post-answer `--landed none` triage/handoffs quiet in **Recent**.\n- **Event-triggered Standing Rules (generic, zero new UI pages):** when the user prompts a recurring rule for any code or non-code workflow, save it with `ghostex coordinator rule add --when <always|after-merge|after-done|after-approval|before-done|when-unowned> \"<rule>\"` (`rule list` / `rule remove`; editable in Control Panel > Memory and mobile Memory). Style habits activate immediately; event-triggered or action rules post a 1-click Confirm rule card in chat/Inbox (owner-only confirmation). Confirmed rules wake you with only the matching rules when their event fires (including Live page, Inbox, and work-item approvals) and re-surface after compaction. Real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks stay enforced unconditionally.",
+    },
+    CoordinatorRelease {
+        version: "2.32",
+        instructions: "c62d86076c4f2f73",
+        changes: "- **Overrides reach v2 coordinators again:** rules for every coordinator go in the overrides (`ghostex coordinator playbook --add-override \"<rule>\"`), the same text as the Control Panel's All projects Extra rules, and the guide prints them under \"The user's overrides\". This replaces the 2.28 note that global overrides apply to v1 coordinators only.",
+    },
+    CoordinatorRelease {
+        version: "2.33",
+        instructions: "89002c37dcac966f",
+        changes: "- **Worker secret cards forward to your main chat:** when a worker thread runs `ghostex secret request` for a password, API key, or token, Ghostex now forwards the private secret card directly above the user's chat box here in your chat (desktop, web, and phone) and accepts the user's answer here without opening the worker thread. Never tell the user to open a worker thread from the sidebar to type a password or answer a forwarded card; wait silently (your passive digest notes it) while the worker receives the secret and continues.",
+    },
+    CoordinatorRelease {
+        version: "2.34",
+        instructions: "ce2f46d90d8cae7c",
+        changes: "- **Peeking at screenshots (`ghostex image peek`):** you still never call `Read` on raw screenshot files, and still pass original paths into worker briefs. When a user message with a screenshot is ambiguous without seeing it, you may run `ghostex image peek <path>` once to route: route from its OCR words alone when clear (or use `--text-only`), otherwise `Read` only the returned cached peek copy (smartly sized at 1904 px for wide high-DPI desktops and 1568 px for windows/panels/phones; zoom a detail with `--region` or `--crop`).",
+    },
+    CoordinatorRelease {
+        version: "2.35",
+        instructions: "1062d84958c4d615",
+        changes: "- **Inbox-only chat policy (stop narrating in chat):** the user reads their Inbox, not chat. On every internal wake (thread reports, thread notes, pipeline checks, peer messages, reminders), never narrate merges, releases, reboots, or progress in chat: put any user-facing update into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (now folded in Quiet View with zero unread dot).\n- **1-line start confirmations, catches go to Pings:** after starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare `W<n>`). If there is a catch, offline computer, or approval needed, put it in Inbox > **Pings** (`item ask` / `needs-you add`) instead of extra chat lines.\n- **Direct answers & zero `Needs you:` footers:** quick factual questions the user typed directly may get a 1-2 line chat reply; any answer with steps, instructions, or research goes to Inbox with `ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>]` (or a Live page). Stop writing `Needs you:`, `Blocked:`, `Done:`, `In progress:`, or `Since last time:` sections in chat altogether, even if earlier turns or compaction summaries had them.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
@@ -282,21 +325,38 @@ pub fn changes_between(from: Release, to: Release) -> Vec<(&'static str, &'stati
         .collect()
 }
 
-/// Prefix shared by every automatic minor-upgrade message sent to a running coordinator.
-pub const VERSION_UPGRADE_MESSAGE_PREFIX: &str =
-    "Ghostex: your instructions were updated from Coordinator ";
+const VERSION_MARK: &str = "<ghostex-coordinator-update/>";
 
-/// The message a coordinator on `from` gets once it is idle, to bring it to `to`.
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User (R54): wrap coordinator version updates in a tag and hide them in chat. Keep the whole delta in one system block, without the passive reply instructions of `system_message`. A user can paste the same release notes, so the words alone never identify an update.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "{VERSION_UPGRADE_MESSAGE_PREFIX}{from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(
             "\n\nWhat changed in Coordinator {version}:\n{changes}"
         ));
     }
-    message
+    with_system_notes("", &[&message, VERSION_MARK])
+        .trim_start()
+        .to_owned()
+}
+
+/// Return any words following the generated block, including a real prompt joined by the agent.
+pub(crate) fn after_version_update(text: &str) -> Option<&str> {
+    let (block, rest) = text
+        .trim_start()
+        .strip_prefix(SYSTEM_OPEN)?
+        .split_once(SYSTEM_CLOSE)?;
+    block
+        .trim_end()
+        .ends_with(VERSION_MARK)
+        .then_some(rest.trim_start())
+}
+
+pub(crate) fn is_version_update(text: &str) -> bool {
+    after_version_update(text) == Some("")
 }
 
 /// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).

@@ -1,5 +1,6 @@
 //! The idle compaction pass: once a minute this daemon sends the compact command to its long
-//! Antigravity, OpenCode and Grok chats that have sat idle for 25 minutes (the rules and the
+//! Antigravity, OpenCode and Grok chats that have sat idle for 25 minutes, and to its long Native
+//! Claude chats on a 1-hour cache that have sat idle for 52 (the rules and the
 //! user's decision: `crate::agents::idle_compaction`). The command goes the way a coordinator's
 //! message does (`carry_on_compaction::send_like_coordinator`), so the chat shows the compaction
 //! as it shows one the user asked for, and a message sent meanwhile waits until it ends.
@@ -248,6 +249,7 @@ fn chat_qualifies(
     }
     let key = (project_id.to_string(), session_id.to_string());
     if crate::coordinators::thread_owes_work(project_id, session_id)
+        || crate::agents::lead_links::session_owes_lead_work(db, project_id, session_id)
         || coordinator_compaction::is_holding_reports(&key)
         || crate::acp::channel::is_switching(project_id, session_id)
         || crate::connectors::waiting_connector_card(session).is_some()
@@ -276,8 +278,27 @@ fn chat_qualifies(
     }) {
         return None;
     }
+    // A Native Claude coordinator or active lead is compacted by its own pass
+    // (coordinator_compaction.rs) so incoming reports are held cleanly while it compacts.
+    if agent == IdleCompactAgent::Claude
+        && (crate::coordinators::read_coordinator(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some()
+            || crate::agents::lead_links::is_lead(db, project_id, session_id)
+            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id))
+    {
+        return None;
+    }
     let tokens = context_tokens(&state.paths, repository, session, agent)
         .filter(|tokens| *tokens >= settings.min_tokens(agent))?;
+    // Claude compacts an idle chat only on a 1-hour cache: on the 5-minute one the cache is long
+    // gone by then, so a compaction would re-read the whole chat at full price.
+    if agent.needs_one_hour_cache()
+        && !crate::carry_on_compaction::has_one_hour_cache(repository, session)
+    {
+        return None;
+    }
     if agent.sends_through_terminal()
         && !crate::acp::session_is_non_cli(session)
         && !terminal_input_reads_empty(session, agent)
@@ -359,7 +380,8 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
                 }
                 continue;
             }
-            let Some(timing) = IdleClock::of_session(&session).map(|clock| clock.timing(now_ms))
+            let Some(timing) =
+                IdleClock::of_session(&session).map(|clock| clock.timing(agent, now_ms))
             else {
                 continue;
             };

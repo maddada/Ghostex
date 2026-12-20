@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_MENU_GROUPS, RailLayout, RailSection, is_rail_foot_item,
-    is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout,
-    rail_link_pin_id,
+    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_MENU_GROUPS, RAIL_MENU_PANELS, RailLayout, RailSection,
+    is_rail_foot_item, is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key,
+    rail_item, rail_layout, rail_link_pin_id,
 };
 
 use super::model::RailDropTarget;
@@ -39,7 +39,7 @@ fn pin_button(key: &str, pinned: bool) -> Value {
 /// logo for the logos.
 fn menu_icon(key: &str) -> (&'static str, Option<&'static str>) {
     match key {
-        "hermes" => ("robot", Some("hermes-agent")),
+        "hermes" | "hermesWeb" => ("robot", Some("hermes-agent")),
         "claude" => ("robot", Some("claude")),
         "grok" => ("robot", Some("grok-build")),
         "codexWeb" => ("robot", Some("codex")),
@@ -86,38 +86,76 @@ fn add_separator_row(label: &str, section: RailSection) -> Value {
     })
 }
 
+/// A section's label.
+fn heading_row(label: &str) -> Value {
+    json!({ "label": label, "heading": true, "checked": false, "disabled": false })
+}
+
+fn add_link_row() -> Value {
+    json!({
+        "label": "Add link…",
+        "icon": "plus",
+        "command": { "type": CUSTOM_LINK_COMMAND_TYPE, "op": "add" },
+        "checked": false,
+        "disabled": false,
+    })
+}
+
 impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-12-13 DECISION:
-    /// The user marked only the Go to, Links and Layout headings, Add separator at bottom and Remove separators for removal from ⋯. This supersedes the 2026-11-26 bulk removal row. Keep adding at either end from the background menu.
+    /// The user marked the Layout heading (and Go to and Links, back since 2026-12-19: gx-core `RAIL_MENU_GROUPS`), Add separator at bottom and Remove separators for removal from ⋯. This supersedes the 2026-11-26 bulk removal row. Keep adding at either end from the background menu.
     pub(crate) fn sidebar_rail_more_menu(&self, cx: &gpui::App) -> Value {
         let layout = sidebar_rail_layout_now();
         let mut rows = Vec::new();
-        // Appearance ends the menu, after the links and Add separator (CDXC:Sidebar 2026-11-25 on gx-core
+        // Theme first, the adding rows last under a line (CDXC:Sidebar 2026-12-19 on gx-core
         // `RAIL_MENU_GROUPS`).
-        let (last, first): (Vec<&str>, Vec<&str>) = RAIL_MENU_GROUPS
-            .into_iter()
-            .partition(|group| *group == "Appearance");
-        for group in first {
+        for group in RAIL_MENU_GROUPS {
             self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
+            if group == "General" {
+                self.push_sidebar_rail_panel_rows(&mut rows);
+            }
         }
         self.push_sidebar_rail_extension_rows(&mut rows, &layout);
         #[cfg(not(ghostex_web))]
         {
-            // Keep links out of a preceding Agents or Extensions group without adding a leading divider.
-            if rows.iter().any(|row| row["heading"] == true) {
+            let links: Vec<Value> = crate::app::custom_links::custom_link_menu_rows_now()
+                .into_iter()
+                .filter_map(|row| with_link_pin(row, &layout))
+                .collect();
+            if !links.is_empty() {
+                rows.push(heading_row("Links"));
+                rows.extend(links);
+            }
+            if !rows.is_empty() {
                 rows.push(json!({ "separator": true }));
             }
-            rows.extend(
-                crate::app::custom_links::custom_link_menu_rows_now()
-                    .into_iter()
-                    .filter_map(|row| with_link_pin(row, &layout)),
-            );
+            rows.push(heading_row("Add"));
+            rows.push(add_link_row());
             rows.push(add_separator_row("Add separator", RailSection::Top));
         }
-        for group in last {
-            self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
-        }
         Value::Array(rows)
+    }
+
+    /// The app's panels (gx-core `RAIL_MENU_PANELS`), each while its Settings switch and the
+    /// project offer it (titlebar/menu_panels.rs). None in the web build, which has no panels.
+    fn push_sidebar_rail_panel_rows(&self, rows: &mut Vec<Value>) {
+        let offered: Vec<_> = RAIL_MENU_PANELS
+            .into_iter()
+            .filter(|(_, _, panel)| self.sidebar_menu_panel_offered(panel))
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        rows.push(heading_row("Tools"));
+        for (label, icon, panel) in offered {
+            rows.push(json!({
+                "label": label,
+                "icon": icon,
+                "command": command("panel", panel),
+                "checked": false,
+                "disabled": false,
+            }));
+        }
     }
 
     /// One ⋯ menu group: its heading and every item of it that applies here, each with its pin
@@ -132,22 +170,27 @@ impl GhostexGpuiApp {
         // CDXC:Sidebar 2026-11-25 DECISION:
         // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. An item pinned but not drawn on the rail stays listed, so it can still be reached and unpinned (Main Hub while the Unified sidebar shows its row, `sidebar_rail_main_hub_in_sidebar`). Supersedes the filled pin on pinned rows.
         let main_hub_in_sidebar = self.sidebar_rail_main_hub_in_sidebar();
+        // Storage is listed, pinned or not, until it is installed (CDXC:Storage 2026-12-19 on
+        // gx-core `RAIL_ITEMS`). Not while its page is open: the row would close it.
+        let install_storage = crate::app::native_storage::storage_to_install_here(cx)
+            && !self.sidebar_rail_item_state("storage", cx).showing;
         let items: Vec<_> = RAIL_ITEMS
             .iter()
             .filter(|item| item.group == group)
             .filter(|item| {
-                !layout.contains(item.key) || (item.key == "mainHub" && main_hub_in_sidebar)
+                !layout.contains(item.key)
+                    || (item.key == "mainHub" && main_hub_in_sidebar)
+                    || (item.key == "storage" && install_storage)
             })
-            .filter(|item| self.sidebar_rail_item_state(item.key, cx).available)
+            .filter(|item| {
+                self.sidebar_rail_item_state(item.key, cx).available
+                    || (item.key == "storage" && install_storage)
+            })
             .collect();
         if items.is_empty() {
             return;
         }
-        if group != "Go to" {
-            rows.push(
-                json!({ "label": group, "heading": true, "checked": false, "disabled": false }),
-            );
-        }
+        rows.push(heading_row(group));
         for item in items {
             let pinned = layout.contains(item.key);
             let (icon, agent_icon) = menu_icon(item.key);
@@ -170,7 +213,12 @@ impl GhostexGpuiApp {
                     }
                 }
             }
-            if cfg!(ghostex_web) {
+            let to_install = item.key == "storage" && install_storage;
+            if to_install {
+                // The shared menu draws a suffix as given, so it is translated here.
+                row["suffix"] = json!(ghostex_i18n::tr("Install"));
+            }
+            if cfg!(ghostex_web) || to_install {
                 if let Some(row) = row.as_object_mut() {
                     row.remove("secondary");
                 }
@@ -191,9 +239,7 @@ impl GhostexGpuiApp {
         if views.is_empty() {
             return;
         }
-        rows.push(
-            json!({ "label": "Extensions", "heading": true, "checked": false, "disabled": false }),
-        );
+        rows.push(heading_row("Extensions"));
         for view in views {
             let key = rail_extension_pin_key(&view.id);
             let mut row = json!({
@@ -232,13 +278,7 @@ impl GhostexGpuiApp {
             ],
         };
         rows.push(json!({ "separator": true }));
-        rows.push(json!({
-            "label": "Add link…",
-            "icon": "plus",
-            "command": { "type": CUSTOM_LINK_COMMAND_TYPE, "op": "add" },
-            "checked": false,
-            "disabled": false,
-        }));
+        rows.push(add_link_row());
         Value::Array(rows)
     }
 
@@ -431,6 +471,17 @@ impl GhostexGpuiApp {
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
+        // One of the app's panels, beside ⋯ (`push_sidebar_rail_panel_rows`).
+        if op == Some("panel") {
+            if let Some(panel) = command.get("key").and_then(Value::as_str) {
+                let panel = panel.to_string();
+                self.dismiss_native_sidebar_menu(cx);
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.open_rail_menu_panel(&panel, window, cx);
+                });
+            }
+            return true;
+        }
         // A rail item, a pinned link (`link:<id>`), an extension's view (`ext:<id>`), or a
         // separator (`sep:<id>`).
         let Some(key) = command
@@ -569,7 +620,7 @@ pub(crate) fn sidebar_rail_layout_now() -> RailLayout {
 
 /// A link row of the rail's ⋯ menu with its pin, as every rail item has, and Pin to rail / Pin to
 /// bottom in its own menu (`rowMenu.pinned`, packages/gx-core/src/custom_links.rs). None for a
-/// pinned link: it is on the rail, and leaves ⋯ like any pinned item. Add link… stays.
+/// pinned link: it is on the rail, and leaves ⋯ like any pinned item.
 #[cfg(not(ghostex_web))]
 fn with_link_pin(mut row: Value, layout: &RailLayout) -> Option<Value> {
     let Some(id) = row["rowMenu"]["key"].as_str().map(str::to_string) else {

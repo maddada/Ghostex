@@ -72,7 +72,7 @@ impl GhostexGpuiApp {
                 .text_color(terminal_agent_bar_menu_text_color())
                 .hover(move |style| style.bg(hover))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,

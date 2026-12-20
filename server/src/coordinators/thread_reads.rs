@@ -23,11 +23,15 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::records::{sql_error, thread_from_row, THREAD_COLUMNS};
+use super::records::{
+    coordinator_threads_active_writers, coordinator_threads_write_generation, sql_error,
+    thread_from_row, THREAD_COLUMNS,
+};
 use super::{SessionKey, ThreadRecord};
 use crate::domain::DomainStateError;
 
@@ -49,6 +53,23 @@ const SETTLE_MS: i64 = 2_000;
 /// Databases whose resolved threads are kept at once (tests open a few in one process).
 const MAX_DATABASES: usize = 4;
 
+/// Safety window after which `read_all_threads` re-checks SQLite even if no in-process write bumped
+/// `COORDINATOR_THREADS_WRITE_GEN`.
+const ALL_THREADS_CACHE_MAX_AGE: Duration = Duration::from_secs(30);
+
+struct AllThreadsSnapshot {
+    database: String,
+    write_gen: u64,
+    cached_at: Instant,
+    open: Arc<Vec<Placed>>,
+    resolved: Arc<Vec<Placed>>,
+}
+
+fn all_threads_cache() -> &'static Mutex<VecDeque<AllThreadsSnapshot>> {
+    static CACHE: OnceLock<Mutex<VecDeque<AllThreadsSnapshot>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 #[derive(Default)]
 struct ResolvedThreads {
     database: String,
@@ -65,7 +86,7 @@ fn resolved_cache() -> &'static Mutex<VecDeque<ResolvedThreads>> {
 
 /// Every thread, oldest first, as `list_threads` returns them.
 pub(crate) struct AllThreads {
-    open: Vec<Placed>,
+    open: Arc<Vec<Placed>>,
     resolved: Arc<Vec<Placed>>,
 }
 
@@ -106,6 +127,26 @@ impl AllThreads {
 
 /// Every thread: the open ones read now, the resolved ones from memory unless one changed.
 pub(crate) fn read_all_threads(db: &Connection) -> Result<AllThreads, DomainStateError> {
+    let database = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let active_before = coordinator_threads_active_writers();
+    let write_gen = coordinator_threads_write_generation();
+    if let (Some(database), true, 0) = (database.as_deref(), db.is_autocommit(), active_before) {
+        if let Ok(caches) = all_threads_cache().lock() {
+            if let Some(entry) = caches.iter().find(|entry| {
+                entry.database == database
+                    && entry.write_gen == write_gen
+                    && entry.cached_at.elapsed() < ALL_THREADS_CACHE_MAX_AGE
+            }) {
+                return Ok(AllThreads {
+                    open: Arc::clone(&entry.open),
+                    resolved: Arc::clone(&entry.resolved),
+                });
+            }
+        }
+    }
     // One read transaction, so a thread resolved between the two reads is neither in both nor in
     // neither; a caller already inside a transaction reads within it.
     let snapshot = if db.is_autocommit() {
@@ -122,15 +163,41 @@ pub(crate) fn read_all_threads(db: &Connection) -> Result<AllThreads, DomainStat
         let rows = statement
             .query_map([], |row| Ok((row.get(0)?, Arc::new(thread_from_row(row)?))))
             .map_err(sql_error)?;
-        rows.collect::<Result<Vec<Placed>, _>>()
-            .map_err(sql_error)?
+        Arc::new(
+            rows.collect::<Result<Vec<Placed>, _>>()
+                .map_err(sql_error)?,
+        )
     };
-    let resolved = read_resolved_threads(db)?;
+    let (resolved, all_resolved_settled) = read_resolved_threads(db)?;
     drop(snapshot);
+    if let (Some(database), true, true, 0) = (
+        database,
+        db.is_autocommit(),
+        all_resolved_settled,
+        active_before,
+    ) {
+        if coordinator_threads_active_writers() == 0
+            && coordinator_threads_write_generation() == write_gen
+        {
+            if let Ok(mut caches) = all_threads_cache().lock() {
+                caches.retain(|entry| entry.database != database);
+                while caches.len() >= MAX_DATABASES {
+                    caches.pop_front();
+                }
+                caches.push_back(AllThreadsSnapshot {
+                    database,
+                    write_gen,
+                    cached_at: Instant::now(),
+                    open: Arc::clone(&open),
+                    resolved: Arc::clone(&resolved),
+                });
+            }
+        }
+    }
     Ok(AllThreads { open, resolved })
 }
 
-fn read_resolved_threads(db: &Connection) -> Result<Arc<Vec<Placed>>, DomainStateError> {
+fn read_resolved_threads(db: &Connection) -> Result<(Arc<Vec<Placed>>, bool), DomainStateError> {
     let fingerprints = {
         let mut statement = db
             .prepare_cached(&format!(
@@ -177,10 +244,10 @@ fn read_resolved_threads(db: &Connection) -> Result<Arc<Vec<Placed>>, DomainStat
         .filter(|path| !path.is_empty())
         .map(str::to_string)
     else {
-        return Ok(Arc::new(read_threads_by_key(db, &fingerprints)?));
+        return Ok((Arc::new(read_threads_by_key(db, &fingerprints)?), false));
     };
     let Ok(mut caches) = resolved_cache().lock() else {
-        return Ok(Arc::new(read_threads_by_key(db, &fingerprints)?));
+        return Ok((Arc::new(read_threads_by_key(db, &fingerprints)?), false));
     };
     let cache = match caches.iter().position(|entry| entry.database == database) {
         Some(index) => caches.remove(index).unwrap_or_default(),
@@ -192,7 +259,7 @@ fn read_resolved_threads(db: &Connection) -> Result<Arc<Vec<Placed>>, DomainStat
     if cache.fingerprints == fingerprints && cache.settled.iter().all(|settled| *settled) {
         let threads = cache.threads.clone();
         caches.push_back(cache);
-        return Ok(threads);
+        return Ok((threads, true));
     }
     let now = chrono::Utc::now().timestamp_millis();
     let known: HashMap<&SessionKey, (&String, &Placed)> = cache
@@ -222,6 +289,7 @@ fn read_resolved_threads(db: &Connection) -> Result<Arc<Vec<Placed>>, DomainStat
         }
     }
     let threads = Arc::new(threads);
+    let all_settled = threads.len() == fingerprints.len() && settled.iter().all(|settled| *settled);
     // Kept only when every row was read as fingerprinted, so a skipped row is read again next tick.
     if threads.len() == fingerprints.len() {
         if caches.len() >= MAX_DATABASES {
@@ -234,7 +302,7 @@ fn read_resolved_threads(db: &Connection) -> Result<Arc<Vec<Placed>>, DomainStat
             settled,
         });
     }
-    Ok(threads)
+    Ok((threads, all_settled))
 }
 
 fn read_threads_by_key(

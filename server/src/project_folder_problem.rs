@@ -113,7 +113,10 @@ fn path_problem_for(path: &str, fresh: bool) -> Option<Value> {
 /// isn't read is published as the watch last saw it, and as there (`available`) before the watch
 /// has seen it; a terminal or a new session refused for a missing folder has it read at once
 /// (`recheck_project_folder`), so its mark still comes.
-pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option<Value>) {
+pub(crate) fn published_path_state(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+) -> (ProjectPathState, Option<Value>) {
     let Some(path) = project_path(project) else {
         return (ProjectPathState::Unavailable, None);
     };
@@ -131,10 +134,7 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
         .and_then(|last| last["state"].as_str())
         .map(path_state_from_str);
     let was_missing = last_state.is_some_and(|state| state != ProjectPathState::Available);
-    let (how, mount) = crate::project_folder_mounts::watch_read(
-        path,
-        crate::project_folder_mounts::mounts().as_deref(),
-    );
+    let (how, mount) = crate::project_folder_mounts::watch_read(path, mounts);
     let read = match how {
         WatchRead::Read => true,
         WatchRead::WhileMissing => was_missing,
@@ -166,6 +166,66 @@ pub(crate) fn published_path_state(project: &Value) -> (ProjectPathState, Option
         _ => None,
     };
     (state, problem)
+}
+
+/// The project's extra folders (domain/project_folders.rs) that are gone, under the same rules as
+/// its main folder: one on the startup disk is read every pass, one on another local disk only
+/// while it is marked missing, one on a network share never (it keeps what was last published).
+/// A missing extra folder never blocks the project; its row shows it and offers Remove from
+/// Project.
+fn missing_extra_folders(
+    project: &Value,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+    was: Option<&Value>,
+) -> Vec<String> {
+    let was_missing: Vec<&str> = was
+        .and_then(|was| was.get("missingExtras"))
+        .and_then(Value::as_array)
+        .map(|missing| missing.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    crate::domain::project_folders::extra_folders(project)
+        .into_iter()
+        .filter(|folder| {
+            let missing_before = was_missing.contains(&folder.as_str());
+            let read = match crate::project_folder_mounts::watch_read(folder, mounts).0 {
+                WatchRead::Read => true,
+                WatchRead::WhileMissing => missing_before,
+                WatchRead::Never => false,
+            };
+            if read {
+                !std::path::Path::new(folder).is_dir()
+            } else {
+                missing_before
+            }
+        })
+        .collect()
+}
+
+/// The extra folders the folder watch last found missing, for presentation (no disk read).
+pub(crate) fn published_missing_extra_folders(project: &Value) -> Vec<String> {
+    let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let extras = crate::domain::project_folders::extra_folders(project);
+    let Some(missing) = published()
+        .lock()
+        .ok()
+        .and_then(|published| published.get(project_id).cloned())
+    else {
+        return Vec::new();
+    };
+    missing
+        .get("missingExtras")
+        .and_then(Value::as_array)
+        .map(|missing| {
+            missing
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|folder| extras.iter().any(|extra| extra == folder))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Whether the folder now sits on another mount than when it was last read: a share or a disk
@@ -229,9 +289,6 @@ fn check(state: &AppState) {
         return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let Ok(projects) = repository.list_projects() else {
-        return;
-    };
     let mut seen = HashMap::new();
     let mut missing: HashMap<String, String> = HashMap::new();
     // What may be read without waking a sleeping disk or hanging on a dead share
@@ -242,64 +299,78 @@ fn check(state: &AppState) {
         .lock()
         .map(|last| last.clone())
         .unwrap_or_default();
-    let asked: HashSet<String> = rechecks()
-        .lock()
-        .map(|mut asked| std::mem::take(&mut *asked))
-        .unwrap_or_default();
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
-        let title = project
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let was = last.get(project_id);
-        let was_missing = was.is_some_and(|was| was["state"] != json!("available"));
-        let (how, mount) = match project_path(project) {
-            None => (WatchRead::Read, None),
-            Some(path) => crate::project_folder_mounts::watch_read(path, mounts.as_deref()),
-        };
-        let read = asked.contains(project_id)
-            || match how {
-                WatchRead::Read => true,
-                WatchRead::WhileMissing => was_missing,
-                // A network share is never read, except once when the folder marked missing now
-                // sits on another mount: the share was mounted since (GitHub #1130).
-                WatchRead::Never => was_missing && moved_mount(was, mount.as_deref()),
+    let Ok(()) = repository.with_projects(|projects| {
+        // Drain explicit recheck requests only after project loading succeeds so a transient DB
+        // error cannot discard queued rechecks for WatchRead::Never network projects.
+        let asked: HashSet<String> = rechecks()
+            .lock()
+            .map(|mut asked| std::mem::take(&mut *asked))
+            .unwrap_or_default();
+        for project in projects {
+            if !crate::presentation::should_include_presentation_project(project) {
+                continue;
+            }
+            let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
+                continue;
             };
-        if !read {
-            // Left as last published; a client reading the project reads its folder itself.
-            if let Some(was) = was {
-                seen.insert(project_id.to_string(), was.clone());
-                if was_missing {
-                    missing.insert(project_id.to_string(), title);
+            let title = project
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let was = last.get(project_id);
+            let was_missing = was.is_some_and(|was| was["state"] != json!("available"));
+            let (how, mount) = match project_path(project) {
+                None => (WatchRead::Read, None),
+                Some(path) => crate::project_folder_mounts::watch_read(path, mounts.as_deref()),
+            };
+            let read = asked.contains(project_id)
+                || match how {
+                    WatchRead::Read => true,
+                    WatchRead::WhileMissing => was_missing,
+                    // A network share is never read, except once when the folder marked missing now
+                    // sits on another mount: the share was mounted since (GitHub #1130).
+                    WatchRead::Never => was_missing && moved_mount(was, mount.as_deref()),
+                };
+            let missing_extras = missing_extra_folders(project, mounts.as_deref(), was);
+            if !read {
+                // Left as last published; a client reading the project reads its folder itself.
+                if let Some(was) = was {
+                    let mut was = was.clone();
+                    was["missingExtras"] = json!(missing_extras);
+                    seen.insert(project_id.to_string(), was);
+                    if was_missing {
+                        missing.insert(project_id.to_string(), title);
+                    }
                 }
+                continue;
             }
-            continue;
-        }
-        let path_state = project_path_state(project);
-        let problem = match path_state {
-            ProjectPathState::Missing | ProjectPathState::NotDirectory => {
-                project_path(project).and_then(|path| path_problem_for(path, true))
+            let path_state = project_path_state(project);
+            let problem = match path_state {
+                ProjectPathState::Missing | ProjectPathState::NotDirectory => {
+                    project_path(project).and_then(|path| path_problem_for(path, true))
+                }
+                _ => None,
+            };
+            if matches!(
+                path_state,
+                ProjectPathState::Missing | ProjectPathState::NotDirectory
+            ) {
+                missing.insert(project_id.to_string(), title);
             }
-            _ => None,
-        };
-        if matches!(
-            path_state,
-            ProjectPathState::Missing | ProjectPathState::NotDirectory
-        ) {
-            missing.insert(project_id.to_string(), title);
+            seen.insert(
+                project_id.to_string(),
+                json!({
+                    "state": path_state.as_str(),
+                    "problem": problem,
+                    "mount": mount,
+                    "missingExtras": missing_extras,
+                }),
+            );
         }
-        seen.insert(
-            project_id.to_string(),
-            json!({ "state": path_state.as_str(), "problem": problem, "mount": mount }),
-        );
-    }
+    }) else {
+        return;
+    };
     let changed: Vec<String> = {
         let Ok(mut last) = published().lock() else {
             return;
@@ -309,10 +380,18 @@ fn check(state: &AppState) {
         let changed = seen
             .iter()
             .filter(|(project_id, now)| {
-                last.get(*project_id)
-                    .map_or(!first && now["state"] != json!("available"), |was| {
-                        was["state"] != now["state"] || was["problem"] != now["problem"]
-                    })
+                last.get(*project_id).map_or(
+                    (!first && now["state"] != json!("available"))
+                        || now["missingExtras"]
+                            .as_array()
+                            .is_some_and(|m| !m.is_empty()),
+                    |was| {
+                        was["state"] != now["state"]
+                            || was["problem"] != now["problem"]
+                            || was.get("missingExtras").unwrap_or(&json!([]))
+                                != now.get("missingExtras").unwrap_or(&json!([]))
+                    },
+                )
             })
             .map(|(project_id, _)| project_id.clone())
             .collect();

@@ -88,7 +88,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        // Settings > Remote > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
+        // Settings > Devices > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
         let reinstalling = !automatic
             && command
                 .get("reinstall")
@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
                 {
                     result.state = GpuiRemoteGxserverConnectState::PairingRequired;
                     result.message = format!(
-                        "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Remote and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Remote, Edit) and Save, or use Pair in the pair-again notice.",
+                        "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Devices and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Devices, Edit) and Save, or use Pair in the pair-again notice.",
                         name = saved_machine_name(&pairing_machine_id)
                     );
                 }
@@ -269,25 +269,33 @@ impl GhostexGpuiApp {
                     nothing kills on drop, so terminate it explicitly or every
                     reconnect leaks a live tunnel process.
                     */
-                    if let Some(mut replaced) = self
+                    let replaced_holder_id = self
                         .remote_gxserver_connections
                         .insert(remote_machine_id.clone(), connection)
-                    {
-                        replaced.terminate();
-                    }
+                        .map(|mut replaced| {
+                            let holder_id = replaced.holder_id;
+                            replaced.terminate();
+                            holder_id
+                        });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
                         gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
                         None,
                         cx,
                     );
-                    // Its Ghostex version and update, for the machine tab and Settings > Remote (app_update.rs).
+                    // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).
                     self.refresh_remote_app_update(remote_machine_id.clone(), cx);
                     // Its sidebar meters read again now, so cards faded while it was away clear
                     // without waiting for the 30-second poll (titlebar/account_usage.rs).
                     self.refresh_titlebar_accounts(cx);
                     // Agents here can use the machine, and the machine's agents this computer.
                     self.renew_connected_computers(true, cx);
+                    if let Some(replaced_holder_id) = replaced_holder_id {
+                        self.release_replaced_connected_computer_holder(
+                            remote_machine_id.as_str(),
+                            replaced_holder_id,
+                        );
+                    }
                     let reconnects_active_remote_docs = self
                         .latest_sidebar_project_snapshot
                         .as_ref()

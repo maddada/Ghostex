@@ -40,6 +40,11 @@ impl QrGrid {
 
 /// The QR tile `size` pixels square (the light quiet zone with the dark modules on it). `None`
 /// draws the tile empty, the placeholder the React component shows while its image renders.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: a pairing QR is a one-time secret (the plan's inventory,
+/// "Connect a device window: the real pairing QR"), and every place that draws one comes here, so
+/// while Broadcast mode is on the tile is drawn without its modules and says why. Copy the code
+/// still copies it: the clipboard is not on screen.
 pub(crate) fn qr_code(grid: Option<&QrGrid>, size: f32) -> AnyElement {
     let mut frame = div()
         .relative()
@@ -47,6 +52,21 @@ pub(crate) fn qr_code(grid: Option<&QrGrid>, size: f32) -> AnyElement {
         .size(px(size))
         .overflow_hidden()
         .bg(hsla(rgb(QR_LIGHT)));
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return frame
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(12.0))
+            .text_size(px(12.0))
+            .line_height(px(17.0))
+            .text_center()
+            .text_color(hsla(rgb(0x52525b)))
+            .child(ghostex_i18n::tr(
+                "The code is hidden while Broadcast mode is on.",
+            ))
+            .into_any_element();
+    }
     if let Some(grid) = grid {
         let total = grid.width + QR_MARGIN_MODULES * 2;
         let scale = size / total as f32;

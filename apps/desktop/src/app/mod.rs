@@ -12,6 +12,11 @@
 // edit is the `pub(crate) ` prefix each moved method needs to stay callable
 // from its siblings.
 pub(crate) mod actions;
+#[cfg(not(ghostex_web))]
+pub(crate) mod broadcast_auto;
+pub(crate) mod broadcast_cover;
+pub(crate) mod broadcast_known_values;
+pub(crate) mod broadcast_page_mask;
 pub(crate) mod consts;
 pub(crate) mod context_menu;
 pub(crate) mod core;
@@ -87,12 +92,14 @@ pub(crate) mod find_prompts_modal_lifecycle;
 pub(crate) mod floating_reveal;
 pub(crate) mod focus;
 pub(crate) mod focused_chat_hotkeys;
+pub(crate) mod freefall;
 pub(crate) mod ghostex_capture;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
 pub(crate) mod import_chats_lifecycle;
 pub(crate) mod interface_scale_zoom;
 pub(crate) mod keyboard_owner;
+pub(crate) mod link_computers;
 pub(crate) mod markdown_table_modal_lifecycle;
 pub(crate) mod mermaid_diagram_modal_lifecycle;
 pub(crate) mod missing_project_folder_modal_lifecycle;
@@ -106,8 +113,10 @@ pub(crate) mod native_changes_host;
 pub(crate) mod native_chat;
 pub(crate) mod native_docs;
 pub(crate) mod native_kanban;
+pub(crate) mod native_media_gen;
 mod native_mode_intro;
 pub(crate) mod native_sidebar;
+pub(crate) mod native_storage;
 pub(crate) mod new_agent_session;
 pub(crate) mod new_bot_modal_lifecycle;
 pub(crate) mod new_coordinator_modal_lifecycle;
@@ -203,6 +212,7 @@ pub(crate) mod voice_agent;
 pub(crate) mod web_page_sleep;
 pub(crate) mod web_runtime_install;
 pub(crate) mod web_runtime_prompt_modal_lifecycle;
+pub(crate) mod windowless_switch_back;
 pub(crate) mod work_link_picker_modal_lifecycle;
 pub(crate) mod work_view;
 pub(crate) mod workarea;

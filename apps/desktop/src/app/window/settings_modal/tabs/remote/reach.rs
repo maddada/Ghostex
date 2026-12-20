@@ -1,4 +1,4 @@
-//! "Phones and computers that can reach this machine": the top of Settings > Remote. Easy
+//! "Phones and computers that can reach this machine": the top of Settings > Devices. Easy
 //! Connect's switch, Connect a phone and Connect a computer (both open the Connect a phone window),
 //! and every waiting and paired device, waiting first.
 //!

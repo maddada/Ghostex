@@ -231,9 +231,12 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(toggle.clone(), expanded, cx)
-            }));
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(toggle.clone(), expanded, row, cx)
+                })
+            });
         let opened = (expanded || motion.is_some()).then(|| {
             let detail = |label: &str, words: String| {
                 (!words.is_empty()).then(|| {

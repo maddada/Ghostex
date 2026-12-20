@@ -11,7 +11,10 @@
 //! them for every workspace). The Grok Bot rows stay on Files & Links (`tools::grok_web`).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/general/browser.rs (the page).
 use crate::data::*;
-use crate::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING;
+use crate::help::{
+    AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING, WINDOWLESS_WEB_VIEWS_SETTING,
+    WINDOWLESS_WEB_VIEWS_SUBTITLE,
+};
 use crate::rows::{row, section, Section};
 
 pub(crate) fn agents() -> Section {
@@ -32,6 +35,7 @@ pub(crate) fn links() -> Section {
         vec![
             row("webLinkOpenTarget", "Open links in", "Open web links from terminal output (Command-click), session chat, and detected dev servers in the project Browser view or the system default browser.").options(WEB_LINK_OPEN_TARGET_OPTIONS),
             row("sessionLinkOpenTarget", "Open session links in", "Open a session's pull requests, issues and Linear tickets (the chips after its title and its links list) in the project Browser view or the system default browser. The phone follows this setting too.").options(SESSION_LINK_OPEN_TARGET_OPTIONS),
+            row("autoWatchPullRequests", "Watch pull requests automatically", "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. Owning session: the session that opened it or works on its branch watches it (or a session that linked it to review it). Its coordinator: the same, but a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.").options(AUTO_WATCH_PULL_REQUESTS_OPTIONS),
         ],
     )
 }
@@ -49,6 +53,7 @@ pub(crate) fn pages() -> Section {
                 "Choose when inactive browser panes sleep, or turn Auto Sleep off. Off also keeps the Browser awake when more than three views are open. Power & Sleep's Views auto sleep after sets it too.",
             )
             .num_options(AUTO_SLEEP_IDLE_MINUTE_OPTIONS),
+            row(WINDOWLESS_WEB_VIEWS_SETTING, "Draw web pages in the window", WINDOWLESS_WEB_VIEWS_SUBTITLE),
         ],
     )
 }

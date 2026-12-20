@@ -19,7 +19,7 @@ pub(super) fn computer_startup_section(
     g: &GeneralCx,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return None;
     }
     let server_on = g.values.bool(START_SERVER);

@@ -46,6 +46,7 @@ pub(super) async fn forward_to_remote_coordinator(
     project_id: &str,
     session_id: &str,
     note: &str,
+    wake: bool,
 ) -> Option<std::result::Result<Value, DomainStateError>> {
     let state = state.clone();
     let (project_id, session_id, note) = (
@@ -64,10 +65,14 @@ pub(super) async fn forward_to_remote_coordinator(
                 message: "Your coordinator is on another computer that this one can't reach now, so the note was not sent. Put it in your final report instead: Ghostex passes that on.".to_string(),
             }));
         };
+        let mut body = json!({ "projectId": project_id, "sessionId": session_id, "note": note });
+        if wake {
+            body["wake"] = json!(true);
+        }
         Some(crate::gbots::call_computer(
             &computer,
             coordinators::THREAD_NOTE_ENDPOINT,
-            json!({ "projectId": project_id, "sessionId": session_id, "note": note }),
+            body,
         ))
     })
     .await
@@ -100,14 +105,35 @@ pub(super) fn prepare_peer_note(
             "This thread is already marked done, so its note was not sent.",
         ));
     }
-    let coordinator_key = thread.coordinator_key();
-    if repository
-        .get_session(&coordinator_key.0, &coordinator_key.1)?
-        .is_none()
-    {
-        return Err(DomainStateError::not_found(
-            "The coordinator session no longer exists.",
-        ));
+    let mut coordinator_key = thread.coordinator_key();
+    let coord_session = repository.get_session(&coordinator_key.0, &coordinator_key.1)?;
+    let coord_retired_or_closed = coordinators::is_session_retired_owner(db, &coordinator_key)
+        || coord_session.as_ref().is_none_or(|s| {
+            !matches!(
+                crate::presentation::effective_lifecycle_state(s).as_str(),
+                "running" | "sleeping"
+            )
+        });
+    if coord_retired_or_closed {
+        if let Some(succ) = coordinators::resolve_verified_successor(
+            db,
+            repository,
+            repository.server_id.as_str(),
+            &coordinator_key,
+        )
+        .filter(|s| s.same_server)
+        {
+            coordinator_key = (succ.project_id, succ.session_id);
+        } else if coord_session.is_none() {
+            return Err(DomainStateError::not_found(
+                "The coordinator session no longer exists.",
+            ));
+        } else {
+            return Err(DomainStateError {
+                code: "targetRetired",
+                message: "The remote thread's coordinator is closed or retired with no active successor, so its note did not wake the closed copy.".to_string(),
+            });
+        }
     }
     let computer = crate::connected_computers::find(server_id)
         .map(|computer| computer.name)

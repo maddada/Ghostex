@@ -208,16 +208,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
             json!(true),
         );
     }
-    // CDXC:Chief 2026-11-08 SEE-ALSO: packages/gx-core/src/sidebar_view/assemble.rs (Show on all Spaces) and apps/desktop/src/app/native_sidebar/chief.rs (Ask before New Chat); the phone follows the computer's two switches. Sent only when they differ from the defaults (off, on).
+    // CDXC:Chief 2026-11-08 SEE-ALSO: packages/gx-core/src/sidebar_view/assemble.rs (Show on all Spaces); the phone follows the computer's switch, sent only when on. `chiefConfirmNewChat` is no longer sent (CDXC:Chief 2026-12-14 in apps/desktop/src/app/window/chief_new_chat_modal.rs), so every phone asks before New Chat, an older one included.
     if settings
         .get("chiefShowOnAllSpaces")
         .and_then(Value::as_bool)
         == Some(true)
     {
         map.insert("chiefShowOnAllSpaces".to_string(), json!(true));
-    }
-    if settings.get("chiefConfirmNewChat").and_then(Value::as_bool) == Some(false) {
-        map.insert("chiefConfirmNewChat".to_string(), json!(false));
     }
     // CDXC:Spaces 2026-11-12 SEE-ALSO: packages/gx-core/src/sidebar_view/active_projects.rs; the phone's Space row leads with the Active projects star while the computer's switch is on (apps/mobile/app/src/spaces/activeProjects.ts). Sent only when off (the default is on); an older phone ignores it.
     if settings
@@ -296,6 +293,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                         let mut project_map = Map::new();
                         insert_present(&mut project_map, "name", project.get("name"));
                         insert_present(&mut project_map, "path", project.get("path"));
+                        // Extra folders beside the main folder (domain/project_folders.rs): additive,
+                        // older phones ignore the key.
+                        insert_present(
+                            &mut project_map,
+                            "extraFolders",
+                            project.get("extraFolders"),
+                        );
                         insert_present(&mut project_map, "projectId", project.get("projectId"));
                         // The project whose header is Main Hub's row (server/src/chief/home.rs `presents_as_home`).
                         if crate::chief::presents_as_home(project) {

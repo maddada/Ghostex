@@ -239,6 +239,36 @@ pub fn current_cli_executable() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("ghostex"))
 }
 
+/// The file this program runs from, for [`cli_command`]. Linux adds ` (deleted)` once an update
+/// replaced it; the name in front is where the new one is.
+pub(crate) fn running_program() -> std::io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    if cfg!(target_os = "linux") {
+        if let Some(path) = program
+            .to_str()
+            .and_then(|path| path.strip_suffix(" (deleted)"))
+        {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    Ok(program)
+}
+
+/// Starts `program`, this very program ([`running_program`]), as the `ghostex` CLI.
+///
+/// CDXC:Cli 2026-12-20 WHY:
+/// gxserver and the CLI are one program that goes by the name it is started with (`invoked_as_cli` in server/src/main.rs), and on Linux `current_exe` names gxserver even in a process started as `ghostex`. Running that path as it is starts gxserver, which answered every Ghostex tool in 13.8.0's Codex chats with "Unknown gxserver command". On Windows the file's own name decides, so `program` must be `ghostex.exe` there, which it is in a process started as the CLI.
+pub(crate) fn cli_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.arg0("ghostex");
+    }
+    command
+}
+
 /// CDXC:Cli 2026-10-23 WHY:
 /// On macOS and Linux `ghostex` is a link to gxserver (CDXC:Release 2026-10-23 in server/src/main.rs), so the realpath above names gxserver, and Linux reports that path as the executable even before it. Callers need the CLI's own entry: its folder holds `skills/` in the app bundle, and the path is what sessions run as `GHOSTEX_CLI_EXECUTABLE`, where gxserver's own name would start the server instead. The bundle's entry is `Contents/Resources/CLI/ghostex`; every other layout keeps the `ghostex` link beside gxserver. Windows reports a hard link under its own name, so `ghostex.exe` needs no mapping.
 pub(crate) fn merged_cli_entry(executable: &Path) -> Option<PathBuf> {

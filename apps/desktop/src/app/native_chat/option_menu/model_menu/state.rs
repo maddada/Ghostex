@@ -19,6 +19,8 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     /// Model rows first, then the footer buttons, as one cursor the arrows walk straight through.
     pub(super) active: usize,
     pub(super) flyout: Option<usize>,
+    /// Actual button positions after the model list shrinks or scrolls.
+    pub(super) button_tops: std::rc::Rc<std::cell::RefCell<Vec<Pixels>>>,
     pub(super) scroll: UniformListScrollHandle,
     /// The tab row, which scrolls sideways when the agents do not fit.
     pub(super) tab_scroll: gpui::ScrollHandle,
@@ -169,6 +171,7 @@ impl ModelMenuState {
             active: selected_row(&view),
             view,
             flyout: None,
+            button_tops: Default::default(),
             scroll: UniformListScrollHandle::new(),
             tab_scroll: gpui::ScrollHandle::new(),
             tab_in_view: None,
@@ -401,7 +404,19 @@ impl ChatOptionMenuPanel {
         }
         let mut marker = shape(&next);
         let current = &self.rows[0]["modelMenu"];
-        if marker["lines"] != current["lines"]
+        // A model with a different set of context variants can insert or remove a button.
+        // Rebuild the cursor and any side list instead of assigning its index to another action.
+        let buttons_changed = state
+            .traits()
+            .iter()
+            .map(|item| &item["id"])
+            .ne(next["traits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| &item["id"]));
+        if buttons_changed
+            || marker["lines"] != current["lines"]
             || marker["error"] != current["error"]
             || marker["search"] != current["search"]
         {

@@ -88,6 +88,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     let root_cache_path = cef_root_cache_path()?;
     drain_pending_workspace_profile_clears(&root_cache_path);
+    super::remote_browser::drain_pending_remote_profile_clears(&root_cache_path);
     /*
     CDXC:Telemetry 2026-06-23-13:18:
     The built-in Default Browser profile and first-party app UI use the app-owned persistent global CEF store, while generated Browser profiles remain memory-backed. Keep CEF file logging disabled and Chromium runtime data out of support-bundle logs.
@@ -171,6 +172,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
                     }
                 });
                 flush_workspace_cookies();
+                super::remote_browser::flush_remote_browser_cookies();
                 async {}
             })
             .detach();
@@ -788,6 +790,16 @@ wrap_keyboard_handler! {
                     handler(BrowserPageMetadataEvent::QuestionStepRequested(action_id));
                     return 1;
                 }
+            }
+            /*
+            CDXC:ContextMenus 2026-12-15 WHY:
+            Ghostex's right-click menu for a page never takes the keyboard (a non-activating popup on macOS and Windows; on Linux X focus stays on the page or its window), so an Escape typed while it was open reached only the page and the menu stayed. The page's owner closes its menu here; the page still gets the key, since only the owner knows whether a menu is open.
+            */
+            if event.windows_key_code == 0x1B
+                && modifiers == 0
+                && let Some(handler) = &self.page_metadata_handler
+            {
+                handler(BrowserPageMetadataEvent::EscapePressed);
             }
             let reload_chord = (event.windows_key_code == 0x74 && modifiers == 0)
                 || (event.windows_key_code == 0x52 && modifiers == primary);

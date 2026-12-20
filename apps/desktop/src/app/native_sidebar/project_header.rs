@@ -35,8 +35,8 @@ impl GhostexGpuiApp {
         let hover_id = id.clone();
         let drag_id = id.clone();
         let scale = appearance.scale;
-        // The home project's header is Main Hub (chief.rs): the flower and "Main Hub", Main Hub's
-        // settings over the project's menu, and its card beside the sidebar; everything else is
+        // The home project's header is Main Hub (chief.rs): the flower and "Main Hub", Start Chief of Staff
+        // over the project's menu before its first open, and its card beside the sidebar; everything else is
         // the project header's own, its click folding it like any project's.
         let home = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
             snapshot
@@ -52,8 +52,11 @@ impl GhostexGpuiApp {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                items.push(json!({ "separator": true }));
-                items.extend(group.menu.as_array().cloned().unwrap_or_default());
+                let project_rows = group.menu.as_array().cloned().unwrap_or_default();
+                if !items.is_empty() && !project_rows.is_empty() {
+                    items.push(json!({ "separator": true }));
+                }
+                items.extend(project_rows);
                 std::sync::Arc::new(Value::Array(items))
             }
             None => group.menu.clone(),
@@ -177,7 +180,10 @@ impl GhostexGpuiApp {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(home_title.clone().unwrap_or_else(|| group.title.clone())),
+                        // Masked in Broadcast mode like session titles (sessions.rs).
+                        .child(crate::app::screenshot_mode::masked_string(
+                            home_title.clone().unwrap_or_else(|| group.title.clone()),
+                        )),
                 )
                 // CDXC:RemoteMachines 2026-11-21 DECISION:
                 // User, of Main Hub's header: "why dont i see the machine icons here so i can click to toggle each machine pls". Main Hub's header draws the same per-computer icons as a project's (the homes are one merged entry since Q1993, so gx-core fills its chips and hides a computer's chats there, its Chief of Staff included), with the same rules: shown while another computer is in the list, clickable only when more than one computer has a Main Hub. Main Hub's title keeps no tooltip of its own; its card opens on hover.
@@ -197,6 +203,15 @@ impl GhostexGpuiApp {
                 // The slashed computer of a project whose folder is missing (folder_mark.rs).
                 .when(home.is_none(), |title| {
                     title.children(self.render_project_folder_mark(
+                        group,
+                        tooltip_span,
+                        appearance,
+                        cx,
+                    ))
+                })
+                // The folder count chip of a project with extra folders (project_folders.rs).
+                .when(home.is_none(), |title| {
+                    title.children(self.render_project_folders_chip(
                         group,
                         tooltip_span,
                         appearance,

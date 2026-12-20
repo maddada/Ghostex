@@ -175,6 +175,18 @@ impl GhostexGpuiApp {
                 },
             );
         }
+        if cef::windowless_pages() {
+            menu = menu
+                .separator()
+                .menu_element(Box::new(UseOlderPageDrawing), |_, _| {
+                    titlebar_popup_standard_menu_row(
+                        BROWSER_ICON_WORLD,
+                        TITLEBAR_POPUP_MENU_ROW_ICON_SIZE,
+                        "Page looks wrong?".to_string(),
+                        false,
+                    )
+                });
+        }
         menu
     }
 
@@ -190,6 +202,12 @@ impl GhostexGpuiApp {
             TITLEBAR_POPUP_MENU_ROW_HEIGHT,
             cef::BrowserPageAppearance::ALL.len(),
         ));
+        if cef::windowless_pages() {
+            rows.extend([
+                TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT,
+                TITLEBAR_POPUP_MENU_ROW_HEIGHT,
+            ]);
+        }
         titlebar_popup_menu_height_for_rows(&rows)
     }
 }

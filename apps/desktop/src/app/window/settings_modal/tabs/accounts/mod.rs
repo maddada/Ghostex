@@ -1,20 +1,21 @@
 //! The Accounts page, its own entry on the Settings rail: the Overview / Rules / Privacy / Tools /
 //! Hubs tabs and the focused pane every task opens in (`overview.rs`), an account's details
-//! (`editor.rs`), the rules (`rules.rs`), Add account (`manager.rs`), the sign-in flows
-//! (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect your accounts
-//! guide.
+//! (`editor.rs`), the rules (`rules.rs`), Add account's wizard (`add_wizard.rs`, `manager.rs`),
+//! the sign-in flows (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect
+//! your accounts guide.
 //!
 //! CDXC:Settings 2026-09-28 WHY:
 //! The page reads and changes accounts through the Settings host's gxserver call
 //! (`/api/agentAccounts`) instead of the React page's `fetch` with the injected bootstrap, so it
 //! works without CEF. Only this computer is offered, as the desktop's React page did
 //! (`getAccountsConnections()` had one connection there).
+mod add_wizard;
 mod agent_reads;
 mod antigravity_sign_in;
-mod chat_login;
 mod claude_ai_wait;
 pub(crate) mod client;
 mod cliproxy_guide;
+mod computers;
 mod connect;
 pub(crate) mod current_chat;
 pub(crate) mod data;
@@ -22,7 +23,10 @@ mod details_usage;
 mod editor;
 mod guide;
 mod helper_tools;
+mod hub_setup;
+mod hub_wizard;
 mod hubs;
+mod hubs_intro;
 mod list;
 mod manager;
 mod menus;
@@ -133,19 +137,37 @@ pub(crate) struct AccountsTab {
     pub(crate) hub_oauth_seq: u64,
     /// The hub account id whose inline Remove confirmation is open (`hubs.rs`).
     pub(crate) hub_account_remove: Option<String>,
+    /// Set up a hub (`hub_setup.rs`), kept while the pane is closed.
+    pub(crate) hub_setup: hub_setup::HubSetup,
+    /// A Sign in its result asked for, run once this computer's accounts list the hub.
+    pub(crate) pending_hub_sign_in: Option<hub_setup::PendingHubSignIn>,
+    /// Set up a hub's first step (`hub_wizard.rs`): "I already have one" is picked instead of
+    /// Create a new hub.
+    pub(crate) hub_wizard_have: bool,
+    /// The open Set up a hub or Add a hub pane is the wizard's second step, so Back returns to it.
+    pub(crate) hub_wizard_step_two: bool,
+    /// The agent picked on Add account's first step (`add_wizard.rs`).
+    pub(crate) add_wizard_pick: &'static str,
+    /// The open sign-in step was reached from Add account's first step, so Back returns to it.
+    pub(crate) add_wizard_step_two: bool,
+    /// Add account's sign-in step for an agent with one account per computer: where its own CLI's
+    /// sign-in stands (`add_wizard.rs`).
+    pub(crate) cli_login: Option<add_wizard::CliLoginStep>,
     /// The machine whose accounts the page shows (the machine picker's pick); `None` is this
     /// computer. Changing it starts the page over on that machine.
     shown_machine: Option<String>,
     /// The sign-ins row's Details are open (What Ghostex reads).
     pub(crate) sign_ins_details: bool,
     change_access: bool,
-    chat_login: Option<chat_login::Login>,
     /// The tab shown while no focused pane is open (`overview.rs`).
     pub(crate) view: AccountsView,
     /// The agent the Rules tab shows.
     pub(crate) rules_provider: &'static str,
     /// The agents whose Install & sign in waits for its install to open the browser.
     pub(crate) install_then_sign_in: HashSet<&'static str>,
+    /// Every other computer's accounts as an account's Computers list last read them, by
+    /// computer (`local` for this one), with when the read started (`computers.rs`).
+    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
 }
 
 /// Where the page's machine pick stands.
@@ -163,20 +185,21 @@ pub(crate) enum Pane {
     Account(String),
     /// A provider's rules for new sessions and limits.
     Rules(&'static str),
-    Purpose(&'static str),
-    ChatLogin(&'static str),
-    /// A Claude or Codex Add account sign-in.
+    /// Add account's second step for Claude or Codex: another saved account's sign-in.
     Add(&'static str),
-    /// Add account's agent picker.
-    AddPick,
-    /// Track usage only: the usage-only meters to pick from.
-    AddUsagePick,
+    /// Add account's first step: the agent to add (`add_wizard.rs`).
+    AddWizard,
     /// The receipt after a sign-in added this account (its id).
     Added(String),
-    /// A Cursor, Antigravity or Copilot sign-in.
+    /// Add account's second step for Grok Build, Copilot, Antigravity or Cursor: its own CLI's
+    /// sign-in on this computer, then its usage entry (`add_wizard.rs`).
     AddUsage(&'static str),
     /// Add a CLIProxyAPI hub.
     AddHub,
+    /// Set up a CLIProxyAPI hub on this or a connected computer (`hub_setup.rs`).
+    SetUpHub,
+    /// Set up a hub's first step: create a new hub or connect one you run (`hub_wizard.rs`).
+    HubWizard,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -260,6 +283,13 @@ impl AccountsTab {
             hub_oauth: None,
             hub_oauth_seq: 0,
             hub_account_remove: None,
+            hub_setup: hub_setup::HubSetup::default(),
+            pending_hub_sign_in: None,
+            hub_wizard_have: false,
+            hub_wizard_step_two: false,
+            add_wizard_pick: "claude",
+            add_wizard_step_two: false,
+            cli_login: None,
             commit_inputs: HashSet::new(),
             claude_ai_polling: false,
             pending_reconnect: None,
@@ -270,10 +300,10 @@ impl AccountsTab {
             shown_machine: None,
             sign_ins_details: false,
             change_access: false,
-            chat_login: None,
             view: AccountsView::Overview,
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
+            computer_reads: HashMap::new(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -305,6 +335,17 @@ impl AccountsTab {
         {
             page.pane = Some(Pane::Account(account_id.clone()));
             page.pending_reconnect = Some(account_id);
+        }
+        // A computer row's settings button in the usage pop-up opens that account's page on that
+        // computer, its usage there included.
+        if let Some(account_id) = page
+            .store
+            .read(cx)
+            .request()
+            .initial_accounts_account
+            .clone()
+        {
+            page.pane = Some(Pane::Account(account_id));
         }
         // Back to Settings after a claude.ai sign-in returns to that account.
         if let Some(account_id) = claude_ai_wait::take_reopen_account() {
@@ -360,7 +401,7 @@ impl AccountsTab {
             self.duplicate = None;
             self.connected = None;
             self.flows.clear();
-            self.chat_login = None;
+            self.cli_login = None;
             self.install_then_sign_in.clear();
             self.editors.clear();
             self.setups.clear();
@@ -426,7 +467,7 @@ impl AccountsTab {
     }
 
     /// Whether this page masks account emails: Hide emails, or screenshot mode
-    /// (CDXC:ScreenshotMode 2026-11-20 in app/screenshot_mode.rs).
+    /// (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     pub(crate) fn hide_emails(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
         store.bool("hideAccountEmails") || store.bool("screenshotMode")
@@ -598,12 +639,18 @@ impl AccountsTab {
     /// Shows `pane`. Leaving an account saves what its focused field still holds and forgets its
     /// draft, so returning starts fresh; a finished sign-in's flow is dropped too.
     pub(crate) fn select_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.hub_wizard_step_two = matches!(pane, Pane::SetUpHub | Pane::AddHub)
+            && (self.pane == Some(Pane::HubWizard)
+                || (self.hub_wizard_step_two && self.pane.as_ref() == Some(&pane)));
+        self.add_wizard_step_two = matches!(pane, Pane::Add(_) | Pane::AddUsage(_))
+            && (self.pane == Some(Pane::AddWizard)
+                || (self.add_wizard_step_two && self.pane.as_ref() == Some(&pane)));
         self.reset_navigation(cx);
         if !matches!(pane, Pane::Add(_)) {
             self.install_then_sign_in.clear();
         }
-        if !matches!(pane, Pane::ChatLogin(_)) {
-            self.chat_login = None;
+        if self.pane.as_ref() != Some(&pane) {
+            self.leave_cli_login_step(cx);
         }
         if self.pane.as_ref() == Some(&pane) {
             return;
@@ -739,27 +786,26 @@ impl AccountsTab {
                 account.id() == *id
                     && (account.usage_only() || providers.contains(&account.provider().as_str()))
             }),
-            Pane::Rules(provider)
-            | Pane::Purpose(provider)
-            | Pane::ChatLogin(provider)
-            | Pane::Add(provider) => providers.contains(provider),
-            Pane::AddPick | Pane::AddUsage(_) | Pane::AddUsagePick => true,
+            Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
+            Pane::AddWizard | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
+            Pane::SetUpHub | Pane::HubWizard => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };
         self.pane.clone().filter(exists)
     }
 
-    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows Screen sharing
-    /// directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
+    /// CDXC:Settings 2026-12-12 DECISION: the approved Privacy page shows this section directly below What Ghostex reads, superseding the 2026-11-27 power-user fold here.
+    /// It was named Screen sharing until 2026-12-14 (Q1563), then Screenshot privacy; since 2026-12-16 it is Broadcast privacy, as OrcDev grew Screenshot mode into Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
     fn render_screen_sharing_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
-        let (hide_switch, screenshot_mode, values) = {
+        let (hide_switch, screenshot_mode, auto_on, values) = {
             let store = self.store.read(cx);
             (
                 store.bool("hideAccountEmails"),
                 store.bool("screenshotMode"),
+                store.bool("broadcastAutoOn"),
                 store.values(),
             )
         };
@@ -782,13 +828,13 @@ impl AccountsTab {
                 },
                 cx,
             ),
-            // CDXC:ScreenshotMode 2026-11-20 DECISION in app/screenshot_mode.rs.
+            // CDXC:ScreenshotMode 2026-12-16 DECISION in app/screenshot_mode.rs.
             toggle_field_with(
                 &p,
                 "screenshot-mode",
-                RowSpec::new("Screenshot mode")
+                RowSpec::new("Broadcast mode")
                     .hint(
-                        "Hide names and addresses on this computer. This also hides sidebar meters and other workspaces.",
+                        "Hide emails, keys, IPs, hosts, account names and your home folder on screen, and cover web pages until you allow them. Syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
                     )
                     .keyed(&values, "screenshotMode"),
                 screenshot_mode,
@@ -805,8 +851,28 @@ impl AccountsTab {
                 },
                 cx,
             ),
+            // CDXC:ScreenshotMode 2026-12-19 DECISION in app/screenshot_mode.rs.
+            toggle_field_with(
+                &p,
+                "broadcast-auto-on",
+                RowSpec::new("Turn on Broadcast mode automatically")
+                    .hint(
+                        "While Ghostex shares this computer's screen, or your phone records its screen. It turns off again when that stops.",
+                    )
+                    .keyed(&values, "broadcastAutoOn"),
+                auto_on,
+                Some(super::super::fields::reset_key::<Self>("broadcastAutoOn")),
+                |page: &mut Self, next, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| {
+                        store.update_setting("broadcastAutoOn", json!(next), cx)
+                    });
+                },
+                cx,
+            ),
         ];
-        settings_section(&p, "Screen sharing", None, None, rows).map(IntoElement::into_any_element)
+        settings_section(&p, "Broadcast privacy", None, None, rows)
+            .map(IntoElement::into_any_element)
     }
 
     /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
@@ -914,6 +980,7 @@ impl Render for AccountsTab {
         self.sync_active(cx);
         self.apply_preview_state(window, cx);
         self.start_pending_reconnect(cx);
+        self.drive_pending_hub_sign_in(cx);
         let (p, search, searching) = {
             let store = self.store.read(cx);
             (
@@ -959,7 +1026,9 @@ impl Render for AccountsTab {
                     "outside ghostex",
                     "what ghostex reads",
                     "sign-ins",
-                    "screen sharing",
+                    "screenshot privacy",
+                    "broadcast",
+                    "stream",
                 ]
                 .iter()
                 .any(|word| query.contains(word))
@@ -995,18 +1064,44 @@ impl Render for AccountsTab {
             self,
             &p,
             &store,
-            |shown| {
-                match shown {
+            |shown| match shown {
                 Some(name) => format!(
                     "Showing the accounts saved on {name}. Sign-ins run there, and their sign-in page opens here."
                 ),
-                None => "Pick a connected remote machine to see its accounts and sign them in from here.".to_string(),
-            }
+                None => "Pick a connected computer to see its accounts and sign them in from here."
+                    .to_string(),
             },
             window,
             cx,
         ) {
             blocks.push(PageBlock::section("accounts-machine", picker));
+        }
+        if self.shown_machine.is_some()
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAccounts",
+                "Saved accounts and their settings",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
+        if self.shown_machine.is_none()
+            && !searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAccounts",
+                "Saved accounts and their settings",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("accounts-follow-main", row));
         }
         // Don't allow on the sign-ins row: Ghostex reads no Claude or Codex account, so their
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
@@ -1019,7 +1114,6 @@ impl Render for AccountsTab {
             self.install_then_sign_in.clear();
             self.flows.clear();
             self.pending_job = None;
-            self.chat_login = None;
         }
         // An account toast's Open Accounts (and the preview) still name a provider's rules pane.
         if !denied

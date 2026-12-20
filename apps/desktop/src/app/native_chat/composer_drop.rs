@@ -59,3 +59,28 @@ impl NativeChatView {
         }
     }
 }
+
+impl NativeChatView {
+    /// A sidebar row released on the chat box's band. The band hides the pane under it from GPUI's
+    /// drop dispatch, so the host gets the drop from here, after this update ends (it updates this
+    /// view again to type the link).
+    pub(super) fn drop_composer_session_rows(
+        &mut self,
+        drag: &crate::app::native_sidebar::drag::SidebarDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let Some(app) = self.config.app.clone() else {
+            self.set_composer_drop_hover(false, cx);
+            return;
+        };
+        let chat = cx.entity();
+        let drag = drag.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.drop_sidebar_rows_on_chat_box(&chat, &drag, window, cx);
+            });
+        });
+    }
+}

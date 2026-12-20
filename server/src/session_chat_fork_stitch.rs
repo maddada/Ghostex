@@ -653,7 +653,7 @@ fn unstitched(
     before_offset: Option<u64>,
 ) -> std::io::Result<SessionChatStitchedPage> {
     Ok(SessionChatStitchedPage {
-        page: read_session_chat_tail_page(agent, file_path, limit, before_offset)?,
+        page: (*read_session_chat_tail_page(agent, file_path, limit, before_offset)?).clone(),
         fork_info: None,
     })
 }
@@ -719,7 +719,7 @@ pub fn read_session_chat_tail_page_stitched(
             limit.saturating_sub(row_count),
             window_end,
         )?;
-        let (mut chunk, page_lifecycle, file_has_more, page_before_offset) = match page {
+        let (mut chunk, page_lifecycle, file_has_more, page_before_offset) = match &*page {
             SessionChatTailPage::NotFound => {
                 if first_read {
                     return Ok(SessionChatStitchedPage {
@@ -739,9 +739,14 @@ pub fn read_session_chat_tail_page_stitched(
                 before_offset,
             } => {
                 if first_read && hop == 0 && window_end.is_none() {
-                    codex_stats = page_stats;
+                    codex_stats = page_stats.clone();
                 }
-                (messages, lifecycle, has_more, before_offset)
+                (
+                    messages.clone(),
+                    lifecycle.clone(),
+                    *has_more,
+                    *before_offset,
+                )
             }
         };
         if first_read {

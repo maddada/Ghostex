@@ -90,7 +90,10 @@ fn recording(src: &str, dir: &Path) -> Result<Option<PathBuf>, String> {
     if !path.is_file() {
         return Err(format!("Could not find a video at {}", path.display()));
     }
-    snapshot(fs::File::open(path).map_err(|e| e.to_string())?).map(Some)
+    let file = crate::agents::KeptOut::for_page_in(dir)
+        .open(&path)
+        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+    snapshot(file).map(Some)
 }
 
 pub(super) fn video(

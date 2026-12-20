@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use crate::agents::session_chat_prompt_setting;
-use crate::connectors::{connector_card_outcome, ConnectorCardAnswer, CONNECTOR_CARD_LABELS};
+use crate::connectors::{connector_card_labels, connector_card_outcome, ConnectorCardAnswer};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
@@ -191,7 +191,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
         }
     }
     if kind == "connector" {
-        card["labels"] = json!(CONNECTOR_CARD_LABELS);
+        card["labels"] = json!(stored.as_ref().map(connector_card_labels));
     }
     // The thread's Switch account opens its own chat's account panel, which the coordinator's
     // chat cannot aim at another session: its card lists the other saved accounts instead, each
@@ -268,6 +268,17 @@ fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Valu
 /// A thread's title as its coordinator's cards name it.
 pub fn thread_title_of(session: &Value) -> String {
     super::endpoint::session_title_of(session)
+}
+
+/// What a lead is told when the user picks Switch to <agent> on a linked worker's limit card.
+pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id: &str) -> String {
+    let label = match agent_id {
+        "codex" => "Codex",
+        _ => "Claude",
+    };
+    format!(
+        "The user picked \"Switch to {label}\" on the usage limit card of worker {worker_ref} (\"{worker_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on in a new {label} worker: read what it did (`ghostex read-session-chat {worker_ref}`), then `ghostex lead start {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Close the old one with `ghostex agents close {worker_ref}` when ready."
+    )
 }
 
 /// What the coordinator is told when the user picks Switch to <agent> on a thread's limit card.
@@ -389,10 +400,11 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .then(|| live.card["prompt"]["toolUseId"].as_str())
         .flatten()
         .and_then(connector_card_outcome);
+    let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
     let (status, answer) = match connector_outcome {
-        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", CONNECTOR_CARD_LABELS[0]),
-        Some(ConnectorCardAnswer::Always) => ("answeredInThread", CONNECTOR_CARD_LABELS[1]),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", CONNECTOR_CARD_LABELS[2]),
+        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
+        Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
+        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(2)),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),
@@ -644,7 +656,8 @@ fn relayed_thread(
     ))
 }
 
-/// Whether `thread` (on this computer or another) is a thread of `coordinator`.
+/// Whether `thread` (on this computer or another) is a thread of `coordinator` or a worker
+/// linked under a local lead (`lead_links`).
 fn thread_of(
     db: &rusqlite::Connection,
     thread: &RelayKey,
@@ -653,9 +666,13 @@ fn thread_of(
     Ok(if thread.0.is_empty() {
         super::records::read_thread(db, &thread.1, &thread.2)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
+            || crate::agents::lead_links::read_lead_link(db, &thread.1, &thread.2)?
+                .is_some_and(|link| link.lead_key() == *coordinator)
     } else {
         super::read_remote_thread(db, thread)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
+            || crate::agents::lead_links::read_remote_lead_link(db, &thread.0, &thread.1, &thread.2)
+                .is_some_and(|link| link.lead_key() == *coordinator)
     })
 }
 

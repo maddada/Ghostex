@@ -95,6 +95,7 @@ pub fn apply_reopen(
     watch: Option<(&str, Option<&str>, i64)>,
 ) -> Result<bool, DomainStateError> {
     let own_transaction = db.is_autocommit();
+    let _threads_guard = own_transaction.then(super::records::CoordinatorThreadsWriteGuard::new);
     let transaction = if own_transaction {
         Some(
             Transaction::new_unchecked(db, TransactionBehavior::Immediate)

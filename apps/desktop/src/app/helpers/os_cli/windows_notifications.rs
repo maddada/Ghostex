@@ -87,12 +87,19 @@ fn xml_text(text: &str) -> String {
 
 fn show_toast(
     title: &str,
+    subtitle: Option<&str>,
     body: &str,
     click: Option<(String, &str)>,
 ) -> ::windows::core::Result<()> {
+    let subtitle_xml = subtitle
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("<text>{}</text>", xml_text(value)))
+        .unwrap_or_default();
     let xml = format!(
-        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text>{}<text>{}</text></binding></visual><audio silent="true"/></toast>"#,
         xml_text(title),
+        subtitle_xml,
         xml_text(body),
     );
     let document = XmlDocument::new()?;
@@ -143,6 +150,7 @@ pub(crate) fn gpui_deliver_windows_notification(
     };
     match show_toast(
         &candidate.title,
+        candidate.subtitle.as_deref(),
         &candidate.body,
         Some((candidate.session_id.clone(), group)),
     ) {
@@ -162,6 +170,7 @@ pub(crate) fn gpui_deliver_windows_test_notification() -> GpuiMacOSNotificationD
     }
     match show_toast(
         "Agent task complete",
+        None,
         "This is a Ghostex notification test.",
         None,
     ) {

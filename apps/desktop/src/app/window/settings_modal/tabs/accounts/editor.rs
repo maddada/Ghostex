@@ -312,7 +312,7 @@ impl AccountsTab {
                     p,
                     "accounts-reconnect",
                     super::widgets::account_logo(p, provider, 26.),
-                    format!("Reconnect {}", account_text(&account.name(), hide)),
+                    format!("Reconnect {}", account_text(&account.shown_name(), hide)),
                     Some("Your chat history and preferences stay in place.".into()),
                     vec![flow],
                     vec![],
@@ -398,6 +398,7 @@ impl AccountsTab {
             );
         }
         blocks.extend(self.detail_usage(p, account, window, cx));
+        blocks.extend(self.render_computers_section(p, account, cx));
         blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
@@ -447,7 +448,7 @@ impl AccountsTab {
             status_tag(p, "Auto-switch off", TagTone::Off)
         };
         let tag_tip = if account.user_disabled() {
-            "You paused this account. Set Use this account to Automatically or Only when I pick it to use it again."
+            "You paused this account. Set Use this account to Automatically or Manual to use it again."
         } else if account.synced_from().is_some() {
             "Sign in on this computer to use this account here."
         } else if account.needs_sign_in() {
@@ -498,7 +499,7 @@ impl AccountsTab {
                             .line_height(px(26.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(account_text(&account.name(), hide)),
+                            .child(account_text(&account.shown_name(), hide)),
                     )
                     .child(
                         div()
@@ -528,16 +529,24 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    fn set_automatic(&mut self, account: &Account, eligible: bool, cx: &mut Context<Self>) {
+    fn set_automatic(
+        &mut self,
+        account: &Account,
+        eligible: bool,
+        rigid: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.account_request(
             json!({"operation":"update","id":account.id(),"name":account.name(),
-                   "color":account.color(),"eligible":eligible}),
+                   "color":account.color(),"eligible":eligible,"rigid":rigid}),
             None,
             cx,
         );
     }
 
-    /// Automatic, manual or paused. Pausing never interrupts existing work.
+    /// Automatic, Manual (flexible), Manual (rigid) or paused. Pausing never interrupts existing
+    /// work. Manual (rigid) is CDXC:AgentProviders 2026-12-15 (server/src/accounts/model.rs
+    /// `keeps_its_sessions`).
     pub(super) fn render_use_row(
         &mut self,
         p: &SettingsPalette,
@@ -551,12 +560,15 @@ impl AccountsTab {
             "paused"
         } else if account.eligible() {
             "auto"
+        } else if account.rigid() {
+            "rigid"
         } else {
             "manual"
         };
         let options = [
             ("auto", "Automatically"),
-            ("manual", "Only when I pick it"),
+            ("manual", "Manual (flexible)"),
+            ("rigid", "Manual (rigid)"),
             ("paused", "Paused"),
         ]
         .map(|(value, label)| SettingOption {
@@ -565,10 +577,13 @@ impl AccountsTab {
         });
         let description = match value {
             "auto" => "New chats and automatic switches can use it.",
-            "manual" => "Only used when you choose it. Automatic switching skips it.",
-            _ => {
-                "Choose Automatically or Only when I pick it to resume with your previous sidebar setting."
+            "manual" => {
+                "Only used when you choose it. At a limit, its chats move to an Automatically account."
             }
+            "rigid" => {
+                "Only used when you choose it. Its chats never move to another account, and a coordinator's workers use it too."
+            }
+            _ => "Choose Automatically or Manual to resume with your previous sidebar setting.",
         };
         let disabled_now = account.user_disabled();
         let previous = account.clone();
@@ -589,14 +604,15 @@ impl AccountsTab {
                     }
                     let pause = next == "paused";
                     let auto = next == "auto";
+                    let rigid = next == "rigid";
                     if pause == disabled_now {
-                        page.set_automatic(&previous, auto, cx);
+                        page.set_automatic(&previous, auto, rigid, cx);
                         return;
                     }
                     let this = cx.weak_entity();
                     let saved_id = id.clone();
                     page.account_request(
-                        json!({ "operation": "setEnabled", "id": id, "enabled": !pause, "eligible": auto }),
+                        json!({ "operation": "setEnabled", "id": id, "enabled": !pause, "eligible": auto, "rigid": rigid }),
                         Some(Box::new(move |ok, cx| {
                             if !ok { return; }
                             let _ = this.update(cx, |page, cx| {
@@ -606,7 +622,7 @@ impl AccountsTab {
                                 let saved = page.client.read(cx).data.as_ref()
                                     .and_then(|data| data.accounts().into_iter().find(|a| a.id() == saved_id));
                                 if !pause && let Some(account) = saved && account.eligible() != auto {
-                                    page.set_automatic(&account, auto, cx);
+                                    page.set_automatic(&account, auto, rigid, cx);
                                 }
                             });
                         })),
@@ -1257,7 +1273,7 @@ impl AccountsTab {
                             .text_color(hsla(p.foreground))
                             .child(format!(
                                 "Remove {} from Ghostex?",
-                                account_text(&account.name(), hide)
+                                account_text(&account.shown_name(), hide)
                             )),
                     )
                     .child(

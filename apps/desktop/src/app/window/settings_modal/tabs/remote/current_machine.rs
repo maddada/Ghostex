@@ -169,7 +169,7 @@ pub(super) fn this_computer_rows(
                 .into_any_element(),
         ),
     );
-    let icon_row = icon_row(tab, t, cx);
+    let icon_row = icon_row(tab, t, window, cx);
     let short_name_row = short_name_row(tab, t, window, cx);
     let ssh_row = ssh_row(tab, t, window, cx);
     vec![name_row, short_name_row, icon_row, ssh_row]
@@ -178,26 +178,31 @@ pub(super) fn this_computer_rows(
 /// This computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core computer_icons.rs): kept on
 /// this computer by its gxserver, so the phone and other computers show it too. It replaces the
 /// short name, which the sidebar no longer draws.
-fn icon_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+fn icon_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    window: &Window,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
     remote_row(
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(10.0))
-            .py(px(10.0))
-            .child(row_main(
-                t,
-                "Icon",
-                "Marks this computer in the sidebar while more than one computer is there, on every device that reaches it.",
-            ))
-            .child(super::computer_icon::computer_icon_picker(
-                tab,
-                t,
-                ghostex_gx_core::LOCAL_MACHINE_ID,
-                cx,
-            ))
-            .into_any_element(),
-        None,
+        row_main(
+            t,
+            "Icon",
+            "Marks this computer in the sidebar while more than one computer is there, on every device that reaches it.",
+        ),
+        Some(
+            div()
+                .w(px(240.0))
+                .flex_shrink_0()
+                .child(super::computer_icon::computer_icon_picker(
+                    tab,
+                    t,
+                    ghostex_gx_core::LOCAL_MACHINE_ID,
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+        ),
     )
 }
 

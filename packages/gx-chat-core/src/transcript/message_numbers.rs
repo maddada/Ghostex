@@ -156,7 +156,7 @@ pub fn append_inline(current: &str, pill: &str) -> String {
 }
 
 /// Whether `message` is one the user wrote, which is what gets a number: a prompt row the agent
-/// recorded, not a queued copy, an optimistic echo, Ghostex's own notes, another agent's message or
+/// recorded, not a queued copy, an optimistic echo, Ghostex's own notes and prompts, another agent's message or
 /// report, a background agent's report, or a row the chat hides or folds (local command output,
 /// interruptions, hook context).
 pub fn is_own_prompt(message: &ChatMessage) -> bool {
@@ -168,6 +168,7 @@ pub fn is_own_prompt(message: &ChatMessage) -> bool {
         && crate::transcript::noise::classify_suppressed_turn(message).is_none()
         && !crate::session::appended_notes::is_system_only(message)
         && !crate::transcript::turns::is_agent_conversation(message)
+        && !crate::transcript::internal_wake::is_system_prompt(message)
         && !crate::transcript::turns::is_subagent_report(message)
         && !shown_text(message).trim().is_empty()
 }

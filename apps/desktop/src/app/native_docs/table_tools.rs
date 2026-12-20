@@ -40,7 +40,7 @@ const ACTION_HEIGHT: f32 = 22.0;
 const TOOLBAR_BUTTON: f32 = 24.0;
 
 fn tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    move |window, cx| gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+    move |window, cx| crate::app::screenshot_mode::tooltip(text).build(window, cx)
 }
 
 /// The controls for the caret's table, in the editor's own coordinates (the rows the gutter
@@ -186,7 +186,7 @@ pub(crate) fn render_table_tools(
                 .hover(move |style| style.bg(hover))
                 .when(state.is_none(), |this| this.opacity(0.55))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
                 })
                 .child(svg().path(icon).size(px(14.0)).text_color(text))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {

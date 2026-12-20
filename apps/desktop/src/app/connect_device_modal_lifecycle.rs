@@ -45,7 +45,7 @@ fn rpc(path: &str, params: Value, timeout: Duration) -> Result<Value, String> {
 /// CDXC:RemotePairing 2026-11-11 FIX: GitHub #559. These answers carry the status one level down,
 /// and the window read `binaryFound` and `enabled` at the top: the missing helper read as present,
 /// so the window never installed it, turned Easy Connect on without it and waited for a code that
-/// could not come. Settings > Remote reads it the same way (`read_tailcat_status_result`).
+/// could not come. Settings > Devices reads it the same way (`read_tailcat_status_result`).
 fn tailcat_status(answer: Value) -> Value {
     match answer.get("status") {
         Some(status) if status.is_object() => status.clone(),
@@ -184,16 +184,27 @@ pub(crate) fn waiting_devices_of(answer: &Value) -> Vec<WaitingDevice> {
         .flatten()
         .filter_map(|device| {
             let platform = text(device, "platform").unwrap_or_default();
+            let pin = text(device, "pin").filter(|pin| !pin.trim().is_empty());
+            let words: Vec<String> = device
+                .get("words")
+                .and_then(Value::as_array)
+                .map(|words| {
+                    words
+                        .iter()
+                        .filter_map(|word| word.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if pin.is_none() && words.is_empty() {
+                return None;
+            }
             Some(WaitingDevice {
+                pending_id: text(device, "id").unwrap_or_default(),
                 name: text(device, "name").unwrap_or_else(|| "A new device".to_string()),
                 kind_label: kind_label(&platform),
                 phone: is_phone_platform(&platform),
-                words: device
-                    .get("words")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|word| word.as_str().map(str::to_string))
-                    .collect(),
+                pin,
+                words,
                 approval_id: text(device, "approvalId").filter(|id| !id.is_empty())?,
                 sets_up_ssh: device.get("setsUpSsh").and_then(Value::as_bool) == Some(true),
             })
@@ -250,7 +261,7 @@ fn poll() -> ConnectPoll {
 
 impl GhostexGpuiApp {
     /// Opens the Connect a phone window for the `remoteSetup` open message (sidebar menu >
-    /// Connect a phone; `device: "computer"` from Settings > Remote's Connect a computer).
+    /// Connect a phone; `device: "computer"` from Settings > Devices's Connect a computer).
     pub(crate) fn open_gpui_connect_device_modal(
         &mut self,
         message: &Value,
@@ -431,7 +442,7 @@ impl GhostexGpuiApp {
     }
 
     /// Reads what the window's Tailscale way shows: whether Tailscale is switched on in Settings
-    /// and, when it is, the checklist Settings > Remote's Tailscale row draws from the same answer.
+    /// and, when it is, the checklist Settings > Devices's Tailscale row draws from the same answer.
     fn read_connect_device_tailscale(&mut self, cx: &mut gpui::Context<Self>) {
         let enabled = shared_settings::shared_sidebar_settings_snapshot()
             .object()

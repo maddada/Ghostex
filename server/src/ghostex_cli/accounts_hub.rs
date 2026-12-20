@@ -24,6 +24,9 @@ pub(super) const HELP: &str = "Usage: ghostex accounts hub [list] [--json]
                                 [--management-key-file <path|-> | --management-key-stdin |
                                  --clear-management-key] [--json]
        ghostex accounts hub remove <hub> [--json]
+       ghostex accounts hub setup [--computer <name>] [--name <text>]
+                                [--listen tailscale|local|<ip>] [--port <n>] [--no-connect] [--json]
+       ghostex accounts hub sign-in claude|codex [<hub>] [--no-browser] [--json]
 
 CLIProxyAPI hubs you run yourself (the CLIProxyAPI built-in extension; turn it on on each
 computer first, in Settings > Extensions > Built-in or from a terminal there with
@@ -38,8 +41,23 @@ from standard input (-), never from the command line, and never printed:
 Only one key can come from standard input per command. A new --address needs the client key
 again (and the management key, when the hub has one): saved keys never go to a new address.
 
-Run hub add, update, or remove in Settings > Accounts or from a terminal outside Ghostex
-(agent sessions and Ghostex terminal panes can't add, change or remove hubs).";
+setup installs CLIProxyAPI on this computer, or on a connected one with --computer, and runs
+it as a background service (a systemd user service on Linux, a LaunchAgent on macOS), or takes
+over a hub already running there as one: its old config is kept beside it, it gets new keys
+(old client keys keep working) and session affinity is turned on. It turns the CLIProxyAPI
+extension on and adds the hub to the hub list on that computer and on this one (--no-connect
+leaves this computer's list alone). A new hub listens on the computer's Tailscale address
+(--listen tailscale, the default, so your other computers reach it) or only on itself
+(--listen local); --listen and --port also move a hub it takes over. The keys go straight
+into the hub lists and are never printed:
+  ghostex accounts hub setup --computer m7-arch --name Arch
+
+sign-in signs a Claude or Codex account into a hub from this computer's browser, like
+Add account in Settings > Accounts. --no-browser prints the page to open anywhere; paste the
+address its last page ends on (the one that doesn't load) back into the terminal.
+
+Run hub setup, add, update, remove and sign-in in Settings > Accounts or from a terminal outside
+Ghostex or over SSH (agent sessions and Ghostex terminal panes can't set up or change hubs).";
 
 #[derive(Default)]
 struct Options {
@@ -275,6 +293,11 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
     {
         println!("{HELP}");
         return Ok(());
+    }
+    match args.first().map(String::as_str) {
+        Some("setup") => return super::accounts_hub_setup::setup(&args[1..]),
+        Some("sign-in" | "signin") => return super::accounts_hub_setup::sign_in(&args[1..]),
+        _ => {}
     }
     let (command, rest) = match args.first().map(String::as_str) {
         Some("add" | "update" | "remove" | "list") => (args[0].as_str(), &args[1..]),

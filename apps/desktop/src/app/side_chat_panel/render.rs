@@ -2,7 +2,6 @@
 //! shows its chat.
 
 use gpui::AnyElement;
-use gpui::AnyView;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement;
 use gpui::MouseButton;
@@ -118,7 +117,7 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(title),
+                        .child(crate::app::screenshot_mode::masked_string(title)),
                 )
                 .child(self.render_view_strip_side_chat_tab_close_button(tab_id, is_showing, cx))
             })
@@ -216,7 +215,7 @@ impl GhostexGpuiApp {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .child(AnyView::from(view).cached(gpui::StyleRefinement::default().size_full()))
+            .child(Self::cached_native_chat(view))
             .into_any_element()
     }
 }

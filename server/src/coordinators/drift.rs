@@ -134,10 +134,11 @@ pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    match crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
-        .ok()?
-    {
-        crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages),
+    let page =
+        crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
+            .ok()?;
+    match &*page {
+        crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         crate::session_chat::SessionChatTailPage::NotFound => None,
     }
 }
@@ -237,6 +238,82 @@ fn misses_marked_sections(reply: &str) -> bool {
     reply.chars().count() >= MIN_UNMARKED_REPLY_CHARS
         && !reply.contains("```questions")
         && !ghostex_gx_chat_core::transcript::marked_sections::has_any_marker(reply)
+}
+
+/// Whether the newest turn's triggering user prompt was an internal wake/report (not typed by
+/// the user).
+fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> bool {
+    let Some(prompt) = messages.iter().rposition(|message| {
+        message.role == SessionChatRole::User
+            && !message.queued
+            && message.blocks.iter().any(
+                |block| matches!(block, SessionChatBlock::Text { text } if !text.trim().is_empty()),
+            )
+    }) else {
+        return false;
+    };
+    let text = messages[prompt]
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            SessionChatBlock::Text { text } => Some(text.trim()),
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    super::is_internal_coordinator_wake_text(&text)
+}
+
+/// Whether the newest turn invoked `start-thread`.
+fn turn_ran_start_thread(messages: &[SessionChatMessage]) -> bool {
+    turn_tool_calls(messages).is_some_and(|calls| {
+        calls.iter().any(|(name, input)| {
+            shell_command(name, input).is_some_and(|cmd| cmd.contains("start-thread"))
+        })
+    })
+}
+
+/// Detects Coordinator v2 chat replies that echo Inbox bucket headings (`Needs you:`, `Blocked:`,
+/// `Done:`, `In progress:`, `Kicked off:`, `Since last time:`) or legacy marked-section emojis.
+fn has_v2_inbox_echo_section(reply: &str) -> bool {
+    if ghostex_gx_chat_core::transcript::marked_sections::has_any_marker(reply) {
+        return true;
+    }
+    let mut in_code = false;
+    for raw in reply.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || trimmed.is_empty() {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches(['#', '*', '_', '-', ' '])
+            .trim_end_matches(['*', '_'])
+            .trim()
+            .to_ascii_lowercase();
+        for prefix in [
+            "needs you:",
+            "needs you",
+            "blocked:",
+            "done:",
+            "in progress:",
+            "kicked off:",
+            "since last time:",
+            "also since last time:",
+        ] {
+            if cleaned == prefix
+                || (prefix.ends_with(':') && cleaned.starts_with(prefix))
+                || (cleaned.starts_with(prefix) && cleaned[prefix.len()..].starts_with(':'))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The tool calls of the newest turn: those after the last prompt in `messages`. `None` when the
@@ -1045,6 +1122,11 @@ pub fn coordinator_drift_delivery(
     let mut summary_digest: Option<String> = None;
     if let Some(compaction) = newest_compaction(&messages) {
         if record.compaction.as_deref() != Some(compaction.as_str()) {
+            super::compaction_policy::record_compaction_observed(
+                db,
+                key,
+                Some(compaction.as_str()),
+            );
             if !first_look {
                 record.problems_digest = None;
                 record.problems_reminded_at_turn = None;
@@ -1105,7 +1187,8 @@ pub fn coordinator_drift_delivery(
             // Only the paced slips wait their turns; the unpinged one goes every time it happens
             // (CDXC:Coordinators 2026-11-28 at `unpinged_needs_you`).
             let paced = !slips.is_empty();
-            if unpinged_needs_you(&reply, written_at, &paths.root_dir, db, key, session) {
+            let v2_inbox_echo = is_v2 && has_v2_inbox_echo_section(&reply);
+            if !is_v2 && unpinged_needs_you(&reply, written_at, &paths.root_dir, db, key, session) {
                 slips.push(DriftSlip::Unpinged);
             }
             if let Some(reminder) = drift_reminder(&slips) {
@@ -1114,13 +1197,61 @@ pub fn coordinator_drift_delivery(
                     record.reminded_at_turn = Some(record.turns);
                 }
             }
-            // Q675: also catch replies naming specific phantom Q tags even when another unrelated
-            // ask is open (where `unpinged_needs_you` stays silent).
-            if !slips.contains(&DriftSlip::Unpinged) {
+            if v2_inbox_echo {
+                // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `stop-needs-you-loop`):
+                // Forbid `Needs you:` / `Done:` / `In progress:` / `Since last time:` chat
+                // footers on Coordinator v2 instead of nudging with legacy phantom-tag reminders.
+                notes.push(
+                    "Reminder: never write `Needs you:`, `Blocked:`, `Done:`, `In progress:`, or `Since last time:` sections in chat (Inbox already tracks them). Keep start replies to 1 line and internal wakes to `ok`.".to_string(),
+                );
+            } else if !is_v2 && !slips.contains(&DriftSlip::Unpinged) {
+                // Q675: also catch replies naming specific phantom Q tags even when another unrelated
+                // ask is open (where `unpinged_needs_you` stays silent).
                 let missing =
                     phantom_question_tags(&reply, written_at, &paths.root_dir, db, key, session);
                 if let Some(note) = phantom_tags_note_for(&missing, is_v2) {
                     notes.push(note);
+                }
+            }
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1123/Q1124/Q1125):
+            // Enforce v2 Inbox-first chat discipline across BOTH CLI and Native Chat (ACP):
+            // (1) internal wakes (thread reports/notes/pipeline/peer messages) must reply only `ok`
+            //     in chat (routing any user-facing result to Inbox);
+            // (2) start-thread turns keep chat to 1 short line (putting catches in Inbox > Pings);
+            // (3) direct answers longer than a quick 1-2 line lookup belong in Inbox via
+            //     `ghostex coordinator answer` or a Live page.
+            if is_v2 {
+                let server_id = session
+                    .get("serverId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let repo = crate::domain::DomainRepository::new(db, server_id);
+                let checks = super::control::checks(paths, &repo, &key.0, &key.1);
+                if checks.reply_length_check {
+                    let internal_wake = turn_prompt_is_internal_wake(&messages);
+                    if internal_wake && !super::is_quiet_ack_text(&reply) {
+                        notes.push(
+                            "Reminder: your last turn replied in chat to an internal wake/report instead of replying `ok`. Never narrate merges, releases, or thread updates in chat; put user-facing results into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok`.".to_string(),
+                        );
+                    } else if !internal_wake
+                        && !v2_inbox_echo
+                        && !reply.contains("```visual")
+                        && !reply.contains("```questions")
+                        && super::stop_guard::is_long_reply_without_page_for_v2(
+                            &reply,
+                            super::stop_guard::StopRole::Coordinator,
+                        )
+                    {
+                        if turn_ran_start_thread(&messages) {
+                            notes.push(
+                                "Reminder: after starting work, reply in 1 crisp line naming what started (no brief recap, bullet plan, or W<n>); put any catch, offline computer, or needed approval in Inbox > Pings (`item ask` / `needs-you add`).".to_string(),
+                            );
+                        } else {
+                            notes.push(
+                                "Reminder: keep Coordinator v2 chat to 1-2 short lines for quick factual questions; put longer answers or steps in Inbox with `ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page.".to_string(),
+                            );
+                        }
+                    }
                 }
             }
             // Coordinators v2: `start-thread` auto-attaches or auto-creates a `moving` work item

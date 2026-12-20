@@ -48,6 +48,26 @@ mod linux_x11_scale;
 pub(crate) fn linux_inherited_wayland_display() -> Option<&'static str> {
     None
 }
+
+/// Settings > Browser > Pages' "Draw web pages in the window" row reads what the app chose at
+/// launch (cef/windowless_pages.rs); the preview opens no web pages, so nothing was chosen.
+mod cef {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum WindowedReason {
+        SoftwareGraphics,
+    }
+
+    pub(crate) fn windowed_reason() -> Option<WindowedReason> {
+        None
+    }
+
+    pub(crate) fn windowless_saved_at_start() -> bool {
+        false
+    }
+}
+
+// The row's Restart Now button (app/actions.rs); the preview has no handler for it.
+gpui::actions!(ghostex_gpui, [RestartGhostexGpui]);
 #[path = "../app/window/native_modal_kit/mod.rs"]
 mod native_modal_kit;
 #[path = "../app/window/session_handoff_modal.rs"]
@@ -83,6 +103,10 @@ mod close_buttons_demo;
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
 mod connect_device_modal;
+#[path = "../app/window/coordinator_control.rs"]
+mod coordinator_control;
+#[path = "native_modal_demo/coordinator_control.rs"]
+mod coordinator_control_demo;
 #[path = "native_modal_demo/coordinator_details.rs"]
 mod coordinator_details_demo;
 #[path = "../app/window/coordinator_details_modal.rs"]
@@ -234,10 +258,19 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+/// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
+#[path = "native_modal_demo/resources_popup.rs"]
+mod resources_popup_demo;
 #[path = "../app/window/update_available_modal.rs"]
 mod update_available_modal;
 #[path = "native_modal_demo/updates_menu.rs"]
 mod updates_menu_demo;
+/// An account usage pop-up, drawn from the app's own account_usage files.
+#[path = "native_modal_demo/usage_popup.rs"]
+mod usage_popup_demo;
+/// The pop-up's "Updated 45s ago" reads ISO times through notification_feed/mod.rs.
+pub(crate) use usage_popup_demo::notification_feed;
+pub(crate) use usage_popup_demo::prelude::*;
 /// Usage's Cost view while its computers are read, drawn from the app's own render.rs and data.rs.
 #[allow(dead_code)]
 #[path = "native_modal_demo/usage_loading.rs"]
@@ -996,6 +1029,8 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
         "usage-loading" => usage_loading_demo::open(&demo, cx),
+        "usage-popup" => usage_popup_demo::open(&demo, cx),
+        "resources-popup" => resources_popup_demo::open(&demo, cx),
         "share-popover" => share_popover_demo::open(&demo, cx),
         "share-link-popover" => share_link_popover_demo::open(&demo, cx),
         "share-inbox-ping" => share_link_popover_demo::open_inbox_ping(&demo, cx),
@@ -1015,6 +1050,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "missing-project-folder" => missing_project_folder_demo::open(&demo, cx),
         "rename-session" => rename_session_demo::open(&demo, cx),
         "new-orchestrator" => new_coordinator_demo::open(&demo, cx),
+        "coordinator-control" => coordinator_control_demo::open(&demo, cx),
         "orchestrator-memory" => coordinator_details_demo::open(&demo, cx),
         "gbot-settings" => gbot_settings_demo::open(&demo, cx),
         "gbot-team" => gbot_team_demo::open(&demo, cx),

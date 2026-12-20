@@ -425,7 +425,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_automations_page()),
     ));
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
-    // separate Connect a Phone and Connect a Computer, here and on Settings > Remote. Connect a
+    // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a
     // Device" row.
     more.push(intent("Connect a Phone", "devices", "remoteSetup"));
@@ -492,21 +492,15 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_external_url(DISCORD_URL)),
     ));
     // Opens the Send Bug / Feedback pop-up (apps/desktop/src/app/window/feedback_modal/).
-    more.push(intent("Send Bug / Feedback with AI", "message-circle", "feedback"));
+    more.push(intent(
+        "Send Bug / Feedback with AI",
+        "message-circle",
+        "feedback",
+    ));
     more.push(MenuItem::separator());
 
-    // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and
-    // Import Sessions on 2026-12-03 for Import Chats... above (CDXC:ChatImport).
-    let mut tools = Vec::new();
-    if input.host.menu_panels {
-        tools.push(panel("Extensions", "puzzle", MENU_PANEL_EXTENSIONS));
-        tools.push(panel("Dev servers", "world", MENU_PANEL_DEV_SERVERS));
-        tools.push(panel("Resources", "device-desktop", MENU_PANEL_RESOURCES));
-    }
-    if !tools.is_empty() {
-        more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
-    }
-
+    // The Tools submenu (Extensions, Dev servers, Resources) left for the rail's ⋯ menu on
+    // 2026-12-19 (CDXC:Sidebar on `sidebar_rail::RAIL_MENU_GROUPS`).
     if input.host.app_lifecycle {
         let mut app = Vec::new();
         for action in APP_LIFECYCLE_ACTIONS {
@@ -536,11 +530,10 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more
 }
 
-/// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row (or Tools
-/// row) opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
+/// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
 ///
 /// CDXC:Sidebar 2026-11-27 DECISION:
-/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback, the rest of Tools and the Ghostex submenu.
+/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
 /// The menu's Ask Ghostex AI row opened the sample-question popup that starts a Ghostex Help chat, and the rail's opens Ask Ghostex AI's chat: one name, one purpose, so it counts as a duplicate (Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs `native_sidebar_more_menu_now` (where the rows leave), apps/desktop/src/app/sidebar_rail/host.rs `sidebar_rail_item_state` (whether the rail offers the item).
 pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {

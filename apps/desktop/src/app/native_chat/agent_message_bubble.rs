@@ -53,6 +53,7 @@ impl NativeChatView {
         key: &str,
         card: &Value,
         body: String,
+        real_body: Option<&str>,
         references: &Value,
         sent: bool,
         p: &ChatAppearance,
@@ -70,12 +71,20 @@ impl NativeChatView {
         look.prose = p.strengthened(p.primary);
         look.code_text = p.primary;
         let words = if long && !expanded {
-            self.markdown(format!("{key}:preview"), preview, &Value::Null, &look, cx)
+            self.markdown_real(
+                format!("{key}:preview"),
+                preview,
+                card["realPreview"].as_str(),
+                &Value::Null,
+                &look,
+                cx,
+            )
         } else {
-            self.markdown(key.to_string(), body, references, &look, cx)
+            self.markdown_real(key.to_string(), body, real_body, references, &look, cx)
         };
         let more = long.then(|| {
             let toggle_key = key.to_string();
+            let row = self.current_disclosure_row();
             div()
                 .id(SharedString::from(format!("{key}:more")))
                 .mt(px(6.0 * s))
@@ -87,7 +96,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .child(if expanded { "Show less" } else { "Show more" })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                 }))
         });
         let bubble = div()

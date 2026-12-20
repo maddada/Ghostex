@@ -7,6 +7,7 @@
 //! SEE-ALSO: server/src/coordinators/idle_wait.rs (what an idle thread owes), server/src/coordinators/board.rs (where a thread lands).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -33,10 +34,26 @@ fn live() -> &'static Mutex<HashMap<SessionKey, ThreadLive>> {
     LIVE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static LIVE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the supervisor's thread-live table actually changes.
+pub fn live_generation() -> u64 {
+    LIVE_GENERATION.load(Ordering::Acquire)
+}
+
+/// Bumps `live_generation` when another live in-memory reading (such as a remote thread's wait
+/// kind) changes.
+pub(crate) fn note_live_changed() {
+    LIVE_GENERATION.fetch_add(1, Ordering::Release);
+}
+
 /// Replaces every thread's entry with the supervisor's latest tick.
 pub fn replace_thread_live(next: HashMap<SessionKey, ThreadLive>) {
     if let Ok(mut current) = live().lock() {
-        *current = next;
+        if *current != next {
+            *current = next;
+            LIVE_GENERATION.fetch_add(1, Ordering::Release);
+        }
     }
 }
 

@@ -46,6 +46,8 @@ pub(crate) struct HubPalette {
     pub(crate) tab_hotkey_active: Rgba,
     pub(crate) editor: EditorColors,
     pub(crate) light: bool,
+    /// Set in the main window: the two-pane frame draws the Settings window's backdrop.
+    pub(crate) backdrop: Option<crate::app::helpers::SettingsBackdrop>,
 }
 
 /// Monaco's built-in `vs-dark` and `vs` themes as the React editor drew them. Monaco outlines
@@ -152,20 +154,24 @@ impl HubPalette {
             tab_hotkey_active: if light { rgb(0x404040) } else { rgb(0xc5c5c5) },
             editor,
             light,
+            backdrop: None,
         }
     }
 
-    /// The Hub drawn in the main window (the rail's takeover) takes the chat's panel look: its list,
-    /// editor and two-pane frame are the chat box's fill and edge, the colour the Inbox and the
-    /// composer use, so the two read the same over the theme's artwork and follow every theme.
-    ///
-    /// CDXC:AgentLauncher 2026-12-10 DECISION:
-    /// User, of the Agents Hub view's light grey panes over the artwork: "please make it less light make it match the look of this instead background wise", pointing at the chat's Inbox and composer. The panes reuse `ChatAppearance::composer_background` and `composer_border` (with window glass when it is on; `agents_hub_modal_lifecycle.rs` passes them as `chat_panes`) instead of the frosted dialog washes; the Hub's own window keeps the dialog palette.
-    pub(crate) fn embedded_in_main_window(mut self, chat_panes: Option<(Rgba, Rgba)>) -> Self {
-        if let Some((panel, line)) = chat_panes {
-            self.panel = panel;
-            self.editor.background = panel;
-            self.line = line;
+    /// The Hub drawn in the main window (the rail's takeover) takes the Settings window's look:
+    /// its two-pane frame is the Settings backdrop (`hub_layout`), the list and editor sit on it
+    /// clear, and every hairline is Settings' (CDXC:DesignSystem 2026-12-14 on `SettingsBackdrop`,
+    /// which supersedes the chat box fill the user asked for on 2026-12-10).
+    pub(crate) fn embedded_in_main_window(
+        mut self,
+        backdrop: Option<crate::app::helpers::SettingsBackdrop>,
+    ) -> Self {
+        if let Some(b) = backdrop {
+            let clear = gpui::Rgba::from(b.surface);
+            self.panel = clear;
+            self.editor.background = clear;
+            self.line = b.line.into();
+            self.backdrop = Some(b);
         }
         self
     }

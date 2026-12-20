@@ -59,15 +59,14 @@ of its threads. When the user wants a separate session they chat to directly, ad
 `--standalone` (not linked, no reports to the coordinator), and use
 `ghostex coordinator unlink <thread-ref>` to turn an existing thread into one
 (both need 10.24.0 or later).
-Only if the user asks for sessions to report to you without making you a
-coordinator: `ghostex agents guide leads`.
+Only if the user says "use ghostex leads command": `ghostex agents guide leads`.
 
 ## Other computers
 
 When the user has connected another computer, you can start, message and read
 sessions there, and its agents can do the same here. `ghostex computers` lists
-the connected computers. It needs the computer connected in Settings > Remote >
-Remote machines (on either side) with its Agent access switch on, and Ghostex
+the connected computers. It needs the computer connected in Settings > Devices >
+Saved computers (on either side) with its Agent access switch on, and Ghostex
 10.44 or later on both computers. A computer with Agent access off refuses with
 a plain error: tell the user, who turns it on in that computer's Edit dialog.
 

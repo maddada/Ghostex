@@ -43,6 +43,7 @@ pub(crate) fn at_ms(at: &str) -> Option<i64> {
 }
 
 /// One turn of the chat: from a message of the user's (or a thread's report) to the next.
+#[derive(Clone, Debug)]
 pub struct Turn {
     start_ms: i64,
     /// The message starting it.
@@ -110,6 +111,65 @@ pub fn turns_for_work(state: &ChatState) -> Vec<Turn> {
     } else {
         Vec::new()
     }
+}
+
+/// Cached [`turns_for_work`] output, reused while `state.messages.composed` has not moved.
+#[derive(Clone, Debug)]
+pub struct KeptTurns {
+    compose_generation: u64,
+    composed_len: usize,
+    first_id: Option<String>,
+    last_id: Option<String>,
+    last_blocks: Option<usize>,
+    last_timestamp: Option<i64>,
+    last_has_prose: bool,
+    turns: std::sync::Arc<Vec<Turn>>,
+}
+
+/// [`turns_for_work`], reusing `kept` while `state.messages.composed` holds.
+pub fn turns_for_work_kept(
+    state: &ChatState,
+    kept: &mut Option<KeptTurns>,
+) -> Option<std::sync::Arc<Vec<Turn>>> {
+    if crate::extras::work_source::work_of(state).is_none() {
+        *kept = None;
+        return None;
+    }
+    let composed = &state.messages.composed;
+    let compose_generation = state.messages.compose_generation;
+    let composed_len = composed.len();
+    let first_id = composed.first().map(|message| message.id.as_str());
+    let last = composed.last();
+    let last_id = last.map(|message| message.id.as_str());
+    let last_blocks = last.map(|message| message.blocks.len());
+    let last_timestamp = last.and_then(|message| message.timestamp);
+    let last_has_prose = last.is_some_and(|message| {
+        message.role == ChatRole::Assistant && crate::transcript::prose::has_prose(&message.blocks)
+    });
+    if let Some(entry) = kept.as_ref() {
+        if entry.compose_generation == compose_generation
+            && entry.composed_len == composed_len
+            && entry.first_id.as_deref() == first_id
+            && entry.last_id.as_deref() == last_id
+            && entry.last_blocks == last_blocks
+            && entry.last_timestamp == last_timestamp
+            && entry.last_has_prose == last_has_prose
+        {
+            return Some(std::sync::Arc::clone(&entry.turns));
+        }
+    }
+    let built = std::sync::Arc::new(turns(state));
+    *kept = Some(KeptTurns {
+        compose_generation,
+        composed_len,
+        first_id: first_id.map(str::to_string),
+        last_id: last_id.map(str::to_string),
+        last_blocks,
+        last_timestamp,
+        last_has_prose,
+        turns: std::sync::Arc::clone(&built),
+    });
+    Some(built)
 }
 
 /// The turn a change at `at` happened in: the last one that started at or before it.
@@ -461,18 +521,20 @@ pub(crate) fn thread_wait_needs_user(thread: &Value) -> bool {
         return true;
     }
     match text(thread, "waitKind") {
-        "approval" | "signIn" => true,
+        "approval" | "secret" | "signIn" => true,
         "usageLimit" | "agentExited" | "question" => false,
         "" => text(thread, "state") == "waiting",
         _ => false,
     }
 }
 
-/// The highest-priority attached thread on `item` that genuinely needs the user: approvals first,
-/// then sign-in, then exhausted usage limits, then any other user-blocking wait.
+/// The highest-priority attached thread on `item` that genuinely needs the user: approvals and
+/// secret cards first, then sign-in, then exhausted usage limits, then any other user-blocking wait.
 pub(crate) fn waiting_user_thread(item: &Value) -> Option<&Value> {
     let priority = |thread: &Value| -> u8 {
-        if thread["needsApproval"] == true || text(thread, "waitKind") == "approval" {
+        if matches!(text(thread, "waitKind"), "secret" | "approval")
+            || thread["needsApproval"] == true
+        {
             0
         } else if text(thread, "waitKind") == "signIn" {
             1
@@ -577,17 +639,17 @@ pub(crate) fn thread_wait_copy(
     now_ms: i64,
 ) -> (String, String, &'static str, &'static str) {
     let thread_title = text(thread, "title").trim();
-    let is_approval = text(thread, "waitKind") == "approval" || thread["needsApproval"] == true;
-    let wait_kind = if is_approval {
-        "approval"
-    } else {
-        match text(thread, "waitKind") {
-            "signIn" => "signIn",
-            "usageLimit" => "usageLimit",
-            _ => "other",
-        }
+    let wait_kind = match text(thread, "waitKind") {
+        "secret" => "secret",
+        "approval" => "approval",
+        "signIn" => "signIn",
+        "usageLimit" => "usageLimit",
+        _ if thread["needsApproval"] == true => "approval",
+        _ => "other",
     };
     let title = match wait_kind {
+        "secret" if !thread_title.is_empty() => format!("Secret needed in {thread_title}"),
+        "secret" => "Secret needed".to_string(),
         "approval" if !thread_title.is_empty() => format!("Approval needed in {thread_title}"),
         "approval" => "Approval needed".to_string(),
         "signIn" if !thread_title.is_empty() => format!("Sign in required in {thread_title}"),
@@ -605,6 +667,7 @@ pub(crate) fn thread_wait_copy(
         raw_summary.to_string()
     } else {
         match wait_kind {
+            "secret" => "Waiting for a secret".to_string(),
             "approval" => "Waiting for your approval".to_string(),
             "signIn" => "Account login expired".to_string(),
             "usageLimit" => match format_reset_countdown(text(thread, "waitResetsAt"), now_ms) {
@@ -622,10 +685,10 @@ pub(crate) fn thread_wait_copy(
         Some(reference) => format!("{reference} \u{b7} {detail}"),
         None => detail,
     };
-    let open_label = if wait_kind == "approval" {
-        "Open approval"
-    } else {
-        "Open thread"
+    let open_label = match wait_kind {
+        "secret" => "Open secret card",
+        "approval" => "Open approval",
+        _ => "Open thread",
     };
     (title, subtitle, wait_kind, open_label)
 }
@@ -716,6 +779,110 @@ fn thread_wait_dock_row(item: &Value, thread: &Value, turns: &[Turn], now_ms: i6
     row
 }
 
+/// First `http://` or `https://` Live page URL (`/visual/<16..64 hex>`) found outside fenced code
+/// blocks in `text`, if any. Used to attach an `Open Live page` footer button on legacy ask or
+/// to-do cards that link a Live page when that page is not already open in Pings
+/// (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+pub(super) fn first_live_page_url(text: &str) -> Option<String> {
+    let mut fenced = false;
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let lower = raw_line.to_ascii_lowercase();
+        let mut search = 0;
+        while let Some(rel) = lower[search..].find("/visual/") {
+            let at = search + rel;
+            let id_start = at + "/visual/".len();
+            let id_len = raw_line.as_bytes()[id_start..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            let id_end = id_start + id_len;
+            let right_ok = raw_line
+                .as_bytes()
+                .get(id_end)
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'));
+            if (16..=64).contains(&id_len) && right_ok {
+                let prefix = &raw_line[..at];
+                let url_start = prefix
+                    .rfind(|c: char| {
+                        c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`')
+                    })
+                    .map_or(0, |idx| idx + 1);
+                let tail_end = raw_line[id_end..]
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\'' | '`')
+                    })
+                    .map_or(raw_line.len(), |offset| id_end + offset);
+                let candidate = raw_line[url_start..tail_end]
+                    .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'));
+                let lower_cand = candidate.to_ascii_lowercase();
+                if (lower_cand.starts_with("http://") || lower_cand.starts_with("https://"))
+                    && visual_page_id_of(candidate).is_some()
+                {
+                    return Some(candidate.to_string());
+                }
+            }
+            search = id_start;
+        }
+    }
+    None
+}
+
+/// Extracts the lowercase page id from a `/visual/<id>` Live page URL, if `url` is one.
+fn visual_page_id_of(url: &str) -> Option<String> {
+    let trimmed = url
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let (_, id) = trimmed.rsplit_once("/visual/")?;
+    let id = id.trim();
+    ((16..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| id.to_ascii_lowercase())
+}
+
+/// Whether an ask-less `status == "needs"` work item is already represented by an open Live page
+/// in this chat's Inbox, so emitting a bare `work-done:` Done/Reply Ping card would duplicate it
+/// (CDXC:Coordinators 2026-12-15 DECISION on W464/W470).
+fn item_covered_by_open_live_page(state: &ChatState, item: &Value) -> bool {
+    if !text(item, "escalatedAsk").is_empty() {
+        return false;
+    }
+    if item["openLivePage"] == true {
+        return true;
+    }
+    let linked_ids: Vec<String> = item["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|link| visual_page_id_of(text(link, "url")))
+        .chain(visual_page_id_of(text(item, "link")))
+        .collect();
+    if linked_ids.is_empty() {
+        return false;
+    }
+    let removed = crate::questions::later::removed_ids(state);
+    state.transcript_view.askers.iter().any(|asker| {
+        matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) && !asker.answered
+            && !asker.obsolete
+            && !removed.contains(&asker.id)
+            && linked_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&asker.id))
+    })
+}
+
 /// The chips under an item card: the threads on it, its steps, what it asks of the user, its
 /// links. Never "You" or "Coordinator": the card's status already says whose turn it is.
 ///
@@ -804,7 +971,17 @@ pub fn item_chips(item: &Value, now_ms: i64) -> Vec<Value> {
                 "tone": crate::extras::coordinator_board::link_tone(link),
             })
         } else {
-            json!({ "kind": if kind == "link" { "file" } else { "link" }, "label": text(link, "label") })
+            let raw_label = text(link, "label");
+            let label = match visual_page_id_of(url) {
+                Some(page_id)
+                    if raw_label.trim().is_empty()
+                        || raw_label.trim().eq_ignore_ascii_case(&page_id) =>
+                {
+                    "Live page"
+                }
+                _ => raw_label,
+            };
+            json!({ "kind": if kind == "link" { "file" } else { "link" }, "label": label })
         };
         if !url.is_empty() {
             chip["command"] = json!({ "type": "openMarkdownLink", "href": url });
@@ -1309,10 +1486,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // the newer ones, so long-lived tasks do not squat in the first rows (they stay reachable under
     // the "N more" line and in the Work panel).
     let q_rows = question_rows(state, context, now_ms);
-    // Q4683 A: collect tags and page ids of open multi-question Live pages so page-owned item asks
-    // do not spawn duplicate standalone ask rows.
+    // Q4683 A + CDXC:Coordinators 2026-12-15 DECISION (G6vgz.Q1609): collect tags of open
+    // multi-question Live pages, and page ids of ALL open question Live pages (1+ questions,
+    // `seenOnly != true`), so standalone asks or to-dos pointing at an open question Live page do
+    // not spawn duplicate Ping rows outside it.
     let mut multi_page_tags: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut multi_page_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut open_question_page_ids: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
     for (_, row) in &q_rows {
         if row["page"] == true && row["seenOnly"] != true {
             let tags: Vec<&str> = row["tags"]
@@ -1325,10 +1505,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 for tag in tags {
                     multi_page_tags.insert(tag.to_ascii_uppercase());
                 }
-                let pid = text(row, "pageId").to_ascii_lowercase();
-                if !pid.is_empty() {
-                    multi_page_ids.insert(pid);
-                }
+            }
+            let pid = text(row, "pageId").to_ascii_lowercase();
+            if !pid.is_empty() {
+                open_question_page_ids.insert(pid);
             }
         }
     }
@@ -1361,6 +1541,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         needs.extend(
             live_todos
                 .into_iter()
+                .filter(|(_, row)| {
+                    open_question_page_ids.is_empty()
+                        || !text_references_any_page(
+                            &format!("{}\n{}", text(row, "title"), text(row, "body")),
+                            &open_question_page_ids,
+                        )
+                })
                 .map(|(at, row)| (now_ms - at > DAY_MS, at, row)),
         );
         snoozed_rows.extend(snoozed_todos);
@@ -1419,12 +1606,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 }
                 continue;
             }
-            // Q4683 A: suppress item asks owned by an open multi-question Live page.
+            // Q4683 A + G6vgz.Q1609: suppress item asks owned by or linking an open question Live
+            // page (whether it asks one question or several).
             let ask_tag = text(ask, "tag");
             if !ask_tag.is_empty() && multi_page_tags.contains(&ask_tag.to_ascii_uppercase()) {
                 continue;
             }
-            if !multi_page_ids.is_empty() && ask_references_any_page(ask, &multi_page_ids) {
+            if !open_question_page_ids.is_empty()
+                && ask_references_any_page(ask, &open_question_page_ids)
+            {
                 continue;
             }
             let key = format!("work-ask:{}:{ask_tag}", text(item, "ref"));
@@ -1524,6 +1714,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             });
             row["showInChat"] = show_in_chat(&turns, asked_in, &key);
             row["context"] = context_of(ask);
+            // If an ask (e.g. from an older server) links a Live page that is not already open in
+            // Pings, expose the floating card's native "Open Live page" button in its footer
+            // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+            if let Some(url) = first_live_page_url(text(ask, "detail"))
+                .or_else(|| first_live_page_url(text(ask, "text")))
+            {
+                row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+            }
             // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock (`reminder_of`).
             if reminder_of(ask, &key, state, now_ms) {
                 row["reminder"] = json!(true);
@@ -1651,6 +1849,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(key) = done_answer_key(item) else {
             continue;
         };
+        if item_covered_by_open_live_page(state, item) {
+            continue;
+        }
         // Done pressed here: it leaves at once, as an answered ask does (CDXC:SessionChat
         // 2026-12-07 in `needs_you::rows_split`); a refused Done takes the pick back and it returns.
         if answers.contains_key(&key) {
@@ -1687,6 +1888,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "needs": true,
         });
         if !escalated_tag.is_empty() {
+            row["escalatedAsk"] = json!(escalated_tag);
             row["preview"] = json!(format!(
                 "Waiting on your pick on question {escalated_tag} for over 24 hours."
             ));
@@ -1709,6 +1911,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(thread) = waiting_user_thread(item) else {
             continue;
         };
+        // A local worker's secret card is already forwarded straight above the chat box
+        // (extras/secret_requests.rs): skip adding a redundant "Open thread" row in the Inbox dock.
+        if text(thread, "waitKind") == "secret"
+            && text(thread, "serverId").is_empty()
+            && crate::extras::secret_requests::has_open_forwarded_from(
+                state,
+                text(thread, "projectId"),
+                text(thread, "sessionId"),
+            )
+        {
+            continue;
+        }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
         let row = thread_wait_dock_row(item, thread, turns, now_ms);
         needs.push((now_ms - at > DAY_MS, at, row));
@@ -1796,7 +2010,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     //
     // CDXC:Coordinators 2026-11-24 DECISION:
     // User: combine the Handled and Done drawers into one collapsed "Recent" drawer (green
-    // circle-check header icon, ordered after Snoozed), sorted newest first, keeping each row's
+    // circle-check header icon, dropped 2026-12-13: CDXC:Coordinators on native_chat dock_group_label;
+    // ordered after Snoozed), sorted newest first, keeping each row's
     // distinct icon and right-side content, with "Archive all" archiving everything in Recent.
     let newest_turn = turns.len().checked_sub(1);
     let mut done_entries: Vec<(i64, Value)> = Vec::new();
@@ -1898,11 +2113,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();
-    let page_statuses: Vec<Value> = statuses
-        .iter()
-        .filter(|row| !text(row, "pageId").is_empty())
-        .cloned()
-        .collect();
+    // What Catch up goes through after the pings: everything under Finished, pages and to-do
+    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -2030,11 +2243,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // renderer from before it draws nothing for it.
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
-        // Catch up goes through the statuses that are pages; a to-do style one is read in place.
-        "catchUpButton": super::inbox_catch_up::button(&rows, &page_statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &page_statuses),
+        "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // The open Inbox's line where the pings were once nothing is left to answer or read
+        // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
+        // nothing for it.
+        "caughtUp": super::inbox_fold::caught_up(&rows, &statuses),
         // How many pings count: the header's pink number on a chat with no board, less the
         // pings marked read (`inbox_pings::unread_count`). A renderer from before it counts the
         // rows itself.
@@ -2079,26 +2295,47 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     format!("{what}{kept}")
 }
 
-/// Whether `ask` references any page id in `page_ids` (via `/p/<id>` in steps, detail or text).
+/// Whether `haystack` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>`).
+fn text_references_any_page(haystack: &str, page_ids: &std::collections::BTreeSet<String>) -> bool {
+    let lower = haystack.to_ascii_lowercase();
+    page_ids
+        .iter()
+        .any(|id| lower.contains(&format!("/visual/{id}")) || lower.contains(&format!("/p/{id}")))
+}
+
+/// Whether `ask` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>` in steps,
+/// detail or text).
 fn ask_references_any_page(ask: &Value, page_ids: &std::collections::BTreeSet<String>) -> bool {
     let haystack = format!(
         "{}\n{}\n{}",
         text(ask, "steps"),
         text(ask, "detail"),
         text(ask, "text")
-    )
-    .to_ascii_lowercase();
-    page_ids
-        .iter()
-        .any(|id| haystack.contains(&format!("/p/{id}")))
+    );
+    text_references_any_page(&haystack, page_ids)
 }
 
 /// Extracts dedupe keys (Q-tags and pageIds) for a dock row (Q4682 C).
 fn row_dedupe_keys(row: &Value) -> Vec<String> {
     let mut keys = Vec::new();
-    let page_id = text(row, "pageId").trim().to_ascii_lowercase();
-    if !page_id.is_empty() {
-        keys.push(format!("page:{page_id}"));
+    let mut push_page = |raw: &str| {
+        let page_id = raw.trim().to_ascii_lowercase();
+        if !page_id.is_empty() {
+            let k = format!("page:{page_id}");
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    };
+    push_page(text(row, "pageId"));
+    let key = text(row, "key");
+    if text(row, "kind") == "item" || key.starts_with("work-done:") || key.starts_with("work-ask:")
+    {
+        for chip in row["chips"].as_array().into_iter().flatten() {
+            if let Some(id) = visual_page_id_of(text(&chip["command"], "href")) {
+                push_page(&id);
+            }
+        }
     }
     let mut push_tag = |raw: &str| {
         let t = raw.trim().to_ascii_uppercase();
@@ -2112,6 +2349,7 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
         }
     };
     push_tag(text(row, "tag"));
+    push_tag(text(row, "escalatedAsk"));
     for tag in row["tags"]
         .as_array()
         .into_iter()
@@ -2123,7 +2361,6 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
     for part in text(&row["reply"], "tag").split_whitespace() {
         push_tag(part);
     }
-    let key = text(row, "key");
     if let Some(tag) = key.strip_prefix("needs-you:") {
         push_tag(tag);
     } else if let Some(rest) = key.strip_prefix("work-ask:") {
@@ -2169,6 +2406,8 @@ fn duplicate_source_label(row: &Value) -> String {
             (true, false) => format!("Work ask: {title} ({tag})"),
             (true, true) => format!("Work ask: {title}"),
         }
+    } else if key.starts_with("work-done:") {
+        format!("Work item: {title}")
     } else if key.starts_with("needs-you:") {
         if tag.is_empty() {
             format!("To-do: {title}")
@@ -3673,9 +3912,17 @@ pub fn dock_row_keys(
             keys.insert(key.to_string());
         }
     }
+    let mut open_question_page_ids = std::collections::BTreeSet::new();
     for asker in crate::questions::open_questions::all_unanswered_at(state, now_ms) {
         if !asker.seen_only {
             keys.insert(format!("dock-questions:{}", asker.id));
+            if matches!(
+                asker.kind,
+                crate::transcript::open_questions::AskerKind::Page
+            ) && !asker.id.is_empty()
+            {
+                open_question_page_ids.insert(asker.id.to_ascii_lowercase());
+            }
         }
     }
     let answers = &state.extras.panels.board_answers;
@@ -3691,6 +3938,14 @@ pub fn dock_row_keys(
             }
             let tag = text(item, "tag");
             if tag.is_empty() {
+                continue;
+            }
+            if !open_question_page_ids.is_empty()
+                && text_references_any_page(
+                    &format!("{}\n{}", text(item, "title"), text(item, "detail")),
+                    &open_question_page_ids,
+                )
+            {
                 continue;
             }
             let key = format!("needs-you:{tag}");
@@ -3712,6 +3967,11 @@ pub fn dock_row_keys(
                 if ask["open"] != true {
                     continue;
                 }
+                if !open_question_page_ids.is_empty()
+                    && ask_references_any_page(ask, &open_question_page_ids)
+                {
+                    continue;
+                }
                 let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
                 if answers.contains_key(&key) || snoozed(ask, &key, state, now_ms) {
                     continue;
@@ -3719,7 +3979,7 @@ pub fn dock_row_keys(
                 keys.insert(key);
             }
             if let Some(key) = done_answer_key(item) {
-                if !answers.contains_key(&key) {
+                if !item_covered_by_open_live_page(state, item) && !answers.contains_key(&key) {
                     keys.insert(key);
                 }
             }
@@ -3769,6 +4029,7 @@ pub struct DockInputs {
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
+    secret_requests: Option<Value>,
     agent: Option<String>,
     autopilot: Option<Value>,
     relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
@@ -3836,6 +4097,7 @@ impl DockInputs {
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
+            secret_requests: state.session.secret_requests.clone(),
             agent: state.session.agent.clone(),
             autopilot: state.session.autopilot.clone(),
             relayed_approvals: state.extras.relayed_approvals.clone(),
@@ -3890,6 +4152,7 @@ impl DockInputs {
             settled_approval,
             terminal_notice,
             prompt,
+            secret_requests,
             agent,
             autopilot,
             relayed_approvals,
@@ -3943,6 +4206,7 @@ impl DockInputs {
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
+            && *secret_requests == state.session.secret_requests
             && *agent == state.session.agent
             && *autopilot == state.session.autopilot
             && *relayed_approvals == state.extras.relayed_approvals

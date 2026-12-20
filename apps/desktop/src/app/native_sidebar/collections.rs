@@ -88,7 +88,9 @@ impl GhostexGpuiApp {
                 .truncate()
                 .text_size(px(15.55 * scale))
                 .font_weight(FontWeight::LIGHT)
-                .child(collection.title.clone())
+                .child(crate::app::screenshot_mode::masked_string(
+                    collection.title.clone(),
+                ))
                 .into_any_element(),
         };
         let owner = super::menus::MenuOwner::default();

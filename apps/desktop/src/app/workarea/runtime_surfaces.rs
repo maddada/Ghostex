@@ -110,13 +110,15 @@ impl GhostexGpuiApp {
     ) -> bool {
         let mode = slot_key.titlebar_mode();
         // Claude's page shows in the sessions column's place (app/claude_web/takeover.rs).
-        !self.device_checks_cover_workarea() && self.view_page_on_screen(mode)
+        self.view_page_on_screen(mode)
             // The Work page never sleeps as a view, like the GPUI pages beside it.
             && (self.project_editor_shell.is_mode_awake(mode)
                 || slot_key == ProjectWorkareaCefSurfaceSlotKey::Work)
             && !self.browser_tab_drag_active
             && !self.command_tab_drag_active
             && !self.workspace_tab_drag_active
+            // Broadcast mode covers the page until it is allowed (app/broadcast_cover.rs).
+            && !self.workarea_slot_broadcast_covered(slot_key)
     }
 
     pub(crate) fn project_workarea_runtime_cef_surface_should_be_visible(
@@ -314,13 +316,16 @@ impl GhostexGpuiApp {
                     // The built-in Claude view opens on the picked Claude account's own claude.ai
                     // sign-in, and waits while the account list loads (claude_web/accounts.rs);
                     // the Grok view on the picked Grok login's own profile (claude_web/grok.rs);
-                    // Codex Web like Claude, on the picked Codex account's (claude_web/codex.rs).
+                    // Codex Web like Claude, on the picked Codex account's (claude_web/codex.rs);
+                    // Hermes Web on its own profile (claude_web/view.rs).
                     let place_profile = if slot_key.titlebar_mode().is_claude_web() {
                         Some(self.claude_web_profile(&profile, cx)?)
                     } else if slot_key.titlebar_mode().is_grok_web() {
                         Some(self.grok_web_profile())
                     } else if slot_key.titlebar_mode().is_codex_web() {
                         Some(self.codex_web_profile(cx)?)
+                    } else if slot_key.titlebar_mode().is_hermes_web() {
+                        Some(crate::app::claude_web::HERMES_WEB_PROFILE.to_owned())
                     } else if slot_key.titlebar_mode().is_link_web() {
                         // The links' own profile, or the Browser profile picked from the link
                         // page's toolbar (app/custom_links/page.rs).

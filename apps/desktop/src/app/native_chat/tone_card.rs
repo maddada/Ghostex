@@ -371,6 +371,20 @@ impl NativeChatView {
         disabled: bool,
         p: &ChatAppearance,
     ) -> Stateful<Div> {
+        self.tone_square_icon_button_with_key(id, label, icon, disabled, None, p)
+    }
+
+    /// The same icon button whose tooltip also shows a Settings > Hotkeys key after its name
+    /// (an element takes one tooltip, so the key can't be added afterwards).
+    pub(super) fn tone_square_icon_button_with_key(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        icon: &'static str,
+        disabled: bool,
+        hotkey: Option<&'static str>,
+        p: &ChatAppearance,
+    ) -> Stateful<Div> {
         let s = p.scale;
         let v = &VISUAL.shell;
         let tip = label.to_owned();
@@ -390,7 +404,9 @@ impl NativeChatView {
             .when(disabled, |button| button.opacity(0.5))
             .when(!disabled, |button| button.chat_cursor_pointer())
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone())
+                    .keys(super::composer::hotkey_chord(hotkey))
+                    .build(window, cx)
             })
             .child(
                 gpui::svg()

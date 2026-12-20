@@ -6,6 +6,7 @@ pub(crate) fn page() -> Page {
         title: "Projects",
         sections: vec![
             new_projects(),
+            no_project(),
             docs(),
             global_defaults(),
             project_settings(),
@@ -23,6 +24,20 @@ pub(crate) fn new_projects() -> Section {
             "defaultProjectsFolder",
             "Default projects folder",
             "Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.",
+        )],
+    )
+}
+
+/// Where chats without a project start (server/src/no_project/project.rs `place_home_cwd`, where
+/// the decision is).
+pub(crate) fn no_project() -> Section {
+    section(
+        "noProject",
+        "No project",
+        vec![row(
+            "noProjectChatsFolder",
+            "No project chats start in",
+            "Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
         )],
     )
 }
@@ -45,6 +60,7 @@ pub(crate) fn global_defaults() -> Section {
         "Global Defaults",
         vec![
             row("globalWorktreeCommand", "Global worktree command", "Worktree command every project uses unless it sets its own."),
+            row("globalWorktreesFolder", "Worktrees folder", "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project."),
             row("globalDocsDirectory", "Global Docs directory", "Extra folder the Files view shows in every project, alongside that project's own docs."),
         ],
     )

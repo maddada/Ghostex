@@ -54,7 +54,7 @@ impl GpuiGbotSettingsModalWindow {
                             .line_height(px(19.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(name),
+                            .child(crate::app::screenshot_mode::masked_string(name)),
                     ),
             )
             .when(!role.is_empty(), |this| {
@@ -68,7 +68,7 @@ impl GpuiGbotSettingsModalWindow {
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child(role),
+                        .child(crate::app::screenshot_mode::masked_string(role)),
                 )
             });
         let accent = p.raised_hover;

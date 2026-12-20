@@ -234,7 +234,7 @@ impl Render for ConnectorsTab {
                 page_tabs::PageTab::Rules => {
                     "Choose when agents need your approval to use a shared connection."
                 }
-                _ => "Open an app to see who can use it and how it connects. Experimental.",
+                _ => "Open an app to see who can use it and how it connects. Beta.",
             },
             false,
         );
@@ -289,7 +289,11 @@ impl Render for ConnectorsTab {
                 cx,
             )));
         } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                crate::app::screenshot_mode::masked_string(error),
+                true,
+            )));
         }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
@@ -318,7 +322,10 @@ impl Render for ConnectorsTab {
         let workspaces = data::workspaces(self.connectors.as_ref());
         let title_of = |workspace: &Value, section: &str| {
             if workspaces_enabled {
-                format!("{} · {section}", data::text(workspace, "name"))
+                crate::app::screenshot_mode::masked_string(format!(
+                    "{} · {section}",
+                    data::text(workspace, "name")
+                ))
             } else {
                 section.to_string()
             }

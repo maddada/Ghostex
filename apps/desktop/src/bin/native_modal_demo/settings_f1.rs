@@ -20,6 +20,7 @@
 //! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
+//! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
 //! `accounts-antigravity` (the Antigravity entry's pane), `accounts-antigravity-signed-out` (the
@@ -32,8 +33,13 @@
 //! `accounts-reconnect` (its sign-in waiting), `accounts-code` (waiting with the code box and
 //! Details open), `accounts-connected`, `accounts-wrong` (signed in to another account),
 //! `accounts-blockers` (Codex sessions to pause), `accounts-defaults` / `accounts-rules` (Claude
-//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-pick` (Add account's provider
-//! list), `accounts-add-antigravity` (Add Antigravity), `accounts-add-grok` (Add Grok Build),
+//! rules), `accounts-add`, `accounts-add-codex`, `accounts-add-wizard` (Add account's first step;
+//! `accounts-add-pick` is the same), `accounts-add-wizard-codex` (Codex's sign-in as step 2),
+//! `accounts-add-wizard-grok-signin` (Grok Build's own login waiting in the browser),
+//! `accounts-add-wizard-copilot-code` (the Copilot CLI's GitHub code),
+//! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
+//! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
+//! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
 //! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`, `accounts-menu` (the
 //! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved
@@ -283,6 +289,24 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
     }
 }
 
+/// Kubuntu VM's accounts in the `machines-computers` preview: Work (`claude-1`) signed out there and
+/// marked Not used until Use here again clears it.
+pub(super) fn computers_remote_accounts(params: &Value) -> Value {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static NOT_USED: AtomicBool = AtomicBool::new(true);
+    if params["operation"] == "setSignInIgnored" {
+        NOT_USED.store(params["ignored"] == true, Ordering::SeqCst);
+    }
+    let mut data = accounts();
+    if let Some(accounts) = data["accounts"].as_array_mut() {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["status"] = json!("loginRequired");
+            account["signInIgnored"] = json!(NOT_USED.load(Ordering::SeqCst));
+        }
+    }
+    data
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
@@ -293,6 +317,20 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     let mut data = accounts();
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
+    }
+    // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
+    // later, one that covers all usage.
+    if state.starts_with("accounts-fable-reset")
+        && let Some(work) = data["accounts"]
+            .as_array_mut()
+            .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
+    {
+        let at = |hours: i64| (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
+        work["resetCredits"] = json!(2);
+        work["resetCreditDetails"] = json!([
+            {"id": "grant_fable", "expiresAt": at(52), "clears": ["seven_day_overage_included"], "scope": "Fable"},
+            {"id": "grant_all", "expiresAt": at(124), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
+        ]);
     }
     if state == "accounts-swap-missing" {
         data["helperTools"] = json!([

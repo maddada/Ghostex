@@ -1,21 +1,28 @@
 //! Remote screen, as the app follows it on every computer: this computer's status draws the
 //! shared-screen bar and raises the ask-once prompt, a connected computer's decides whether its
-//! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Remote and
+//! Open screen entries show (the sidebar menu, the computer's dialog in Settings > Devices and
 //! Quick Access).
 //!
-//! CDXC:RemoteScreen 2026-12-06 DECISION:
+//! CDXC:RemoteScreen 2026-12-14 DECISION:
 //! The user's picks on the Remote screen controls page: Open screen shows in the connected
 //! computer's dialog, the sidebar's menu and Quick Access, and only for a computer with Remote
-//! screen turned on (Q665); the ask-once prompt is "Allow screen control?" with "<device> wants to
+//! screen turned on (Q665). Since 2026-12-14 (Q1513, "Button on the computer's card"; supersedes
+//! the part of Q665 that hid the row while off) a connected computer whose gxserver has
+//! `remoteScreenSwitch` and has Remote screen off shows Turn on instead, on its card in the rail's
+//! Remote view and in its dialog in Settings > Devices, so it can be turned on without being at that
+//! computer (server/src/remote_screen/switch.rs). The ask-once prompt is "Allow screen control?" with "<device> wants to
 //! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
 //! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across
 //! the top of the Ghostex window, "Your screen is shared with <device>", with Stop sharing (Q667).
+//! Since 2026-12-17 ("we need to allow listening to audio on the screen we're accessing") the prompt
+//! adds "and hear its sound" while this computer's Sound switch is on, and the bar says "Your screen
+//! and sound are shared" while a viewer has its sound on.
 //! The status comes from each computer's gxserver: read when its event stream goes live, then
 //! from its `remoteScreenStateChanged` frames.
 //! SEE-ALSO: packages/gx-protocol/src/remote_screen.rs, server/src/remote_screen/watch.rs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::MachineId;
@@ -41,6 +48,8 @@ const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
+    /// The connected computers whose Turn on is on its way.
+    static TURNING_ON: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 fn machine_key(machine: &MachineId) -> String {
@@ -69,6 +78,38 @@ fn post(
 /// remote screen window shows the locked strip (window/remote_screen/window.rs).
 pub(crate) fn remote_screen_locked(key: &str) -> bool {
     status_of(key).is_some_and(|status| status.locked)
+}
+
+/// What works only in part on that computer's stream that started at `started_at_ms`, as its
+/// gxserver says now (the Accessibility problem goes once it is allowed, CDXC:RemoteScreen
+/// 2026-12-18 in server/src/remote_screen/watch.rs); `None` when the status is about another
+/// stream or the computer's gxserver doesn't say.
+/// That computer's Picture while things move (`sharp`, `balanced` or `smooth`), from a gxserver
+/// that has the setting; the remote screen window's Quality menu shows it.
+pub(crate) fn remote_screen_quality(key: &str) -> Option<String> {
+    status_of(key)?.quality
+}
+
+pub(crate) fn remote_screen_live_problems(
+    key: &str,
+    started_at_ms: u64,
+) -> Option<Vec<ghostex_gx_protocol::remote_screen::RemoteScreenProblem>> {
+    let status = status_of(key)?;
+    if !status.running || status.started_at_ms != Some(started_at_ms) {
+        return None;
+    }
+    status.problems
+}
+
+/// What a connected Mac with Remote screen on still has to allow before you can see or control it
+/// ("MacBook 14 still needs Accessibility …"), from its status; `None` when nothing is off or it
+/// can't say (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).
+pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Option<String> {
+    let status = status_of(machine_id)?;
+    if !status.enabled {
+        return None;
+    }
+    status.permissions?.hint(name)
 }
 
 impl GhostexGpuiApp {
@@ -111,6 +152,14 @@ impl GhostexGpuiApp {
         let key = machine_key(&machine);
         if machine.is_local() {
             self.remote_screen_sync_asks(&status, cx);
+            // Broadcast mode follows this computer's screen being shared (broadcast_auto.rs). The
+            // first status after a start also turns off a Broadcast mode this computer turned on
+            // for a sharing that ended while the app was closed.
+            let previous = status_of(&key);
+            let was_running = previous.as_ref().is_some_and(|old| old.running);
+            if status.running != was_running || previous.is_none() {
+                self.broadcast_follow_remote_screen(status.running, cx);
+            }
         }
         let enabled = status.enabled;
         let was_enabled = STATUS
@@ -152,6 +201,97 @@ impl GhostexGpuiApp {
             .collect();
         machines.sort_by(|a, b| a.1.cmp(&b.1));
         machines
+    }
+
+    /// A connected computer has Remote screen off and lets you turn it on from here, so its card
+    /// shows Turn on (server/src/remote_screen/switch.rs).
+    pub(crate) fn remote_screen_can_turn_on(&self, machine_id: &str) -> bool {
+        self.gpui_remote_gxserver_request_target(machine_id)
+            .is_some_and(|target| target.capabilities.remote_screen_switch)
+            && status_of(machine_id).is_some_and(|status| !status.enabled)
+    }
+
+    /// That computer's Turn on is on its way.
+    pub(crate) fn remote_screen_turning_on(&self, machine_id: &str) -> bool {
+        TURNING_ON.with(|turning| turning.borrow().contains(machine_id))
+    }
+
+    /// The connected computers whose card shows Turn on, as machine ids.
+    pub(crate) fn remote_screen_turn_on_machines(&self) -> Vec<String> {
+        let keys: Vec<String> = STATUS.with(|all| {
+            all.borrow()
+                .iter()
+                .filter(|(key, status)| !key.is_empty() && !status.enabled)
+                .map(|(key, _)| key.clone())
+                .collect()
+        });
+        keys.into_iter()
+            .filter(|machine_id| self.remote_screen_can_turn_on(machine_id))
+            .collect()
+    }
+
+    /// Turn on: asks that computer's gxserver to switch its Remote screen on, then shows Open
+    /// screen from its answer.
+    pub(crate) fn remote_screen_turn_on(
+        &mut self,
+        machine_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.remote_screen_turning_on(&machine_id) {
+            return;
+        }
+        let Some(target) = self
+            .gpui_remote_gxserver_request_target(&machine_id)
+            .filter(|target| target.capabilities.remote_screen_switch)
+        else {
+            return;
+        };
+        TURNING_ON.with(|turning| turning.borrow_mut().insert(machine_id.clone()));
+        self.publish_remote_machine_connect_states(cx);
+        cx.notify();
+        let set = cx.background_executor().spawn(async move {
+            // The switch is saved through that computer's app and confirmed from its settings file.
+            let (_, body) = gpui_remote_gxserver_post_typed_operation(
+                &target,
+                "/api/remoteScreenSwitch",
+                &json!({ "action": "set", "on": true }),
+                Duration::from_secs(30),
+            )?;
+            parse_gpui_gxserver_rpc_result(&body)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = set.await;
+            let _ = this.update(cx, |this, cx| {
+                TURNING_ON.with(|turning| turning.borrow_mut().remove(&machine_id));
+                match answer.and_then(|value| {
+                    serde_json::from_value::<RemoteScreenStatus>(value).map_err(|e| e.to_string())
+                }) {
+                    Ok(status) => {
+                        this.remote_screen_apply_status(
+                            MachineId::Remote(machine_id.clone()),
+                            status,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        let name = crate::app::helpers::gpui_remote_machine_name_from_settings(
+                            &machine_id,
+                        )
+                        .unwrap_or_else(|| machine_id.clone());
+                        this.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Remote screen didn't turn on",
+                            &format!("{name} said: {error}"),
+                            cx,
+                        );
+                    }
+                }
+                this.publish_remote_machine_connect_states(cx);
+                this.refresh_native_machine_card(&machine_id);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens a connected computer's screen in its own window (window/remote_screen/).
@@ -199,7 +339,12 @@ impl GhostexGpuiApp {
         status: &RemoteScreenStatus,
         cx: &mut gpui::Context<Self>,
     ) {
-        let shown: Vec<String> = status_of("")
+        let old = status_of("");
+        // The notice says whether the sound is asked for too, so it follows the Sound switch.
+        let same_words = old
+            .as_ref()
+            .is_some_and(|old| old.sound_enabled == status.sound_enabled);
+        let shown: Vec<String> = old
             .map(|old| {
                 old.pending_approvals
                     .into_iter()
@@ -217,7 +362,7 @@ impl GhostexGpuiApp {
             }
         }
         for pending in &status.pending_approvals {
-            if shown.contains(&pending.approval_id) {
+            if same_words && shown.contains(&pending.approval_id) {
                 continue;
             }
             let device = if pending.device_name.trim().is_empty() {
@@ -230,9 +375,15 @@ impl GhostexGpuiApp {
                     id: format!("{ASK_ID_PREFIX}{}", pending.approval_id),
                     level: GpuiAppToastLevel::Warning,
                     title: "Allow screen control?".to_string(),
-                    description: Some(format!(
-                        "{device} wants to view and control this computer's screen. You can stop sharing at any time."
-                    )),
+                    description: Some(if status.sound_enabled {
+                        format!(
+                            "{device} wants to view and control this computer's screen and hear its sound. You can stop sharing at any time."
+                        )
+                    } else {
+                        format!(
+                            "{device} wants to view and control this computer's screen. You can stop sharing at any time."
+                        )
+                    }),
                     copy_text: None,
                     action: Some(GpuiAppToastAction::RemoteScreenApproval {
                         approval_id: pending.approval_id.clone(),
@@ -288,6 +439,7 @@ impl GhostexGpuiApp {
         };
         Some(shared_screen_bar(
             &viewer,
+            status_of("").is_some_and(|status| status.listening),
             SharedBarColors {
                 text: titlebar_active_text_color(),
                 muted: titlebar_inactive_text_color(),

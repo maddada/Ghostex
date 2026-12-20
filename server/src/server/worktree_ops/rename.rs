@@ -239,19 +239,32 @@ pub(crate) fn prepare_rename_worktree_project_plan(
         .parent()
         .map(path_to_string)
         .unwrap_or_else(|| parent_path.clone());
-    if !worktree_path.starts_with(&format!("{family_root}/")) {
+    let outside_family = !worktree_path.starts_with(&format!("{family_root}/"));
+    // A worktree in the configured Worktrees folder (which may sit inside the family root) or
+    // one git lists outside the family is renamed within the folder it is in.
+    let elsewhere = crate::worktree_sessions::is_in_worktrees_folder(Path::new(&worktree_path))
+        || (outside_family
+            && crate::worktree_sessions::is_existing_worktree_place_of(
+                Path::new(&parent_path),
+                Path::new(&worktree_path),
+            ));
+    if outside_family && !elsewhere {
         return Err(DomainStateError::bad_request(
             "This worktree and its project are registered under different paths, so Ghostex cannot tell they are siblings. This usually means one path goes through a symlink. Re-add the project using the same path form as the worktree.",
         )
         .into());
     }
 
-    let destination_path = worktree_rename_destination_path(&parent_path, &params.name)
-        .ok_or_else(|| {
-            DomainStateError::bad_request(
-                "Use letters, numbers, and . _ / - only, starting with a letter or number.",
-            )
-        })?;
+    let destination_path = worktree_rename_destination_path(
+        &parent_path,
+        elsewhere.then_some(worktree_path.as_str()),
+        &params.name,
+    )
+    .ok_or_else(|| {
+        DomainStateError::bad_request(
+            "Use letters, numbers, and . _ / - only, starting with a letter or number.",
+        )
+    })?;
     // CDXC:MultiRepo 2026-11-27: a session folder moves whole, its project folder keeping its
     // place inside it.
     let session_folder =
@@ -364,17 +377,25 @@ pub(crate) fn prepare_rename_worktree_project_plan(
     })
 }
 
-/// `<dirname(parent)>/<basename(parent)>-<slug(name)>`. Worktrees stay siblings
-/// of the parent checkout because the typed operation's family-root guard is
-/// written in those terms; a destination anywhere else could not pass it.
-pub(crate) fn worktree_rename_destination_path(parent_path: &str, name: &str) -> Option<String> {
+/// `<dirname(parent)>/<basename(parent)>-<slug(name)>`, the place the typed operation's
+/// family-root guard accepts. A worktree outside that family (`elsewhere_worktree_path`: in the
+/// configured Worktrees folder, or made there before the setting changed) is renamed in the
+/// folder it is in instead. Multi-repo session folders always sit beside the project.
+pub(crate) fn worktree_rename_destination_path(
+    parent_path: &str,
+    elsewhere_worktree_path: Option<&str>,
+    name: &str,
+) -> Option<String> {
     let slug = worktree_sessions::worktree_rename_folder_slug(name);
     if slug.is_empty() {
         return None;
     }
     let parent = Path::new(parent_path);
     let folder = parent.file_name()?.to_string_lossy().to_string();
-    let family_root = parent.parent()?;
+    let family_root = match elsewhere_worktree_path {
+        Some(worktree_path) => Path::new(worktree_path).parent()?,
+        None => parent.parent()?,
+    };
     Some(path_to_string(
         &family_root.join(format!("{folder}-{slug}")),
     ))

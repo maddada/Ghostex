@@ -201,7 +201,7 @@ impl NativeChatView {
             .when(disabled || blocked, |this| this.opacity(0.5))
             .when(!popup_ready, |this| {
                 this.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label.clone())
+                    crate::app::screenshot_mode::tooltip(label.clone())
                         .keys(keys.clone())
                         .build(window, cx)
                 })

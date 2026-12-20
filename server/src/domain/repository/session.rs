@@ -1,7 +1,34 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
+
+static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped on every `DomainRepository` write to `sessions`.
+pub(crate) fn sessions_write_generation() -> u64 {
+    SESSIONS_WRITE_GEN.load(Ordering::Acquire)
+}
+
+pub(crate) fn note_sessions_written() {
+    SESSIONS_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Index-only (`idx_sessions_lifecycle_updated`) stamp of currently running rows.
+pub(crate) fn running_sessions_index_stamp(db: &rusqlite::Connection) -> (i64, Option<String>) {
+    db.prepare_cached(
+        "SELECT COUNT(*), MAX(updatedAt) FROM sessions WHERE lifecycleState = 'running'",
+    )
+    .ok()
+    .and_then(|mut stmt| {
+        stmt.query_row([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .ok()
+    })
+    .unwrap_or((0, None))
+}
 
 use crate::domain::repository::project::MAX_ID_GENERATION_ATTEMPTS;
 use crate::domain::{
@@ -226,6 +253,7 @@ impl<'a> DomainRepository<'a> {
                 session_insert_params(&session)?,
             )
             .map_err(sql_error)?;
+        note_sessions_written();
         self.record_id_allocation("session", &project_id, &session_id, &timestamp)?;
         let is_stopped_external_import = session
             .pointer("/runtimeSettings/externalSession")
@@ -291,6 +319,7 @@ impl<'a> DomainRepository<'a> {
         let repository = DomainRepository::new(&transaction, self.server_id.as_str());
         let session = repository.create_session(params, create_agent_session)?;
         transaction.commit().map_err(sql_error)?;
+        note_sessions_written();
         Ok(session)
     }
 
@@ -316,6 +345,7 @@ impl<'a> DomainRepository<'a> {
         let session = DomainRepository::new(&transaction, self.server_id.as_str())
             .update_session_row(params, allow_stopped_lifecycle_revive)?;
         transaction.commit().map_err(sql_error)?;
+        note_sessions_written();
         Ok(session)
     }
 
@@ -385,6 +415,7 @@ impl<'a> DomainRepository<'a> {
                 session_insert_params(&session)?,
             )
             .map_err(sql_error)?;
+        note_sessions_written();
         // CDXC:SessionIdentity 2026-11-05: every identity change reaches SQLite here or at the
         // INSERT below; see server/src/session_identity_log.rs.
         crate::session_identity_log::log_identity_change(
@@ -481,6 +512,7 @@ impl<'a> DomainRepository<'a> {
                     let _ = self.db.execute_batch("ROLLBACK");
                     return Err(sql_error(error));
                 }
+                note_sessions_written();
                 Ok(sessions)
             }
             Err(error) => {
@@ -535,6 +567,7 @@ impl<'a> DomainRepository<'a> {
                 ],
             )
             .map_err(sql_error)?;
+        note_sessions_written();
         self.get_session(project_id, session_id)?.ok_or_else(|| {
             DomainStateError::corrupt_state(format!(
                 "Session {project_id}/{session_id} vanished during a lifecycle write."
@@ -1159,6 +1192,7 @@ impl<'a> DomainRepository<'a> {
                 params![project_id, session_id],
             )
             .map_err(sql_error)?;
+        note_sessions_written();
         Ok(current)
     }
 

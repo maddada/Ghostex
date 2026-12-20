@@ -106,88 +106,94 @@ pub(super) async fn route_session_links_http(
                         "added": added,
                     }))
                 },
-            );
+            ).await;
             spawn_session_links_refresh(&state);
             response
         }
-        "/api/removeSessionLink" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, db, params, _| {
-                let (project, session) = session_of(repository, params)?;
-                let text = text_param(params, "key")?;
-                let key = linked_key(&project, &session, &text)?;
-                let (project_id, session_id) = ids_of(params)?;
-                let mut stored = stored_session_links(&session);
-                // A suggestion's × dismisses it (`dismiss_suggestion`); a linked one is removed.
-                let linked = session_link_entries(&project, &session)
-                    .iter()
-                    .any(|entry| entry.link.key() == key);
-                let suggested = session_link_mentions(&project_id, &session_id)
-                    .into_iter()
-                    .find(|link| link.key() == key);
-                let removed = match suggested {
-                    Some(link) if !linked => stored.dismiss_suggestion(link),
-                    _ => stored.remove(&key),
-                };
-                if removed {
-                    write_session_links(db, &project_id, &session_id, &stored)?;
-                    schedule_presentation_session_delta(
-                        &state,
-                        db,
-                        repository,
-                        &project_id,
-                        &session_id,
-                    )?;
-                }
-                Ok(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "key": key,
-                    "removed": removed,
-                }))
-            },
-        ),
+        "/api/removeSessionLink" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let key = linked_key(&project, &session, &text)?;
+                    let (project_id, session_id) = ids_of(params)?;
+                    let mut stored = stored_session_links(&session);
+                    // A suggestion's × dismisses it (`dismiss_suggestion`); a linked one is removed.
+                    let linked = session_link_entries(&project, &session)
+                        .iter()
+                        .any(|entry| entry.link.key() == key);
+                    let suggested = session_link_mentions(&project_id, &session_id)
+                        .into_iter()
+                        .find(|link| link.key() == key);
+                    let removed = match suggested {
+                        Some(link) if !linked => stored.dismiss_suggestion(link),
+                        _ => stored.remove(&key),
+                    };
+                    if removed {
+                        write_session_links(db, &project_id, &session_id, &stored)?;
+                        schedule_presentation_session_delta(
+                            &state,
+                            db,
+                            repository,
+                            &project_id,
+                            &session_id,
+                        )?;
+                    }
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "removed": removed,
+                    }))
+                },
+            )
+            .await
+        }
         // Pins or unpins one of the session's links (`pinned`, true by default); pinned links lead
         // every list and always show in the sidebar (CDXC:SessionLinks 2026-10-24 in
         // server/src/session_links/store.rs).
-        "/api/pinSessionLink" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, db, params, _| {
-                let (project, session) = session_of(repository, params)?;
-                let text = text_param(params, "key")?;
-                let key = linked_key(&project, &session, &text)?;
-                let pinned = params
-                    .get("pinned")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                let (project_id, session_id) = ids_of(params)?;
-                let mut stored = stored_session_links(&session);
-                let changed = stored.set_pinned(&key, pinned);
-                if changed {
-                    write_session_links(db, &project_id, &session_id, &stored)?;
-                    schedule_presentation_session_delta(
-                        &state,
-                        db,
-                        repository,
-                        &project_id,
-                        &session_id,
-                    )?;
-                }
-                Ok(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "key": key,
-                    "pinned": pinned,
-                    "changed": changed,
-                }))
-            },
-        ),
+        "/api/pinSessionLink" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let key = linked_key(&project, &session, &text)?;
+                    let pinned = params
+                        .get("pinned")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let (project_id, session_id) = ids_of(params)?;
+                    let mut stored = stored_session_links(&session);
+                    let changed = stored.set_pinned(&key, pinned);
+                    if changed {
+                        write_session_links(db, &project_id, &session_id, &stored)?;
+                        schedule_presentation_session_delta(
+                            &state,
+                            db,
+                            repository,
+                            &project_id,
+                            &session_id,
+                        )?;
+                    }
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "pinned": pinned,
+                        "changed": changed,
+                    }))
+                },
+            )
+            .await
+        }
         // Watch switched on or off for one of the session's PRs (Q5405, opt in per PR;
         // server/src/server/session_links_watch.rs). Switching it on records where the PR stands,
         // so only later changes reach the agent.
@@ -209,9 +215,12 @@ pub(super) async fn route_session_links_http(
                         .unwrap_or(true);
                     let (project_id, session_id) = ids_of(params)?;
                     let mut stored = stored_session_links(&session);
-                    let changed = stored.set_watched(&key, watched);
+                    let newly_watched = watched && !stored.is_watched(&key);
+                    // A person's choice: switched off, Watch never turns it on by itself again
+                    // (server/src/server/session_links_auto_watch.rs).
+                    let changed = stored.set_watched_by_hand(&key, watched);
                     if changed {
-                        if watched {
+                        if newly_watched {
                             if let Some(snapshot) =
                                 super::super::session_links_watch::current_watch_snapshot(
                                     &project, &session, &link,
@@ -240,7 +249,8 @@ pub(super) async fn route_session_links_http(
                         "changed": changed,
                     }))
                 },
-            );
+            )
+            .await;
             if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
                 want_session_links_now(&state, &project_id, &session_id);
             }
@@ -286,7 +296,8 @@ pub(super) async fn route_session_links_http(
                         "message": message,
                     }))
                 },
-            );
+            )
+            .await;
             if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
                 want_session_links_now(&state, &project_id, &session_id);
             }
@@ -294,117 +305,128 @@ pub(super) async fn route_session_links_http(
         }
         // The task Fix or Resolve puts in the chat box (Q5403): the failing checks with the end of
         // their logs, or the files that conflict with the base branch. Nothing is sent here.
-        "/api/sessionPullRequestTask" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, _, params, _| {
-                let (project, session) = session_of(repository, params)?;
-                let text = text_param(params, "key")?;
-                let key = linked_key(&project, &session, &text)?;
-                let link = pull_request_of(&key)?;
-                let (url, repo) = pull_request_url(&link)?;
-                let label = link.label(session_repo(&project, &session).as_deref());
-                let cwd =
-                    crate::session_git_status::effective_session_git_cwd(&session, Some(&project));
-                let task = match text_param(params, "kind")?.as_str() {
-                    "fix" if repo.is_none() => gitlab_fix_pipeline_task(&label, &url, &link),
-                    "fix" => fix_checks_task(&label, &url, repo.as_deref()),
-                    "resolve" => {
-                        let base = crate::session_links::pull_request_info(&link, cwd.as_deref())
-                            .and_then(|info| info.base_ref);
-                        resolve_conflicts_task(&label, &url, base.as_deref(), cwd.as_deref())
-                    }
-                    _ => return Err(DomainStateError::bad_request("Pass kind: fix or resolve.")),
-                };
-                let (project_id, session_id) = ids_of(params)?;
-                Ok(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "key": key,
-                    "text": task,
-                }))
-            },
-        ),
+        "/api/sessionPullRequestTask" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let key = linked_key(&project, &session, &text)?;
+                    let link = pull_request_of(&key)?;
+                    let (url, repo) = pull_request_url(&link)?;
+                    let label = link.label(session_repo(&project, &session).as_deref());
+                    let cwd = crate::session_git_status::effective_session_git_cwd(
+                        &session,
+                        Some(&project),
+                    );
+                    let task = match text_param(params, "kind")?.as_str() {
+                        "fix" if repo.is_none() => gitlab_fix_pipeline_task(&label, &url, &link),
+                        "fix" => fix_checks_task(&label, &url, repo.as_deref()),
+                        "resolve" => {
+                            let base =
+                                crate::session_links::pull_request_info(&link, cwd.as_deref())
+                                    .and_then(|info| info.base_ref);
+                            resolve_conflicts_task(&label, &url, base.as_deref(), cwd.as_deref())
+                        }
+                        _ => {
+                            return Err(DomainStateError::bad_request("Pass kind: fix or resolve."))
+                        }
+                    };
+                    let (project_id, session_id) = ids_of(params)?;
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "text": task,
+                    }))
+                },
+            )
+            .await
+        }
         // A removed link back in the session's links, as it was; from then on it can join by
         // itself again (CDXC:SessionLinks 2026-10-24 in server/src/session_links/store.rs).
-        "/api/restoreSessionLink" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, db, params, _| {
-                let (project, session) = session_of(repository, params)?;
-                let text = text_param(params, "key")?;
-                let stored = stored_session_links(&session);
-                // A key, or the link as a person typed it: `#283` is whichever removed link has
-                // that number.
-                let key = match SessionLinkRef::from_key(&text) {
-                    Some(link) => link.key(),
-                    None => {
-                        let repo = session_repo(&project, &session);
-                        [
-                            None,
-                            Some(SessionLinkKind::Issue),
-                            Some(SessionLinkKind::Linear),
-                        ]
-                        .into_iter()
-                        .filter_map(|kind| parse_link_input(&text, repo.as_deref(), kind))
-                        .map(|link| link.key())
-                        .find(|key| stored.is_removed(key))
-                        .ok_or_else(|| {
-                            DomainStateError::bad_request(format!(
-                                "\"{text}\" names none of this session's removed links."
-                            ))
-                        })?
-                    }
-                };
-                let (project_id, session_id) = ids_of(params)?;
-                let mut stored = stored;
-                // A dismissed suggestion goes back under Suggested, not among the links.
-                let was_suggestion = stored.is_dismissed_suggestion(&key);
-                let mut restored = stored.restore(&key);
-                if restored {
-                    write_session_links(db, &project_id, &session_id, &stored)?;
-                }
-                // A link that came only from the branch or the chat comes back by itself now; one
-                // that nothing names any more is put back as the person's own.
-                let session = repository
-                    .get_session(&project_id, &session_id)?
-                    .unwrap_or(session);
-                let present = session_link_entries(&project, &session)
-                    .iter()
-                    .any(|entry| entry.link.key() == key);
-                if !present && !was_suggestion {
-                    if let Some(link) = SessionLinkRef::from_key(&key) {
-                        restored |= stored.add_by_hand(StoredSessionLink {
-                            link,
-                            source: SessionLinkSource::User,
-                            via: None,
-                            url: None,
-                            added_at: Some(crate::session_links::now_iso()),
-                        });
+        "/api/restoreSessionLink" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let text = text_param(params, "key")?;
+                    let stored = stored_session_links(&session);
+                    // A key, or the link as a person typed it: `#283` is whichever removed link has
+                    // that number.
+                    let key = match SessionLinkRef::from_key(&text) {
+                        Some(link) => link.key(),
+                        None => {
+                            let repo = session_repo(&project, &session);
+                            [
+                                None,
+                                Some(SessionLinkKind::Issue),
+                                Some(SessionLinkKind::Linear),
+                            ]
+                            .into_iter()
+                            .filter_map(|kind| parse_link_input(&text, repo.as_deref(), kind))
+                            .map(|link| link.key())
+                            .find(|key| stored.is_removed(key))
+                            .ok_or_else(|| {
+                                DomainStateError::bad_request(format!(
+                                    "\"{text}\" names none of this session's removed links."
+                                ))
+                            })?
+                        }
+                    };
+                    let (project_id, session_id) = ids_of(params)?;
+                    let mut stored = stored;
+                    // A dismissed suggestion goes back under Suggested, not among the links.
+                    let was_suggestion = stored.is_dismissed_suggestion(&key);
+                    let mut restored = stored.restore(&key);
+                    if restored {
                         write_session_links(db, &project_id, &session_id, &stored)?;
                     }
-                }
-                if restored {
-                    schedule_presentation_session_delta(
-                        &state,
-                        db,
-                        repository,
-                        &project_id,
-                        &session_id,
-                    )?;
-                }
-                Ok(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "key": key,
-                    "restored": restored,
-                }))
-            },
-        ),
+                    // A link that came only from the branch or the chat comes back by itself now; one
+                    // that nothing names any more is put back as the person's own.
+                    let session = repository
+                        .get_session(&project_id, &session_id)?
+                        .unwrap_or(session);
+                    let present = session_link_entries(&project, &session)
+                        .iter()
+                        .any(|entry| entry.link.key() == key);
+                    if !present && !was_suggestion {
+                        if let Some(link) = SessionLinkRef::from_key(&key) {
+                            restored |= stored.add_by_hand(StoredSessionLink {
+                                link,
+                                source: SessionLinkSource::User,
+                                via: None,
+                                url: None,
+                                added_at: Some(crate::session_links::now_iso()),
+                            });
+                            write_session_links(db, &project_id, &session_id, &stored)?;
+                        }
+                    }
+                    if restored {
+                        schedule_presentation_session_delta(
+                            &state,
+                            db,
+                            repository,
+                            &project_id,
+                            &session_id,
+                        )?;
+                    }
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "key": key,
+                        "restored": restored,
+                    }))
+                },
+            )
+            .await
+        }
         // A session's links list opened (its card, the header's "+N" list, the phone's sheet):
         // its links are read at once, within the pass's budget (work_mode/github_batch.rs).
         "/api/refreshSessionLinks" => {
@@ -421,29 +443,33 @@ pub(super) async fn route_session_links_http(
                     }
                     Ok(json!({ "projectId": project_id, "sessionId": session_id }))
                 },
-            );
+            )
+            .await;
             if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
                 want_session_links_now(&state, &project_id, &session_id);
             }
             response
         }
-        "/api/readSessionLinks" => handle_domain_http(
-            &state,
-            endpoint.path,
-            request_id,
-            &body_json,
-            |repository, _, params, _| {
-                let (project, session) = session_of(repository, params)?;
-                let (project_id, session_id) = ids_of(params)?;
-                let links = presentation_session_links(&project, &session)
-                    .unwrap_or_else(|| json!({ "items": [] }));
-                Ok(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "links": links,
-                }))
-            },
-        ),
+        "/api/readSessionLinks" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    let (project, session) = session_of(repository, params)?;
+                    let (project_id, session_id) = ids_of(params)?;
+                    let links = presentation_session_links(&project, &session)
+                        .unwrap_or_else(|| json!({ "items": [] }));
+                    Ok(json!({
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "links": links,
+                    }))
+                },
+            )
+            .await
+        }
         _ => {
             return Err(RouteHttpRequest {
                 state,

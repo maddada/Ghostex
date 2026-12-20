@@ -173,6 +173,10 @@ impl GhostexGpuiApp {
             tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
             tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
         );
-        sleeping_card(Some(favicon), title, true)
+        sleeping_card(
+            Some(favicon),
+            crate::app::screenshot_mode::masked_string(title),
+            true,
+        )
     }
 }

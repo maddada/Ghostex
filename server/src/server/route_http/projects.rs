@@ -54,7 +54,7 @@ pub(super) async fn route_projects_http(
                 )?;
                 Ok(json!({ "project": project }))
             },
-        ),
+        ).await,
         "/api/updateProject" => handle_domain_http(
             &state,
             endpoint.path,
@@ -109,7 +109,7 @@ pub(super) async fn route_projects_http(
                 )?;
                 Ok(json!({ "project": project }))
             },
-        ),
+        ).await,
         "/api/relocateProject" => handle_domain_http(
             &state,
             endpoint.path,
@@ -142,14 +142,20 @@ pub(super) async fn route_projects_http(
                 }
                 Ok(json!({ "project": relocated.project }))
             },
-        ),
+        ).await,
         "/api/listProjects" => handle_domain_http_as(
             &state,
             endpoint.path,
             request_id,
             &body_json,
-            |repository, _, _, _| repository.list_projects_result(),
-        ),
+            |repository, _, params, _| {
+                if slim_payloads::wants(params, "slim") {
+                    repository.list_projects_slim_result()
+                } else {
+                    repository.list_projects_result()
+                }
+            },
+        ).await,
         "/api/listRecentProjects" => handle_domain_http(
             &state,
             endpoint.path,
@@ -160,7 +166,7 @@ pub(super) async fn route_projects_http(
                     moved_result("recentProjects", Value::Array(recent_projects))
                 })
             },
-        ),
+        ).await,
         "/api/closeProjectToRecent" => handle_domain_http(
             &state,
             endpoint.path,
@@ -194,7 +200,7 @@ pub(super) async fn route_projects_http(
                 let recent_projects = repository.list_recent_projects()?;
                 Ok(json!({ "project": project, "recentProjects": recent_projects }))
             },
-        ),
+        ).await,
         "/api/restoreRecentProject" => handle_domain_http(
             &state,
             endpoint.path,
@@ -222,7 +228,7 @@ pub(super) async fn route_projects_http(
                 let recent_projects = repository.list_recent_projects()?;
                 Ok(json!({ "project": project, "recentProjects": recent_projects }))
             },
-        ),
+        ).await,
         "/api/removeRecentProject" => handle_domain_http(
             &state,
             endpoint.path,
@@ -242,7 +248,7 @@ pub(super) async fn route_projects_http(
                 let recent_projects = repository.list_recent_projects()?;
                 Ok(json!({ "project": project, "recentProjects": recent_projects }))
             },
-        ),
+        ).await,
         "/api/addProjectPath" => handle_domain_http(
             &state,
             endpoint.path,
@@ -277,7 +283,7 @@ pub(super) async fn route_projects_http(
                 )?;
                 Ok(json!({ "project": project }))
             },
-        ),
+        ).await,
         // Off the async runtime like the startup pass: the sync reads the profiles folder and
         // writes the database.
         "/api/syncBotProjects" => {
@@ -285,7 +291,7 @@ pub(super) async fn route_projects_http(
             let worker_endpoint = endpoint.path.clone();
             let worker_request_id = request_id.clone();
             match tokio::task::spawn_blocking(move || {
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,
@@ -361,7 +367,7 @@ pub(super) async fn route_projects_http(
                 )?;
                 Ok(json!({ "project": project }))
             },
-        ),
+        ).await,
         /*
         CDXC:Projects 2026-11-19 WHY:
         `ghostex rename-project` and the sidebar's Rename row change the project's display name only: the id, folder, sessions, history, groups, board and settings stay, where remove-project + add-project lost every session record. The selector (`projectId`, `path` or `name`, as remove-project takes) and the new name (`newName`) are separate fields because `name` is a selector here. A worktree project is renamed with Rename Worktree (/api/renameWorktreeProject), which also moves its folder and branch, so this refuses one.
@@ -409,7 +415,60 @@ pub(super) async fn route_projects_http(
                 )?;
                 Ok(json!({ "project": project, "previousName": previous_name }))
             },
-        ),
+        ).await,
+        // A project's extra folders (domain/project_folders.rs): add one, take one out, or swap
+        // one with the main folder. Each is one update_project, so the presentation delta and
+        // the projects revision follow like a rename.
+        "/api/addProjectFolder" | "/api/removeProjectFolder" | "/api/setProjectMainFolder" => {
+            let route = endpoint.path.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, db, params, _| {
+                    let project_id = resolve_sidebar_collection_project_id(repository, params)?;
+                    crate::project_folder_move::refuse_if_moving(&project_id, None)?;
+                    let current = repository.get_project(&project_id)?.ok_or_else(|| {
+                        DomainStateError::not_found(format!(
+                            "Project {project_id} does not exist."
+                        ))
+                    })?;
+                    let folder = params.get("folder").or_else(|| params.get("folderPath"));
+                    let update = match route.as_str() {
+                        "/api/addProjectFolder" => {
+                            crate::domain::project_folders::add_folder_update(
+                                &project_id,
+                                &current,
+                                folder,
+                            )?
+                        }
+                        "/api/removeProjectFolder" => {
+                            crate::domain::project_folders::remove_folder_update(
+                                &project_id,
+                                &current,
+                                folder,
+                            )?
+                        }
+                        _ => crate::domain::project_folders::set_main_folder_update(
+                            &project_id,
+                            &current,
+                            folder,
+                        )?,
+                    };
+                    let project = repository.update_project(&update)?;
+                    invalidate_places_cache(&state.paths);
+                    schedule_presentation_project_delta(
+                        &state,
+                        db,
+                        repository,
+                        &project_id,
+                        "projectUpdated",
+                    )?;
+                    Ok(json!({ "project": project }))
+                },
+            ).await
+        }
         // `ghostex move-project-folder` (project_folder_move/): off the async runtime, since it
         // renames a folder, runs git and writes the database; then every project it touched is
         // published.
@@ -418,7 +477,7 @@ pub(super) async fn route_projects_http(
             let worker_endpoint = endpoint.path.clone();
             let worker_request_id = request_id.clone();
             match tokio::task::spawn_blocking(move || {
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,

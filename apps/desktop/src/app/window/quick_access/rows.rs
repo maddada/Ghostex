@@ -168,6 +168,12 @@ fn highlighted(
     ranges: &[[usize; 2]],
     color: gpui::Rgba,
 ) -> StyledText {
+    // Broadcast mode masks session titles and paths; a title the mask changed loses its match
+    // marks, whose places no longer line up (CDXC:ScreenshotMode 2026-12-16 in
+    // app/screenshot_mode.rs).
+    if let std::borrow::Cow::Owned(masked) = crate::app::screenshot_mode::mask_for_screen(text) {
+        return StyledText::new(masked);
+    }
     StyledText::new(text.to_string()).with_highlights(styled_ranges(
         text,
         ranges,
@@ -251,7 +257,9 @@ fn row_text_marked(
                 .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
                 .line_height(px(20.0))
                 .text_color(hsla(p.muted))
-                .child(SharedString::from(subtitle.to_string()));
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(subtitle),
+                ));
             if !marked {
                 return text;
             }

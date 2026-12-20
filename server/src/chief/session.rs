@@ -10,7 +10,7 @@
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
-use super::record::{read_record, write_record, ChiefRecord, EarlierChat};
+use super::record::{read_record, ChiefRecord, EarlierChat};
 use crate::agents::{
     apply_created_session_identity, create_agent_session_params_for_project, read_agent_settings,
 };
@@ -29,7 +29,7 @@ use crate::storage::open_gxserver_database;
 use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxEndpointError, ZmxServerContext};
 
 /// Chief's goal, shown in Coordinator Details.
-const CHIEF_GOAL: &str =
+pub(crate) const CHIEF_GOAL: &str =
     "Answer the user about anything in Ghostex, and steer their agents and coordinators for them.";
 
 /// What follows the coordinator skill line in Chief's first message.
@@ -118,11 +118,16 @@ pub(super) fn open_chief(
         .map(|record| live_earlier(&repository, record.earlier.clone()))
         .unwrap_or_default();
     let closed = old.as_ref().map(ChiefRecord::key);
-    let record = create_chief_session(state, &db, &repository, agent_id, earlier, hand_pick)?;
-    // A chat the user closed hands its goal, memory and threads to the new one, as New Chat does.
-    if let Some(closed) = closed {
-        move_coordinator(&db, &closed, &record.key())?;
-    }
+    let record = create_chief_session(
+        state,
+        &db,
+        &repository,
+        agent_id,
+        earlier,
+        hand_pick,
+        closed.as_ref(),
+        false,
+    )?;
     spawn_start_provider(state, &record.project_id, &record.session_id);
     Ok(json!({ "status": "created", "chief": record, "providerStarted": true }))
 }
@@ -168,11 +173,31 @@ fn move_off_missing_agent(
     Ok(read_record(db).unwrap_or(record))
 }
 
+/// The model and effort the user chose with the agent; an effort alone goes with the model that
+/// agent would start on.
+#[derive(Default)]
+pub(super) struct PickedModel {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+}
+
 /// New Chat (`agent_id` `None`) and Change Agent: a new session that takes over the old one's
-/// coordinator data; the old one is put to sleep and kept as an earlier chat.
+/// coordinator data; the old one is put to sleep and kept as an earlier chat. `picked` is the model
+/// and effort the user chose with the agent (the chat's model picker), kept like a hand pick made
+/// in the chat itself.
 pub(super) fn replace_chief(
     state: &AppState,
     agent_id: Option<&str>,
+    picked: PickedModel,
+) -> Result<Value, DomainStateError> {
+    replace_pinned(state, agent_id, None, picked)
+}
+
+fn replace_pinned(
+    state: &AppState,
+    agent_id: Option<&str>,
+    expected: Option<&SessionKey>,
+    picked: PickedModel,
 ) -> Result<Value, DomainStateError> {
     let db = database(state)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
@@ -188,6 +213,11 @@ pub(super) fn replace_chief(
         .filter(|id| !id.is_empty())
         .unwrap_or(&old.agent_id)
         .to_string();
+    if expected.is_some_and(|key| key != &old.key()) {
+        return Err(DomainStateError::bad_request(
+            "The pinned Chief changed. Refresh before handing off.",
+        ));
+    }
     let old_alive = session_open(&repository, &old);
     let mut earlier = Vec::new();
     if old_alive {
@@ -197,15 +227,36 @@ pub(super) fn replace_chief(
         });
     }
     earlier.extend(live_earlier(&repository, old.earlier.clone()));
+    let hand_pick = if picked.model.is_none() && picked.effort.is_none() {
+        old.model.clone()
+    } else {
+        let rows = chief_agent_rows(&repository.list_projects()?);
+        let family = rows
+            .iter()
+            .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
+            .and_then(coordinator_launcher_family);
+        let kept = family.and_then(|family| super::model::for_new_chat(family, old.model.as_ref()));
+        let model = picked
+            .model
+            .or_else(|| kept.map(|kept| kept.model))
+            .ok_or_else(|| DomainStateError::bad_request("Name the model with the effort."))?;
+        family.map(|family| super::model::ChiefModel {
+            family: family.to_string(),
+            model,
+            effort: picked.effort,
+            by_hand: true,
+        })
+    };
     let record = create_chief_session(
         state,
         &db,
         &repository,
         &agent_id,
         earlier,
-        old.model.clone(),
+        hand_pick,
+        Some(&old.key()),
+        expected.is_some(),
     )?;
-    move_coordinator(&db, &old.key(), &record.key())?;
     spawn_start_provider(state, &record.project_id, &record.session_id);
     if old_alive {
         // CDXC:Chief 2026-12-10 DECISION: User, of New Chat on Ghostex AI's row: "should be instant
@@ -370,6 +421,8 @@ fn create_chief_session(
     agent_id: &str,
     earlier: Vec<EarlierChat>,
     hand_pick: Option<super::model::ChiefModel>,
+    previous: Option<&SessionKey>,
+    verified: bool,
 ) -> Result<ChiefRecord, DomainStateError> {
     let projects = repository.list_projects()?;
     let agent_rows = chief_agent_rows(&projects);
@@ -441,6 +494,28 @@ fn create_chief_session(
     }
     let params = prepare_coordinator_create_params(&params)?;
     let create_params = create_agent_session_params_for_project(db, &project, &params)?;
+    // Publish the pinned record and role only with a successful work transfer.
+    let sql = |e: rusqlite::Error| DomainStateError::corrupt_state(e.to_string());
+    let _threads_guard = previous.map(|_| crate::coordinators::CoordinatorThreadsWriteGuard::new());
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    if read_record(db).map(|r| r.key()).as_ref() != previous {
+        return Err(DomainStateError::bad_request(
+            "The pinned Chief changed. Refresh and retry.",
+        ));
+    }
+    if let Some(old) = previous.filter(|_| verified) {
+        let pending:bool=db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM delayed_sends WHERE projectId=?1 AND sessionId=?2 AND state IN ('armed','firing')
+             UNION ALL SELECT 1 FROM session_chat_queued_prompts WHERE projectId=?1 AND sessionId=?2
+             UNION ALL SELECT 1 FROM session_chat_send_requests WHERE projectId=?1 AND sessionId=?2 AND state='sending' AND updatedAtMs>?3)",
+             rusqlite::params![old.0,old.1,chrono::Utc::now().timestamp_millis()-86400000],|r|r.get(0)).map_err(sql)?;
+        if pending {
+            return Err(DomainStateError::bad_request(
+                "Settle queued, delayed and unconfirmed sends in the pinned Chief chat first.",
+            ));
+        }
+    }
     let created = repository.create_session(&create_params, false)?;
     let session = apply_created_session_identity(repository, &created, &create_params)?;
     register_created_coordinator(db, &params, &session)?;
@@ -462,7 +537,34 @@ fn create_chief_session(
             .or(model)
             .or(hand_pick),
     };
-    write_record(db, &state.paths, &record)?;
+    if let Some(old) = previous {
+        move_coordinator(db, old, &record.key())?;
+        if verified {
+            if crate::session_chat_send::merge_held_for_handoff(
+                db,
+                (&old.0, &old.1),
+                (&record.project_id, &record.session_id),
+                false,
+            )?
+            .is_none()
+            {
+                return Err(DomainStateError::bad_request(
+                    "Settle the held Chief messages first.",
+                ));
+            }
+            crate::coordinators::transfer_coordinator_digests(db, old, &record.key(), false);
+        }
+    }
+    crate::coordinators::sync_chief_role_address(
+        db,
+        &state.metadata.server_id,
+        &record.key(),
+        previous,
+        None,
+    )?;
+    super::record::store_record(db, &record)?;
+    super::record::commit_pin(tx, &state.paths, record.key())?;
+    drop(_threads_guard);
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     if let Some(family) = crate::agents::session_agent_family_id(&project, &session) {
         // The record is written: a failed skill install or queue is the role's problem to report,
@@ -541,10 +643,17 @@ pub(super) fn move_coordinator(
         code: "internalError",
         message: format!("SQLite Ghostex AI error: {error}"),
     };
-    let transaction =
-        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(sql)?;
-    let db = &*transaction;
+    let own_transaction = db.is_autocommit();
+    let _threads_guard =
+        own_transaction.then(crate::coordinators::CoordinatorThreadsWriteGuard::new);
+    let transaction = if own_transaction {
+        Some(
+            rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+                .map_err(sql)?,
+        )
+    } else {
+        None
+    };
     if let Some(mut record) = read_coordinator(db, &old.0, &old.1)? {
         record.project_id = new.0.clone();
         record.session_id = new.1.clone();
@@ -556,6 +665,8 @@ pub(super) fn move_coordinator(
         "coordinator_remote_threads",
         "coordinator_board_items",
         "coordinator_work_items",
+        "coordinator_coming_pages",
+        "coordinator_user_requests",
     ] {
         db.execute(
             &format!(
@@ -566,15 +677,119 @@ pub(super) fn move_coordinator(
         )
         .map_err(sql)?;
     }
+    // The timer and composer must remain in the same chat.
+    db.execute(
+        "UPDATE agent_reminders SET projectId = ?1, sessionId = ?2, updatedAt = ?5 \
+         WHERE projectId = ?3 AND sessionId = ?4 AND status = 'pending'",
+        rusqlite::params![new.0, new.1, old.0, old.1, now_iso()],
+    )
+    .map_err(sql)?;
     db.execute(
         "DELETE FROM coordinators WHERE projectId = ?1 AND sessionId = ?2",
         rusqlite::params![old.0, old.1],
     )
     .map_err(sql)?;
     crate::coordinators::carry_guide_records(db, old, new)?;
-    transaction.commit().map_err(sql)?;
+    if let Some(tx) = transaction {
+        tx.commit().map_err(sql)?;
+    }
     crate::coordinators::note_work_items_written();
     Ok(())
+}
+
+/// Owner-controlled verified pinned-Chief transition (`ghostex chief handoff`, GitHub #1604).
+/// Never spawns a duplicate unpinned Chief; moves threads, items, coming pages, user requests,
+/// reminders, and `role:chief` atomically into the pinned Chief slot.
+pub(super) fn handoff_chief(
+    state: &AppState,
+    agent_id: Option<&str>,
+    dry_run: bool,
+) -> Result<Value, DomainStateError> {
+    let db = database(state)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let server_id = state.metadata.server_id.as_str();
+    let Some(old) = read_record(&db) else {
+        return Err(DomainStateError {
+            code: "chiefNeedsAgent",
+            message: "Ghostex AI has not been opened yet. Open it and pick its agent first."
+                .to_string(),
+        });
+    };
+    let old_key = old.key();
+    let old_ref =
+        crate::ids::create_global_session_ref(server_id, &old.project_id, &old.session_id);
+    let compaction = crate::coordinators::compaction_handoff_status(&db, &repository, &old_key);
+    let threads = crate::coordinators::list_threads_for(&db, &old.project_id, &old.session_id)?;
+    let remotes = crate::coordinators::list_remote_threads_for(&db, &old_key)?;
+    let items = crate::coordinators::list_work_items(&db, &old_key)?;
+    let open_items = items
+        .iter()
+        .filter(|it| it.dropped_at.is_none() && it.finished_at.is_none() && it.status != "finished")
+        .count();
+    let reminders: usize = db
+        .query_row(
+            "SELECT COUNT(*) FROM agent_reminders WHERE projectId = ?1 AND sessionId = ?2 AND status = 'pending'",
+            rusqlite::params![old.project_id, old.session_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if dry_run {
+        return Ok(json!({
+            "dryRun": true,
+            "pinnedTransition": true,
+            "roleAddress": "role:chief",
+            "current": {
+                "projectId": old.project_id,
+                "sessionId": old.session_id,
+                "globalRef": old_ref,
+                "agentId": old.agent_id,
+            },
+            "targetAgentId": agent_id.unwrap_or(&old.agent_id),
+            "counts": {
+                "openWorkItems": open_items,
+                "localThreads": threads.len(),
+                "remoteThreads": remotes.len(),
+                "pendingReminders": reminders,
+            },
+            "compactionPolicy": compaction,
+        }));
+    }
+    let replaced = replace_pinned(state, agent_id, Some(&old_key), Default::default())?;
+    let new_project = replaced
+        .pointer("/chief/projectId")
+        .and_then(Value::as_str)
+        .unwrap_or(&old.project_id)
+        .to_string();
+    let new_session = replaced
+        .pointer("/chief/sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let new_ref = crate::ids::create_global_session_ref(server_id, &new_project, &new_session);
+    Ok(json!({
+        "status": "handedOff",
+        "pinnedTransition": true,
+        "roleAddress": "role:chief",
+        "previous": {
+            "projectId": old.project_id,
+            "sessionId": old.session_id,
+            "globalRef": old_ref,
+        },
+        "chief": {
+            "projectId": new_project,
+            "sessionId": new_session,
+            "globalRef": new_ref,
+            "agentId": agent_id.unwrap_or(&old.agent_id),
+        },
+        "counts": {
+            "openWorkItems": open_items,
+            "localThreads": threads.len(),
+            "remoteThreads": remotes.len(),
+            "pendingReminders": reminders,
+        },
+        "compactionPolicy": compaction,
+        "providerStarted": true,
+    }))
 }
 
 #[cfg(test)]

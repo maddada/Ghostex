@@ -29,7 +29,7 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'composer.read',
   /** Script extensions: replace or insert the draft. */
   'composer.write',
-  /** Script extensions: one answer from the user's Quick tasks model. */
+  /** Script extensions: one answer from the user's Background model. */
   'ai.quick',
   /** Script extensions: a session's title and last reply, and the `reply.done` / `message.sent` events. */
   'chat.read',
@@ -299,6 +299,8 @@ export type GhostexPanelAction =
   | { openProject: string }
   | { focusSession: string }
   | { newAgent: { project: string; draft?: string; agent?: string } }
+  /** Opens the project's main coordinator with `draft` added to its chat box, not sent; refused when it has none. */
+  | { messageCoordinator: { project: string; draft: string } }
   | { openUrl: string }
   | { openView: string }
   | { extension: string | { name: string; data?: unknown } };
@@ -365,10 +367,22 @@ export type GhostexPanelBlock = GhostexPanelBlockBase &
     | { type: 'web'; path: string; height?: number }
   );
 
+/**
+ * The mark on the extension's mode button. With `count` it is a number (0 draws nothing, past 99 it
+ * reads 99+), without one a dot. `tone` is `attention` (blue) when absent; `urgent` is red. It shows
+ * only while the extension's server runs, and a new run starts without one.
+ */
+export interface GhostexPanelBadge {
+  count?: number;
+  tone?: 'attention' | 'urgent';
+}
+
 export interface GhostexPanelDocument {
   schema: 1;
   title?: string;
   tabs?: { id: string; title: string; icon?: string }[];
+  /** A sidebar panel only, of an extension with a `sidebar.mode`. `null` in a PATCH removes it. */
+  badge?: GhostexPanelBadge;
   blocks: GhostexPanelBlock[];
 }
 

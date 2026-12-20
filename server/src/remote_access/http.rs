@@ -153,7 +153,7 @@ pub(crate) async fn handle_remote_access_http(
                 {
                     let db = open_gxserver_database(&paths)?;
                     // A closed sheet doesn't drop the live code: the 11.0.1 notice shows the same
-                    // code while Settings > Remote polls without `openTunnel`, and the code lapses by
+                    // code while Settings > Devices polls without `openTunnel`, and the code lapses by
                     // itself within five minutes.
                     let secret = if show_code {
                         let secret = pairing_runtime.ensure_secret(&db)?;
@@ -252,6 +252,7 @@ pub(crate) async fn handle_remote_access_http(
                     );
                     if let Ok(request) = security.approvals.deny(&pending.approval_id, &caller, now)
                     {
+                        record_pair_device_failure_or_denial();
                         security.publish(crate::security::SecurityEvent::ApprovalDenied {
                             request,
                             by: caller.clone(),
@@ -291,6 +292,7 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
+                security.retire_trusted_manager_keys_for_device(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
@@ -500,6 +502,7 @@ pub(crate) async fn handle_remote_access_http(
                 let mut answer = json!({
                     "status": PairingStatus::Pending,
                     "pendingId": started.pending_id,
+                    "pin": started.pin,
                     "words": started.words,
                     "expiresAtMs": started.expires_at_ms,
                     "user": started.user,
@@ -604,6 +607,7 @@ pub(crate) async fn handle_remote_access_http(
                     "autoApproved": auto_approved,
                     "pendingId": started.pending_id,
                     "nonce": nonce,
+                    "pin": started.pin,
                     "words": started.words,
                     "expiresAtMs": started.expires_at_ms,
                     "user": started.user,
@@ -784,28 +788,91 @@ pub(crate) async fn handle_remote_access_http(
                     .map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
             })
             .await;
-            // Connect both ways: this computer's desktop adds the computer that asked
-            // (CDXC:RemotePairing 2026-11-14 in connect_back.rs).
+            // Connect both ways: this computer's desktop adds the computer that asked, or when no
+            // desktop window is attached (headless server / app closed), gxserver writes the
+            // remoteMachines entry directly (CDXC:RemotePairing 2026-12-17, W593 Q1836).
             match answer {
                 Ok(Ok(mut answer)) => {
                     if let Some(machine) =
                         answer.get("addMachine").and_then(Value::as_object).cloned()
                     {
-                        let added = state
+                        match state
                             .event_hub
                             .dispatch_renderer_command(
                                 "addRemoteMachine".to_string(),
-                                machine,
-                                15_000,
+                                machine.clone(),
+                                8_000,
                             )
                             .await
-                            .is_ok();
-                        answer["machineAdded"] = json!(added);
+                        {
+                            Ok(_) => {
+                                answer["machineAdded"] = json!(true);
+                            }
+                            Err(err) if err.is_no_renderer() => {
+                                // Only take over settings persistence when no desktop window is
+                                // attached; never overwrite behind an attached renderer whose
+                                // reply timed out.
+                                let save_paths = state.paths.clone();
+                                let saved = tokio::task::spawn_blocking(move || {
+                                    crate::headless_settings::save_remote_machine_headlessly(
+                                        &save_paths,
+                                        &machine,
+                                    )
+                                })
+                                .await
+                                .ok()
+                                .and_then(Result::ok);
+                                if let Some(machine_id) = saved {
+                                    answer["machineAdded"] = json!(true);
+                                    answer["addedHeadlessly"] = json!(true);
+                                    answer["machineId"] = json!(machine_id);
+                                } else {
+                                    answer["machineAdded"] = json!(false);
+                                }
+                            }
+                            Err(_) => {
+                                answer["machineAdded"] = json!(false);
+                            }
+                        }
                     }
                     Ok(Ok(answer))
                 }
                 other => other,
             }
+        }
+        "/api/signManagerEnroll" => {
+            if !security.keeps_door(&caller) {
+                return RemoteAccessHttpError {
+                    status: StatusCode::FORBIDDEN,
+                    code: "forbidden",
+                    message: "Only the Ghostex app on this computer or your phone can sign manager enrollment."
+                        .to_string(),
+                }
+                .into_response(endpoint_path, request_id);
+            }
+            let target_server_id = params
+                .get("targetServerId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let new_key_id = params
+                .get("newKeyId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let (Some(target_server_id), Some(new_key_id)) = (target_server_id, new_key_id) else {
+                return RemoteAccessHttpError::bad_request(
+                    "targetServerId and newKeyId are required.",
+                )
+                .into_response(endpoint_path, request_id);
+            };
+            tokio::task::spawn_blocking(move || {
+                super::computer_pairing::sign_manager_enroll(&paths, &target_server_id, &new_key_id)
+                    .map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
+            })
+            .await
         }
         crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT => {
             // Only the door's keepers, and only for the code this computer shows now
@@ -846,6 +913,42 @@ pub(crate) async fn handle_remote_access_http(
                     crate::audit::Action::new(
                         "pairing.computerRequest",
                         "A connected computer asked this one to connect back to it through Easy Connect",
+                    )
+                    .target(
+                        params
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                    actor,
+                    match &started {
+                        Ok(_) => crate::audit::Outcome::Pending,
+                        Err(error) => crate::audit::Outcome::Failed(format!("{error:#}")),
+                    },
+                    None,
+                );
+                started.map_err(|error| RemoteAccessHttpError::bad_request(format!("{error:#}")))
+            })
+            .await
+        }
+        // The same ask from the owner (CDXC:RemotePairing 2026-12-17 in remote_access/connect_back.rs).
+        crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
+            if !matches!(caller, Principal::Owner { .. } | Principal::Device { .. }) {
+                return RemoteAccessHttpError {
+                    status: StatusCode::FORBIDDEN,
+                    code: "forbidden",
+                    message: "Only Ghostex on a computer that manages this one, or a phone paired with it, can ask it to connect to another computer.".to_string(),
+                }
+                .into_response(endpoint_path, request_id);
+            }
+            let caller = caller.clone();
+            tokio::task::spawn_blocking(move || {
+                let started = super::connect_back::owner_connect_back(&paths, &params, &caller);
+                crate::audit::record(
+                    crate::audit::Action::new(
+                        "pairing.computerRequest",
+                        "You asked this computer to connect to another computer through Easy Connect",
                     )
                     .target(
                         params
@@ -1177,7 +1280,7 @@ impl From<PairDeviceError> for RemoteAccessHttpError {
             PairDeviceError::RateLimited => Self {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 code: PAIR_DEVICE_RATE_LIMITED_ERROR,
-                message: "Too many pairing attempts. Wait a minute and scan again.".to_string(),
+                message: "Too many pairing attempts. Wait 15 minutes and try again.".to_string(),
             },
             PairDeviceError::CodeExpired => Self {
                 status: StatusCode::GONE,

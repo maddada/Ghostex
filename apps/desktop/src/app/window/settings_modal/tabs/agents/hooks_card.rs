@@ -281,7 +281,7 @@ impl AgentsTab {
     }
 
     /// The picked machine runs a Ghostex too old to set hooks from here: Update installs the
-    /// newer one there, as its Update button in Settings > Remote does.
+    /// newer one there, as its Update button in Settings > Devices does.
     fn older_remote_notice(
         &mut self,
         p: &SettingsPalette,

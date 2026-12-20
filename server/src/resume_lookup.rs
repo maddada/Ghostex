@@ -591,7 +591,16 @@ pub(crate) fn codex_homes() -> Vec<PathBuf> {
             homes.push(normalized);
         }
     }
+    homes.extend(codex_worker_history());
     homes
+}
+
+/// The folder the Codex chats of coordinators' workers are kept in, once there is one
+/// (codex_workers/). It is read like a Codex home, with no login or settings of its own.
+pub(crate) fn codex_worker_history() -> Option<PathBuf> {
+    Some(ghostex_paths::codex_workers::CodexWorkerDirs::current().history())
+        .filter(|history| history.is_dir())
+        .map(|history| fs::canonicalize(&history).unwrap_or(history))
 }
 
 fn canonical_sessions(codex_home: &Path) -> PathBuf {
@@ -691,9 +700,14 @@ pub(crate) fn codex_transcript_paths(
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
+            let stem = name
+                .strip_suffix(".jsonl.zst")
+                .or_else(|| name.strip_suffix(".jsonl"));
             if !kind.is_file()
-                || !name.contains(session_id)
-                || !(name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+                || stem
+                    .and_then(crate::session_chat_successor::codex_rollout_session_id)
+                    .as_deref()
+                    != Some(session_id)
             {
                 continue;
             }

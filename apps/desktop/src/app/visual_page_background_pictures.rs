@@ -199,6 +199,11 @@ impl GhostexGpuiApp {
         message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        // None taken while Broadcast mode is on (CDXC:ScreenshotMode 2026-12-16 in
+        // native_chat/page_card.rs `page_thumbnail`).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let text = |key: &str| {
             message[key]
                 .as_str()
@@ -262,6 +267,9 @@ impl GhostexGpuiApp {
         let Some(page_id) = served_page_id(url, port) else {
             return;
         };
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let offered = QUEUE.with(|queue| {
             let mut queue = queue.borrow_mut();
             queue.tried.remove(&page_id);
@@ -294,6 +302,11 @@ impl GhostexGpuiApp {
     }
 
     fn picture_next_unopened_page(&mut self, cx: &mut gpui::Context<Self>) {
+        // Broadcast mode turned on while pages waited: they wait until it is off and a card asks
+        // again.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         // Only an installed runtime is used: nothing is downloaded for a picture.
         let runtime_up = cef::context_initialized();
         if !runtime_up {
@@ -453,27 +466,32 @@ async fn load_and_picture(
             gpui::point(px(0.0), px(0.0)),
             gpui::size(px(viewport.0), px(viewport.1)),
         );
-        let surface = CefSurface::try_new(
-            "ghostex-gpui-visual-page-picture".to_string(),
-            parent,
-            page_url,
-            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-            0x0000_0000,
-            false,
-            background,
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(page_loaded),
-            None,
-            Some((frame, window.scale_factor())),
-            cx,
-        )?;
+        // Made without bringing the main window forward, which would hide the Live page window
+        // the reader just opened (CDXC:FocusRouting 2026-12-16 on `create_without_activating_window`).
+        let scale_factor = window.scale_factor();
+        let surface = cef::create_without_activating_window(|| {
+            CefSurface::try_new(
+                "ghostex-gpui-visual-page-picture".to_string(),
+                parent,
+                page_url,
+                VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                0x0000_0000,
+                false,
+                background,
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(page_loaded),
+                None,
+                Some((frame, scale_factor)),
+                cx,
+            )
+        })?;
         surface
             .read(cx)
             .set_background_bounds(frame, window.scale_factor());

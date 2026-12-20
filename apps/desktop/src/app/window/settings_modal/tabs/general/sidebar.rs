@@ -19,7 +19,7 @@ fn sidebar_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sidebar", g.power_visible) {
+    if !g.search.subsection_visible("sidebar") {
         return None;
     }
     let s = "sidebar";
@@ -227,7 +227,7 @@ fn spaces_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("spaces", g.power_visible) {
+    if !g.search.subsection_visible("spaces") {
         return None;
     }
     let s = "spaces";
@@ -266,7 +266,7 @@ fn session_cards_section(
     _window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sessionCards", g.power_visible) {
+    if !g.search.subsection_visible("sessionCards") {
         return None;
     }
     let s = "sessionCards";
@@ -321,15 +321,6 @@ fn session_cards_section(
     rows.extend(page.toggle(
         g,
         s,
-        "cleanUpMergedThreads",
-        "Clean up merged threads by themselves",
-        "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.",
-        false,
-        cx,
-    ));
-    rows.extend(page.toggle(
-        g,
-        s,
         "showSessionCardHoverButtonsInContextMenu",
         "Hover buttons also in context menu",
         "Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.",
@@ -353,7 +344,7 @@ fn sidebar_tags_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sidebarTags", g.power_visible) {
+    if !g.search.subsection_visible("sidebarTags") {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();

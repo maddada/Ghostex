@@ -6,7 +6,12 @@
 
 use std::{
     collections::HashSet,
+    net::TcpListener,
     process::Stdio,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -14,27 +19,95 @@ use std::{
 use crate::app::helpers::*;
 use crate::*;
 
+/// Loopback ports currently reserved by in-flight or active remote gxserver tunnels in this
+/// process. Held via [`GpuiRemoteTunnelPortGuard`] so two workspace windows connecting to the same
+/// remote machine never pick the same `local_port`.
+static GPUI_REMOTE_IN_USE_TUNNEL_PORTS: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+static GPUI_REMOTE_NEXT_CONNECTION_HOLDER_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_next_remote_connection_holder_id() -> u64 {
+    GPUI_REMOTE_NEXT_CONNECTION_HOLDER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// RAII reservation of a loopback port owned by one remote gxserver tunnel in this process.
+///
+/// Released on drop (after the tunnel process has exited or its shared forward has been cancelled)
+/// so neither concurrent connect races nor kept-port reuse can assign two windows the same
+/// loopback port.
+pub(crate) struct GpuiRemoteTunnelPortGuard {
+    port: u16,
+}
+
+impl Drop for GpuiRemoteTunnelPortGuard {
+    fn drop(&mut self) {
+        let mut ports = GPUI_REMOTE_IN_USE_TUNNEL_PORTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(set) = ports.as_mut() {
+            set.remove(&self.port);
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPortGuard> {
+    {
+        let mut ports = GPUI_REMOTE_IN_USE_TUNNEL_PORTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let set = ports.get_or_insert_with(HashSet::new);
+        if !set.insert(port) {
+            return None;
+        }
+    }
+    let guard = GpuiRemoteTunnelPortGuard { port };
+    // Confirm nothing outside this process (another Ghostex instance, a lingering ssh process,
+    // etc.) already holds 127.0.0.1:<port>, then drop the probe listener right away so ssh can
+    // bind it.
+    let listener = TcpListener::bind(("127.0.0.1", port)).ok()?;
+    drop(listener);
+    Some(guard)
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_open_remote_gxserver_tunnel(
     config: &GpuiRemoteMachineConfig,
     execution_target: &GpuiRemoteExecutionTarget,
     token: &str,
+    code_server_component_platform: Option<String>,
 ) -> Result<GpuiRemoteGxserverConnection, String> {
-    let code_server_component_platform =
-        gpui_remote_code_server_component_platform(config, execution_target);
     let mut candidates = gpui_remote_gxserver_candidate_ports();
     if let Some(kept) = gpui_remote_gxserver_kept_port(&config.remote_machine_id) {
         candidates.retain(|port| *port != kept);
         candidates.insert(0, kept);
     }
+    let mut other_copy = None;
     for local_port in candidates {
+        let Some(port_guard) = gpui_try_reserve_remote_tunnel_port(local_port) else {
+            continue;
+        };
         let mut tunnel =
             match gpui_spawn_remote_gxserver_tunnel(config, execution_target, local_port) {
                 Ok(tunnel) => tunnel,
                 Err(_) => continue,
             };
-        if let Some(capabilities) =
-            gpui_wait_for_remote_authenticated_health(local_port, token, tunnel.child.as_mut())
+        let health =
+            gpui_wait_for_remote_authenticated_health(local_port, token, tunnel.child.as_mut());
+        // Asked while the tunnel still runs.
+        if matches!(health, Err(GpuiRemoteHealthWaitFailure::TokenRefused)) {
+            other_copy = ghostex_paths::port_conflict::open_health(
+                local_port,
+                GPUI_REMOTE_OTHER_COPY_TIMEOUT,
+            );
+        }
+        if let Ok(capabilities) = health
+            && tunnel
+                .child
+                .as_mut()
+                .is_none_or(|child| matches!(child.try_wait(), Ok(None)))
         {
             gpui_remote_gxserver_keep_port(&config.remote_machine_id, local_port);
             return Ok(GpuiRemoteGxserverConnection {
@@ -42,6 +115,7 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 capabilities,
                 code_server_component_platform,
                 execution_target: execution_target.clone(),
+                holder_id: gpui_next_remote_connection_holder_id(),
                 local_port,
                 presentation_stream_cancel: None,
                 presentation_stream_generation: None,
@@ -52,6 +126,7 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 liveness: GpuiRemoteTunnelLiveness::default(),
                 this_computer: false,
                 reverse_tunnel: None,
+                port_guard: Some(port_guard),
             });
         }
         // A tunnel that is still running bound its port (ExitOnForwardFailure), so another port
@@ -66,9 +141,19 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
             let _ = child.kill();
             let _ = child.wait();
         }
+        drop(tunnel);
+        drop(port_guard);
         if tunnel_was_running {
             break;
         }
+    }
+    // The token was just read from that computer's own Ghostex, so a gxserver there that refuses it
+    // is another copy's (CDXC:ServerDaemon 2026-12-17 in packages/paths/src/port_conflict.rs).
+    if let Some(health) = other_copy {
+        return Err(ghostex_paths::port_conflict::other_copy_on_that_computer(
+            gpui_remote_gxserver_port(&config.remote_machine_id, execution_target),
+            &health,
+        ));
     }
     Err(match execution_target {
         GpuiRemoteExecutionTarget::PosixHost | GpuiRemoteExecutionTarget::WindowsPowerShell => {
@@ -80,22 +165,9 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
     })
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-/// CDXC:CodeEditor 2026-10-16 WHY:
-/// A Mac remote returned no platform, so the Code view never started for it from any client (reported from a Windows PC). A Mac remote runs the editor its own Ghostex has (`source_code_server_remote_macos_editor_link_command`); a client cannot supply one, since only macOS manifests carry the darwin component and an NTFS extraction would lose its modes and links.
-pub(crate) fn gpui_remote_code_server_component_platform(
-    config: &GpuiRemoteMachineConfig,
-    execution_target: &GpuiRemoteExecutionTarget,
+pub(crate) fn gpui_remote_code_server_component_platform_from_install_target(
+    target: &GpuiRemoteInstallTarget,
 ) -> Option<String> {
-    let probe = gpui_run_remote_ssh_in_execution_target(
-        config,
-        execution_target,
-        gpui_remote_platform_probe_command_for(execution_target),
-        GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
-    );
-    let target = (probe.exit_code == 0)
-        .then(|| gpui_extract_remote_install_target(probe.stdout.as_str()))
-        .flatten()?;
     if target.normalized_os() == "windows" && target.normalized_arch() == "x64" {
         return Some("windows-x64".to_string());
     }
@@ -114,6 +186,33 @@ pub(crate) fn gpui_remote_code_server_component_platform(
         "arm64" => Some("linux-arm64".to_string()),
         _ => None,
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+/// CDXC:CodeEditor 2026-10-16 WHY:
+/// A Mac remote returned no platform, so the Code view never started for it from any client (reported from a Windows PC). A Mac remote runs the editor its own Ghostex has (`source_code_server_remote_macos_editor_link_command`); a client cannot supply one, since only macOS manifests carry the darwin component and an NTFS extraction would lose its modes and links.
+pub(crate) fn gpui_remote_code_server_component_platform(
+    config: &GpuiRemoteMachineConfig,
+    execution_target: &GpuiRemoteExecutionTarget,
+) -> Option<String> {
+    let probe = if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
+        gpui_run_remote_ssh_posix_sh(
+            config,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    } else {
+        gpui_run_remote_ssh_in_execution_target(
+            config,
+            execution_target,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    };
+    let target = (probe.exit_code == 0)
+        .then(|| gpui_extract_remote_install_target(probe.stdout.as_str()))
+        .flatten()?;
+    gpui_remote_code_server_component_platform_from_install_target(&target)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -174,7 +273,9 @@ pub(crate) fn gpui_spawn_remote_gxserver_tunnel(
         .spawn()
         .map_err(|_| "Could not start the SSH tunnel.".to_string())?;
     gpui_record_remote_tunnel(child.id(), forward.as_str());
-    thread::sleep(GPUI_REMOTE_GXSERVER_TUNNEL_STARTUP_DELAY);
+    // Do not sleep 350 ms unconditionally here: `gpui_wait_for_remote_authenticated_health`
+    // already checks `child.try_wait()` on every poll and ramps up with fast progressive backoff
+    // (20 -> 50 -> 100 -> 200 ms), catching both immediate tunnel exits and fast LAN binds.
     if !matches!(child.try_wait(), Ok(None)) {
         gpui_forget_remote_tunnel(child.id());
         let _ = child.kill();
@@ -238,6 +339,20 @@ pub(crate) fn gpui_remote_gxserver_candidate_ports() -> Vec<u16> {
     ports
 }
 
+/// How long a gxserver there may refuse a token read from that computer a moment ago before the
+/// connect gives up: it can be restarting, but a refusal never turns into a yes by itself.
+const GPUI_REMOTE_TOKEN_REFUSED_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the open health answer may take to cross the tunnel.
+const GPUI_REMOTE_OTHER_COPY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Why no healthy answer came through a new tunnel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GpuiRemoteHealthWaitFailure {
+    NotReached,
+    /// A gxserver answers there and keeps refusing the token.
+    TokenRefused,
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 /// Waits for the new tunnel to carry a healthy answer. The port refuses until SSH has logged in
 /// and bound it, which takes several round trips on a slow link, so the wait lasts
@@ -253,35 +368,52 @@ pub(crate) fn gpui_wait_for_remote_authenticated_health(
     local_port: u16,
     token: &str,
     mut tunnel: Option<&mut std::process::Child>,
-) -> Option<GpuiRemoteGxserverCapabilities> {
+) -> Result<GpuiRemoteGxserverCapabilities, GpuiRemoteHealthWaitFailure> {
     let has_ssh_process = tunnel.is_some();
     let deadline = Instant::now() + GPUI_REMOTE_GXSERVER_HEALTH_DEADLINE;
     let mut refused_since: Option<Instant> = None;
+    let mut token_refused_since: Option<Instant> = None;
+    let mut attempt: usize = 0;
+    const FAST_BACKOFF_MS: [u64; 5] = [20, 50, 100, 100, 100];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return None;
+            return Err(GpuiRemoteHealthWaitFailure::NotReached);
         }
         if let Some(child) = tunnel.as_deref_mut()
             && !matches!(child.try_wait(), Ok(None))
         {
-            return None;
+            return Err(GpuiRemoteHealthWaitFailure::NotReached);
         }
-        match gpui_remote_health_probe(
+        let probe = gpui_remote_health_probe(
             local_port,
             token,
             remaining.min(GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT),
-        ) {
-            GpuiRemoteHealthProbe::Healthy(capabilities) => return Some(capabilities),
+        );
+        if matches!(probe, GpuiRemoteHealthProbe::TokenRefused) {
+            let since = *token_refused_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= GPUI_REMOTE_TOKEN_REFUSED_PATIENCE {
+                return Err(GpuiRemoteHealthWaitFailure::TokenRefused);
+            }
+        } else {
+            token_refused_since = None;
+        }
+        match probe {
+            GpuiRemoteHealthProbe::Healthy(capabilities) => return Ok(capabilities),
             GpuiRemoteHealthProbe::Refused if !has_ssh_process => {
                 let since = *refused_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= GPUI_REMOTE_GXSERVER_REGISTERED_FORWARD_REFUSAL_DEADLINE {
-                    return None;
+                    return Err(GpuiRemoteHealthWaitFailure::NotReached);
                 }
             }
             _ => refused_since = None,
         }
-        thread::sleep(GPUI_REMOTE_GXSERVER_TUNNEL_RETRY_DELAY);
+        let delay = FAST_BACKOFF_MS
+            .get(attempt)
+            .map(|&ms| Duration::from_millis(ms))
+            .unwrap_or(GPUI_REMOTE_GXSERVER_TUNNEL_RETRY_DELAY);
+        attempt = attempt.saturating_add(1);
+        thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
     }
 }
 
@@ -317,6 +449,7 @@ pub(crate) fn gpui_remote_gxserver_capabilities_from_health_response(
         browser_tcp_websocket_v1: advertises("browserTcpWebSocketV1"),
         coordinator_handoff_draft: advertises("coordinatorHandoffDraft"),
         remote_screen: advertises("remoteScreen"),
+        remote_screen_switch: advertises("remoteScreenSwitch"),
         protocol_version: value
             .get("protocolVersion")
             .and_then(serde_json::Value::as_u64),

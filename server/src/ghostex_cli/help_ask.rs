@@ -16,7 +16,7 @@ use crate::ghostex_cli::sessions;
 const USAGE: &str = "Usage: ghostex help ask \"<question>\" [--new] [--timeout-seconds N] [--json]
 
 Ask a Ghostex Help session (your default prompt agent following `ghostex help guide`, in the
-Ghostex project, like Ask Ghostex in the app's More menu) and print its answer once it finishes.
+Ghostex project, like Ask Ghostex AI in the sidebar's ⋯ menu) and print its answer once it finishes.
 Later questions go to the same session while it is idle, so it keeps the conversation; asking
 again while your earlier question is still being answered waits for that answer instead of starting
 another session. --new starts a fresh one. Waits up to 10 minutes unless --timeout-seconds says

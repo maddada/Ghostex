@@ -3,6 +3,7 @@ pub mod json;
 pub mod normalize;
 pub mod params;
 pub mod path;
+pub mod project_folders;
 pub mod repository;
 pub mod row;
 #[cfg(test)]
@@ -14,5 +15,8 @@ pub(crate) use json::*;
 pub(crate) use normalize::*;
 pub(crate) use params::*;
 pub(crate) use path::*;
+pub(crate) use repository::session::{
+    note_sessions_written, running_sessions_index_stamp, sessions_write_generation,
+};
 pub(crate) use row::*;
 pub(crate) use types::*;

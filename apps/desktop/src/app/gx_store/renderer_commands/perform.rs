@@ -185,6 +185,10 @@ impl GhostexGpuiApp {
                     Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
                 }
             },
+            RendererVerb::OpenDocs { route, section } => {
+                self.open_docs_window(route, section, cx);
+                Ok(json!({ "accepted": true, "action": action, "ok": true }))
+            }
             RendererVerb::ReadFocusedSession => {
                 // This computer's sessions in `focused`/`onScreen`; a connected machine's go in
                 // `focusedElsewhere`/`onScreenElsewhere` with its gxserver's server id, which the
@@ -215,7 +219,11 @@ impl GhostexGpuiApp {
                     "onScreenElsewhere": focus.displayed_sessions.iter().filter_map(elsewhere).collect::<Vec<_>>(),
                 }))
             }
-            RendererVerb::UpdateSettingsPatch { patch, keys } => {
+            RendererVerb::UpdateSettingsPatch {
+                patch,
+                keys,
+                synced,
+            } => {
                 // CDXC:Settings 2026-09-09 DECISION:
                 // User: `ghostex settings set` writes through the running desktop app, never the
                 // settings file, so a CLI change takes the exact save and fan-out path a Settings
@@ -227,7 +235,9 @@ impl GhostexGpuiApp {
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &json!({
                         "patch": Value::Object(patch),
-                        "source": "cli:settings",
+                        // Settings sync's own source, so the app keeps the auto-on marker it
+                        // carries (CDXC:ScreenshotMode 2026-12-17 in gx-core renderer_commands).
+                        "source": if synced { "settingsSync" } else { "cli:settings" },
                         "type": "updateSettingsPatch",
                     }),
                     cx,
@@ -278,6 +288,15 @@ impl GhostexGpuiApp {
                 let mut message = json!({ "initialTab": tab, "modal": "settings", "type": "open" });
                 if let Some(query) = &search_query {
                     message["initialSearchQuery"] = json!(query);
+                }
+                if tab == "remote"
+                    && let Some(id) = command
+                        .payload
+                        .get("remoteMachineId")
+                        .and_then(Value::as_str)
+                {
+                    message["initialRemoteMachineId"] = json!(id);
+                    message["initialRemoteSection"] = json!("remoteMachines");
                 }
                 self.open_app_modal_from_bridge(message, cx);
                 Ok(json!({ "ok": true, "searchQuery": search_query, "tab": tab }))

@@ -78,7 +78,7 @@ pub(crate) fn form_warnings(form: &ghostex_gx_visual::questions::QuestionForm) -
 /// The warnings for a page file's own questions (its `<gx-choice>` lines, not rows picked on the
 /// page), or none when the file can't be read (the check itself says so).
 pub(crate) fn page_warnings(path: &std::path::Path) -> Vec<String> {
-    let Ok(html) = std::fs::read_to_string(path) else {
+    let Ok(html) = super::named_files::read_to_string(path) else {
         return Vec::new();
     };
     let questions = crate::visual_pages::written_questions(&html);

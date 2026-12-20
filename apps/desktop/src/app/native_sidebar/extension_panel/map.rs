@@ -48,7 +48,9 @@ impl GhostexGpuiApp {
                         .max_w(relative(0.7))
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(root.title.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            root.title.clone(),
+                        )),
                 )
                 .when_some(root.subtitle.clone(), |row, subtitle| {
                     row.child(
@@ -57,7 +59,7 @@ impl GhostexGpuiApp {
                             .min_w_0()
                             .truncate()
                             .text_color(appearance.muted)
-                            .child(subtitle),
+                            .child(crate::app::screenshot_mode::masked_string(subtitle)),
                     )
                 })
                 .into_any_element()
@@ -84,26 +86,29 @@ impl GhostexGpuiApp {
                         14.0 * scale,
                         appearance.chrome_icon,
                     ))
+                    .child(div().flex_1().min_w_0().truncate().child(
+                        crate::app::screenshot_mode::masked_string(group.title.clone()),
+                    ))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(group.title.clone()),
-                    )
-                    .child(div().flex_shrink_0().text_size(px(11.0 * scale)).child(
-                        group.subtitle.clone().unwrap_or_else(|| {
-                            let noun = if group.items.iter().all(|item| item.project.is_some()) {
-                                "project"
-                            } else {
-                                "item"
-                            };
-                            match group.items.len() {
-                                1 => format!("1 {noun}"),
-                                count => format!("{count} {noun}s"),
-                            }
-                        }),
-                    ));
+                        div().flex_shrink_0().text_size(px(11.0 * scale)).child(
+                            group
+                                .subtitle
+                                .clone()
+                                .map(crate::app::screenshot_mode::masked_string)
+                                .unwrap_or_else(|| {
+                                    let noun =
+                                        if group.items.iter().all(|item| item.project.is_some()) {
+                                            "project"
+                                        } else {
+                                            "item"
+                                        };
+                                    match group.items.len() {
+                                        1 => format!("1 {noun}"),
+                                        count => format!("{count} {noun}s"),
+                                    }
+                                }),
+                        ),
+                    );
                 let items = group.items.iter().enumerate().map(|(index, row)| {
                     self.render_native_panel_row(
                         row,

@@ -1,9 +1,10 @@
-//! Catch up: going through the Inbox one card at a time. First every unread status (a Live page
-//! that asks nothing, `inbox_statuses`), one card each: Read (a swipe right, →) marks it seen and
-//! Later (a swipe left, ←) keeps it in the Inbox, each with Undo. Then a pause card with what was
-//! read and kept and how many asks wait, with Go to the asks or Stop here. Then each ask opens full
-//! size (a page in its window, any other ask in its panel) under a thin Catch up strip with Later
-//! and Stop; answering it moves on by itself. The end card counts what was read, answered and kept,
+//! Catch up: going through the Inbox one card at a time. First every unread status under Finished
+//! (a Live page that asks nothing, or a to-do style status, `inbox_statuses`), one card each: Read
+//! (a swipe right, →) marks it seen and Later (a swipe left, ←) keeps it in the Inbox, each with
+//! Undo. Then a pause card with what was read and kept and how many pings wait, with Go to the
+//! pings or Stop here. Then each ping (an ask, a to-do, a decision, an approval, a finished line of
+//! work) shows in the card, a page as itself and any other with its floating card's content and
+//! buttons; answering it moves on by itself. The end card counts what was read, answered and kept,
 //! lists what was kept, and closes itself two seconds after it shows.
 //!
 //! Where it stands is worked out from the Inbox each time, not stored step by step: the session
@@ -99,10 +100,45 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// The dock rows an ask in Catch up can be: what needs the reader, approvals left to their cards.
+/// The dock rows Catch up goes through: every ping still open in the Inbox (asks, to-dos,
+/// decisions, approvals, finished lines of work), not one already settled.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User (W510): "The catch up only shows pages, it should also show all other things in the
+/// pings/finished please (even the floating card ones should be shown there pls". Catch up walks
+/// every row of Pings, approvals and rows that need no answer included, and every status under
+/// Finished, to-do style ones included ([`caught_up_statuses`]); a row that is not a page draws
+/// with its floating card's content and buttons. Supersedes the 2026-12-06 rule that walked only
+/// the statuses that are pages and left approvals to their cards. Suggestions keep their own
+/// section and are not walked.
 fn ask_rows(rows: &[Value]) -> Vec<&Value> {
     rows.iter()
-        .filter(|row| row["needs"] == true && text(row, "kind") != "approval")
+        .filter(|row| row["settled"] != true && !text(row, "key").is_empty())
+        .collect()
+}
+
+/// A status's id in the run: its page's id, or a to-do style status's row key
+/// (`status-note:<id>`).
+fn status_id(row: &Value) -> &str {
+    match text(row, "pageId") {
+        "" => text(row, "key"),
+        page => page,
+    }
+}
+
+/// The to-do style status a run id names (`status-note:<id>`), if it is one.
+fn note_status_id(id: &str) -> Option<&str> {
+    id.strip_prefix("status-note:")
+}
+
+/// The statuses Catch up goes through: everything under Finished, its pages and its to-do style
+/// statuses, newest first as the Inbox lists them.
+pub fn caught_up_statuses(statuses: &[Value]) -> Vec<Value> {
+    statuses
+        .iter()
+        .filter(|row| super::inbox_statuses::kind_of(row) == "finished")
+        .filter(|row| !status_id(row).is_empty())
+        .cloned()
         .collect()
 }
 
@@ -137,9 +173,9 @@ fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
         "label": "Catch up",
         "count": statuses.len() + asks,
         "hint": match (statuses.len(), asks) {
-            (0, asks) => plural(asks, "ask", "asks"),
+            (0, asks) => plural(asks, "ping", "pings"),
             (statuses, 0) => plural(statuses, "status", "statuses"),
-            (statuses, asks) => format!("{}, {}", plural(statuses, "status", "statuses"), plural(asks, "ask", "asks")),
+            (statuses, asks) => format!("{}, {}", plural(statuses, "status", "statuses"), plural(asks, "ping", "pings")),
         },
         "command": command,
     })
@@ -190,8 +226,7 @@ fn now<'a>(
     statuses: &[Value],
     retired: &std::collections::BTreeSet<String>,
 ) -> Now<'a> {
-    let unread: std::collections::BTreeSet<&str> =
-        statuses.iter().map(|row| text(row, "pageId")).collect();
+    let unread: std::collections::BTreeSet<&str> = statuses.iter().map(status_id).collect();
     let is_retired = |id: &str| retired.contains(&id.to_ascii_lowercase());
     let mut statuses_left: Vec<&(String, String)> = run
         .statuses
@@ -379,7 +414,7 @@ pub fn value(
         if let Some((id, thread)) = now.statuses_left.first() {
             let row = statuses
                 .iter()
-                .find(|row| text(row, "pageId") == id.as_str())
+                .find(|row| status_id(row) == id.as_str())
                 .or_else(|| started_row(run, id))
                 .cloned()
                 .unwrap_or(Value::Null);
@@ -401,11 +436,17 @@ pub fn value(
                 (statuses, asks) => format!(
                     "{}, {}",
                     plural(statuses, "status", "statuses"),
-                    plural(asks, "ask", "asks")
+                    plural(asks, "ping", "pings")
                 ),
             });
+            let note = note_status_id(id).is_some();
             out["card"] = json!({
-                "pageId": id,
+                // A to-do style status (`note`) has no page: it draws its floating card's content
+                // from `row`, whose Seen is the bar's Read.
+                "pageId": if note { "" } else { id.as_str() },
+                "id": id,
+                "note": note,
+                "row": if note { row.clone() } else { Value::Null },
                 "thread": thread,
                 "place": if from_thread > 1 { format!("{place} of {from_thread} from this thread") } else { String::new() },
                 "title": row["title"],
@@ -424,16 +465,16 @@ pub fn value(
         }
         if !run.asks_started && !run.statuses.is_empty() && !now.asks_left.is_empty() {
             out["phase"] = json!("pause");
-            out["counts"] = json!(plural(now.asks_left.len(), "ask", "asks"));
+            out["counts"] = json!(plural(now.asks_left.len(), "ping", "pings"));
             out["pause"] = json!({
                 "title": "Statuses done",
                 "chips": chips(&[(read, "read"), (later, "for later")]),
                 "line": if now.asks_left.len() == 1 {
-                    "1 ask needs an answer from you.".to_string()
+                    "1 ping waits for you.".to_string()
                 } else {
-                    format!("{} asks need an answer from you.", now.asks_left.len())
+                    format!("{} pings wait for you.", now.asks_left.len())
                 },
-                "go": { "label": "Go to the asks", "command": { "type": "inboxCatchUp", "op": "asks" } },
+                "go": { "label": "Go to the pings", "command": { "type": "inboxCatchUp", "op": "asks" } },
                 "stop": { "label": "Stop here", "command": close },
             });
             return out;
@@ -447,7 +488,7 @@ pub fn value(
         // Counted by how many are through, so an ask jumped to reads as the next one.
         let place = asks_done + 1;
         out["phase"] = json!("ask");
-        out["counts"] = json!(format!("Ask {place} of {}", run.asks.len()));
+        out["counts"] = json!(format!("Ping {place} of {}", run.asks.len()));
         out["ask"] = json!({
             "key": key,
             "title": row["title"],
@@ -493,7 +534,7 @@ pub fn value(
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
         let id = text(kept, "id");
-        statuses.iter().any(|row| text(row, "pageId") == id)
+        statuses.iter().any(|row| status_id(row) == id)
             || rows.iter().any(|row| text(row, "key") == id)
     });
     for kept in &mut kept_rows {
@@ -535,7 +576,7 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
     let status_items = now.statuses_left.iter().map(|(id, thread)| {
         let row = statuses
             .iter()
-            .find(|row| text(row, "pageId") == id.as_str())
+            .find(|row| status_id(row) == id.as_str())
             .or_else(|| started_row(run, id))
             .cloned()
             .unwrap_or(Value::Null);
@@ -545,7 +586,7 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
             "label": "Status",
             "title": row["title"],
             "thread": thread,
-            "page": true,
+            "page": note_status_id(id).is_none(),
             "command": { "type": "inboxCatchUp", "op": "jump", "id": id },
         })
     });
@@ -553,8 +594,8 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
         let key = text(row, "key");
         json!({
             "id": key,
-            "kind": "ask",
-            "label": "Ask",
+            "kind": if row["needs"] == true { "ask" } else { "ping" },
+            "label": "Ping",
             "title": row["title"],
             "thread": row["thread"],
             "page": row["open"]["page"]["url"].is_string(),
@@ -705,18 +746,14 @@ pub fn handle(
     if op == "start" {
         let dock = super::work_cards::dock(state, context);
         let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
-        let statuses: Vec<(String, String)> = dock["statuses"]["rows"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            // The statuses that are pages; a to-do style one (no page) is read in place.
-            .filter(|row| !text(row, "pageId").is_empty())
-            .map(|row| {
-                (
-                    text(row, "pageId").to_string(),
-                    text(row, "thread").to_string(),
-                )
-            })
+        let status_rows: Vec<Value> = caught_up_statuses(
+            dock["statuses"]["rows"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice),
+        );
+        let statuses: Vec<(String, String)> = status_rows
+            .iter()
+            .map(|row| (status_id(row).to_string(), text(row, "thread").to_string()))
             .collect();
         // Started beside the docked Work panel, it walks only the asks the Inbox shows there.
         let beside_panel = params.get("besidePanel").and_then(Value::as_bool) == Some(true);
@@ -728,16 +765,12 @@ pub fn handle(
             .iter()
             .map(|row| text(row, "key").to_string())
             .collect();
-        let status_rows: Vec<Value> = dock["statuses"]["rows"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
         let mut order: Vec<(String, String, String, String, bool)> = statuses
             .iter()
             .map(|(id, thread)| {
                 let title = status_rows
                     .iter()
-                    .find(|row| text(row, "pageId") == id.as_str())
+                    .find(|row| status_id(row) == id.as_str())
                     .map(|row| text(row, "title").to_string())
                     .unwrap_or_default();
                 (
@@ -745,14 +778,14 @@ pub fn handle(
                     "status".to_string(),
                     title,
                     thread.clone(),
-                    true,
+                    note_status_id(id).is_none(),
                 )
             })
             .collect();
         order.extend(walked.iter().map(|row| {
             (
                 text(row, "key").to_string(),
-                "ask".to_string(),
+                if row["needs"] == true { "ask" } else { "ping" }.to_string(),
                 text(row, "title").to_string(),
                 text(row, "thread").to_string(),
                 row["open"]["page"]["url"].is_string(),
@@ -760,8 +793,7 @@ pub fn handle(
         }));
         let mut started: Vec<(String, Value)> = status_rows
             .iter()
-            .filter(|row| !text(row, "pageId").is_empty())
-            .map(|row| (text(row, "pageId").to_string(), row.clone()))
+            .map(|row| (status_id(row).to_string(), row.clone()))
             .collect();
         started.extend(
             walked
@@ -808,11 +840,21 @@ pub fn handle(
             };
             let title = statuses
                 .iter()
-                .find(|row| text(row, "pageId") == id.as_str())
+                .find(|row| status_id(row) == id.as_str())
                 .or_else(|| started_row(&state.extras.panels.inbox_catch_up, &id))
                 .map(|row| text(row, "title").to_string())
                 .unwrap_or_default();
-            if op == "read" {
+            if op == "read" && note_status_id(&id).is_some() {
+                // A to-do style status: its Seen, as its floating card's Seen marks it.
+                let request_id = state.core.allocate_request_id();
+                let note = note_status_id(&id).unwrap_or_default().to_string();
+                effects.extend(super::inbox_statuses::mark_note_seen(
+                    state, &note, true, request_id,
+                ));
+                let run = &mut state.extras.panels.inbox_catch_up;
+                run.read.push((id.clone(), String::new()));
+                run.last = Some((id, true, title));
+            } else if op == "read" {
                 let (sent, cleared) = crate::questions::later::mark_seen(state, &[id.as_str()]);
                 effects.extend(sent);
                 let name = cleared
@@ -826,7 +868,7 @@ pub fn handle(
             } else {
                 let kept = statuses
                     .iter()
-                    .find(|row| text(row, "pageId") == id.as_str())
+                    .find(|row| status_id(row) == id.as_str())
                     .map(|row| {
                         json!({ "id": id, "kind": "status", "title": row["title"], "at": row["at"] })
                     });
@@ -847,11 +889,18 @@ pub fn handle(
                     .iter()
                     .position(|(read, _)| *read == id)
                     .map(|at| run.read.remove(at).1);
-                effects.extend(crate::questions::later::restore(
-                    state,
-                    &id,
-                    name.as_deref(),
-                ));
+                if let Some(note) = note_status_id(&id).map(str::to_string) {
+                    let request_id = state.core.allocate_request_id();
+                    effects.extend(super::inbox_statuses::mark_note_seen(
+                        state, &note, false, request_id,
+                    ));
+                } else {
+                    effects.extend(crate::questions::later::restore(
+                        state,
+                        &id,
+                        name.as_deref(),
+                    ));
+                }
             } else {
                 run.later.retain(|later| *later != id);
                 run.kept_rows.retain(|row| text(row, "id") != id.as_str());

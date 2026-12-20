@@ -145,6 +145,7 @@ impl NativeChatView {
         let body = self.rich_markdown_projected(
             format!("being-built-message:{id}"),
             text(message, "text"),
+            message["realText"].as_str(),
             &message["markdownReferences"],
             &look,
             cx,

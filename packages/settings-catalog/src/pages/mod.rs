@@ -4,6 +4,7 @@ mod accounts;
 mod actions;
 mod agents;
 mod autopilot;
+mod background_model;
 mod beads;
 mod browser_profiles;
 mod browser_use;
@@ -15,8 +16,10 @@ mod coordinators;
 mod debugging;
 mod dictation;
 mod extensions;
+mod freefall;
 mod grok_bot;
 mod integrations;
+mod media_gen;
 mod open_targets;
 mod os_integration;
 mod permissions;
@@ -25,6 +28,7 @@ mod remote;
 mod secrets;
 mod security;
 mod sharing;
+mod storage;
 mod sync;
 mod updates;
 mod voice_agent;
@@ -45,6 +49,8 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         autopilot::page(),
         collab::page(),
         agents::page(),
+        background_model::page(),
+        media_gen::page(),
         integrations::page(),
         browser_use::page(),
         computer_use::page(),
@@ -64,5 +70,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         connectors::page(),
         dictation::page(),
         voice_agent::page(),
+        freefall::page(),
+        storage::page(),
     ]
 }

@@ -89,14 +89,49 @@ pub const SIDE_CHAT_NOTE_OPEN: &str = "<ghostex-side-chat>";
 pub const SIDE_CHAT_NOTE_CLOSE: &str = "</ghostex-side-chat>";
 
 /// What a side chat's agent is told before the user's first question.
-const SIDE_CHAT_NOTE: &str = "You are in a side chat beside the main session you were forked from. The main session may still be working in this same folder, and its last turn may be unfinished in what you can see. Answer the user's questions here; do not continue or redo the main session's task, and ask before you change files.";
+const SIDE_CHAT_NOTE: &str = "You are in a side chat beside the main session you were forked from. The main session may still be working in this same folder, and its last turn may be unfinished in what you can see. Answer the user's questions here; do not continue or redo the main session's task, and do not change files unless the user asks you to.";
+
+/// What the main session is, for the side chat's note: a coordinator's side chat and a thread's
+/// side chat each inherit a role they must not act in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideChatParentRole {
+    Plain,
+    Coordinator,
+    Thread,
+}
+
+/// CDXC:SideChats 2026-12-13 WHY:
+/// A side chat copies its main session's conversation, so a coordinator's side chat read the coordinator's guide and acted as the coordinator: it planned worker threads until the user told it "we're in a side chat, just reply without spinning up worker threads". The role's hooks and environment never reach it (no coordinator record or `GHOSTEX_COORDINATOR_ROLE` for the fork), so the only fix is telling it, in its first message, that it is not the coordinator.
+const SIDE_CHAT_OF_COORDINATOR_NOTE: &str = "The main session is a Ghostex coordinator, and you are not it: everything above about being a coordinator was for the main session. Answer the user yourself, here, using what you know from the conversation. Do not start, message or close threads, do not add, change or finish work items, do not ask the user through ask items, Inbox cards or questions, and do not publish Live pages or statuses for the coordinator (no `ghostex coordinator`, `ghostex needs-you` or `ghostex show` commands). If the user wants the coordinator to act, tell them to ask in the main chat or use Bring back.";
+
+/// The same for a coordinator's thread: its brief tells it to report and finish its work item.
+const SIDE_CHAT_OF_THREAD_NOTE: &str = "The main session is a thread a Ghostex coordinator started, and you are not it: its brief was for the main session. Answer the user yourself, here, using what you know from the conversation. Do not report to the coordinator, do not update, ask about or finish its work item (no `ghostex coordinator` or `ghostex needs-you` commands), and do not commit, merge or push its work.";
 
 /// A side chat's first message: the note in its tag, then the user's question.
 pub fn side_chat_first_message(question: &str) -> String {
+    side_chat_first_message_for(question, SideChatParentRole::Plain)
+}
+
+/// A side chat's first message for a main session in `parent_role`: the note in its tag, with
+/// the role's lines after it, then the user's question.
+pub fn side_chat_first_message_for(question: &str, parent_role: SideChatParentRole) -> String {
     format!(
-        "{SIDE_CHAT_NOTE_OPEN}{SIDE_CHAT_NOTE}{SIDE_CHAT_NOTE_CLOSE}\n\n{}",
+        "{SIDE_CHAT_NOTE_OPEN}{}{SIDE_CHAT_NOTE_CLOSE}\n\n{}",
+        side_chat_note(parent_role),
         question.trim()
     )
+}
+
+/// The side chat's note for a main session in `parent_role`, without its tag. gxserver also hands
+/// it back on SessionStart after a compaction or clear, which may drop the first message.
+pub fn side_chat_note(parent_role: SideChatParentRole) -> String {
+    match parent_role {
+        SideChatParentRole::Plain => SIDE_CHAT_NOTE.to_string(),
+        SideChatParentRole::Coordinator => {
+            format!("{SIDE_CHAT_NOTE} {SIDE_CHAT_OF_COORDINATOR_NOTE}")
+        }
+        SideChatParentRole::Thread => format!("{SIDE_CHAT_NOTE} {SIDE_CHAT_OF_THREAD_NOTE}"),
+    }
 }
 
 /// A message without a side chat's note: what the user wrote.
@@ -107,4 +142,24 @@ pub fn without_side_chat_note(text: &str) -> &str {
         .and_then(|rest| rest.split_once(SIDE_CHAT_NOTE_CLOSE))
         .map(|(_, question)| question.trim_start())
         .unwrap_or(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coordinators_side_chat_is_told_it_is_not_the_coordinator() {
+        let message =
+            side_chat_first_message_for(" what shipped? ", SideChatParentRole::Coordinator);
+        assert!(message.contains("you are not it"));
+        assert!(message.contains("Do not start, message or close threads"));
+        assert_eq!(without_side_chat_note(&message), "what shipped?");
+        let thread = side_chat_first_message_for("why?", SideChatParentRole::Thread);
+        assert!(thread.contains("do not update, ask about or finish its work item"));
+        assert_eq!(without_side_chat_note(&thread), "why?");
+        let plain = side_chat_first_message("why?");
+        assert!(!plain.contains("coordinator"));
+        assert_eq!(without_side_chat_note(&plain), "why?");
+    }
 }

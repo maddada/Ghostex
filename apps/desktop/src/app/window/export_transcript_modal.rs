@@ -17,7 +17,6 @@ use gpui::{
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
     Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -1471,7 +1470,9 @@ impl GpuiExportTranscriptModalWindow {
                     .truncate()
                     .text_size(px(13.0))
                     .line_height(px(20.0))
-                    .child(self.destination_summary()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.destination_summary(),
+                    )),
             )
             .child(
                 h_flex()
@@ -1927,10 +1928,12 @@ impl GpuiExportTranscriptModalWindow {
                             .line_height(px(17.4))
                             // A file on this computer opens in Files (CDXC:PathLinks 2026-11-08).
                             .child(if can_reveal {
-                                path_link("export-transcript-saved-path", path.clone(), path)
+                                path_link_text("export-transcript-saved-path", path)
                                     .into_any_element()
                             } else {
-                                div().child(path).into_any_element()
+                                div()
+                                    .child(crate::app::screenshot_mode::masked_string(path))
+                                    .into_any_element()
                             }),
                     )
                     .when(can_reveal, |this| {
@@ -1944,7 +1947,8 @@ impl GpuiExportTranscriptModalWindow {
                                 cx,
                             )
                             .tooltip(|window, cx| {
-                                Tooltip::new(OPEN_FILE_LOCATION).build(window, cx)
+                                crate::app::screenshot_mode::tooltip(OPEN_FILE_LOCATION)
+                                    .build(window, cx)
                             }),
                         )
                     }),

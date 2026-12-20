@@ -247,7 +247,7 @@ impl TailcatRuntime {
         }
         let Some(binary_path) = resolve_host_tailcat_binary(paths) else {
             self.stop_because("helperMissing");
-            // CDXC:Notices 2026-11-06: Settings > Remote shows these to a person (Q1410); raw errors go to the log.
+            // CDXC:Notices 2026-11-06: Settings > Devices shows these to a person (Q1410); raw errors go to the log.
             // CDXC:RemotePairing 2026-11-11 FIX: GitHub #559, the Mac app doesn't carry the helper, so "Reinstall Ghostex" could never bring it back; the pages offer Install for this state (server/src/tailcat/install.rs).
             eprintln!(
                 "[gxserver] tailcat binary not found (bundled, managed or GHOSTEX_TAILCAT_BIN)"
@@ -255,7 +255,7 @@ impl TailcatRuntime {
             self.set_last_error(
                 TailcatLane::Public,
                 Some(
-                    "The Easy Connect helper isn't installed on this computer yet. Install it from Settings > Remote or Connect a Device."
+                    "The Easy Connect helper isn't installed on this computer yet. Install it from Settings > Devices or Connect a Device."
                         .to_string(),
                 ),
             );

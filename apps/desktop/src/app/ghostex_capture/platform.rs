@@ -280,6 +280,16 @@ pub(crate) fn set_window_stays_on_top(native: NativeWindow, on_top: bool) {
     x11::set_stays_on_top(native, on_top);
 }
 
+/// Lets a window opened at a fixed size be resized again, no smaller than `min` (device pixels).
+/// Linux only: a tiling window manager floats a window whose size is fixed when it maps, and keeps
+/// it floating once the limit is lifted; elsewhere the window was never fixed.
+pub(crate) fn release_fixed_size(native: NativeWindow, min: (u32, u32)) {
+    #[cfg(target_os = "linux")]
+    x11::release_fixed_size(native, min);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (native, min);
+}
+
 /// Gives a keyable window the keyboard again.
 pub(crate) fn focus_window(native: NativeWindow) {
     #[cfg(target_os = "macos")]
@@ -538,6 +548,30 @@ mod x11 {
 
     fn atom(connection: &RustConnection, name: &[u8]) -> Option<u32> {
         Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom)
+    }
+
+    pub(super) fn release_fixed_size(native: usize, min: (u32, u32)) {
+        use x11rb::wrapper::ConnectionExt as _;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let Some(hints) = atom(connection, b"WM_SIZE_HINTS") else {
+            return;
+        };
+        // ICCCM WM_SIZE_HINTS: flags (PMinSize = 16), four padding words, then the minimum size;
+        // no maximum, so the window manager lets it grow again.
+        let mut value = [0u32; 18];
+        value[0] = 16;
+        value[5] = min.0;
+        value[6] = min.1;
+        let _ = connection.change_property32(
+            x11rb::protocol::xproto::PropMode::REPLACE,
+            native as u32,
+            AtomEnum::WM_NORMAL_HINTS,
+            hints,
+            &value,
+        );
+        let _ = connection.flush();
     }
 
     pub(super) fn prepare(native: usize, keyable: bool) {

@@ -1,0 +1,31 @@
+# CDXC:Storage 2026-12-16 DECISION:
+# User: the Storage extension's disk scanner is not in the app download. It is this separate
+# component, built and signed by .github/workflows/release-gpui-storage.yml, published to the
+# components repository and downloaded by gxserver only when the owner installs the Storage
+# extension. It holds disktree's scanner, classifier and removal rules (tobi/disktree, MIT, pinned
+# at .dependencies/disktree); gxserver never depends on this crate, and the two talk over the
+# one-shot stdin/stdout contract in packages/gx-protocol/src/storage_component.rs.
+[package]
+name = "ghostex-storage"
+version = "1.0.0"
+edition = "2021"
+description = "Ghostex Storage: the disk scanner gxserver runs once the Storage extension is installed."
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "ghostex-storage"
+path = "src/main.rs"
+
+[dependencies]
+disktree-core = { path = "../../.dependencies/disktree/crates/disktree-core" }
+disktree-scanner = { path = "../../.dependencies/disktree/crates/disktree-scanner" }
+ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
+serde = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

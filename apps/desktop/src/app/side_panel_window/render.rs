@@ -139,6 +139,22 @@ impl Render for SidePanelWindowRoot {
     }
 }
 
+/// The fill of a popped-out window's whole content: what the docked panel sits on. Must come before
+/// the content's other children.
+///
+/// CDXC:SidePanel 2026-12-17 DECISION:
+/// User, of a popped-out side panel whose artwork was much brighter than the docked panel's: "make it like this instead (how it looks like when not popped out)". In the main window the work area column tints the artwork or glass once and everything in it is clear (`glass_clear`), so a window without that column has to paint the same tint itself, with terminals cut out of it the same way.
+/// SEE-ALSO: app/render/root.rs (the column), app/session_popup/render.rs.
+fn work_area_window_background<E: gpui::Styled + gpui::ParentElement>(content: E) -> E {
+    if terminal_glass_cutout_active() {
+        content.relative().child(workspace_column_glass_tint())
+    } else if window_glass_active() {
+        content.bg(workspace_column_background())
+    } else {
+        content.bg(project_editor_shell_background_color())
+    }
+}
+
 impl GhostexGpuiApp {
     /// A popped-out side panel's window (instance.rs): its title band and the panel's view under
     /// it. Built inside the panel's own app, so the menus, shortcuts and drags here reach its
@@ -151,14 +167,17 @@ impl GhostexGpuiApp {
         if !self.is_side_panel_instance() {
             return div().into_any_element();
         }
-        let title = format!("{}: side panel", self.project_name);
+        let title = format!(
+            "{}: side panel",
+            crate::app::screenshot_mode::masked_string(self.project_name.clone())
+        );
         window.set_window_title(&title);
         let mode = self.open_view_mode();
         let strip_mode = mode.unwrap_or(TitlebarMode::Agents);
         let mode_slug = strip_mode.element_slug();
         let surface_view = cx.entity().clone();
         let header = self.side_panel_window_header(
-            self.project_name.clone(),
+            crate::app::screenshot_mode::masked_string(self.project_name.clone()),
             self.render_view_tab_strip_in_window(strip_mode, true, cx),
             Vec::new(),
             window,
@@ -197,7 +216,7 @@ impl GhostexGpuiApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(glass_clear(project_editor_shell_background_color()))
+            .map(work_area_window_background)
             // Drags that started here (a divider between browser panes, a tab) follow the pointer
             // anywhere in the window, as in the main window.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
@@ -252,7 +271,7 @@ impl GhostexGpuiApp {
             .and_then(|id| model.and_then(|model| model.tab(id)))
             .map(|tab| tab.display_title())
             .unwrap_or_else(|| "Page".to_string());
-        window.set_window_title(&title);
+        window.set_window_title(&crate::app::screenshot_mode::masked_string(title));
         let mut strip = h_flex()
             .flex_1()
             .min_w_0()
@@ -333,9 +352,19 @@ impl GhostexGpuiApp {
                 .children(buttons)
                 .children(self.popped_out_window_caption(window, cx)),
         );
-        let surface = selected.and_then(page);
-        let asleep = selected.is_some() && surface.is_none();
-        let body = if asleep && on_screen {
+        // Broadcast mode covers the selected page until its tab is allowed (app/broadcast_cover.rs).
+        let covered = selected
+            .filter(|tab_id| crate::app::broadcast_cover::browser_tab_covered_in(model, *tab_id));
+        let surface = selected.filter(|_| covered.is_none()).and_then(page);
+        let asleep = selected.is_some() && surface.is_none() && covered.is_none();
+        let body = if let Some(tab_id) = covered {
+            popped_out_body_frame("browser-tab-window-body")
+                .child(self.render_broadcast_cover(
+                    crate::app::broadcast_cover::CoverKey::BrowserTab(tab_id),
+                    cx,
+                ))
+                .into_any_element()
+        } else if asleep && on_screen {
             let tab_id = selected.unwrap_or(BrowserTabId(0));
             let tab = self.browser_tabs.tab(tab_id);
             let favicon = crate::app::helpers::browser_favicon_element(
@@ -343,7 +372,9 @@ impl GhostexGpuiApp {
                 tab.and_then(|tab| tab.runtime_favicon_image.as_ref()),
                 tab.and_then(|tab| tab.runtime_favicon_fetch.as_ref()),
             );
-            let title = tab.map(|tab| tab.display_title()).unwrap_or_default();
+            let title = tab
+                .map(|tab| crate::app::screenshot_mode::masked_string(tab.display_title()))
+                .unwrap_or_default();
             popped_out_body_frame("browser-tab-window-body")
                 .cursor_pointer()
                 .on_mouse_down(
@@ -366,7 +397,7 @@ impl GhostexGpuiApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(glass_clear(project_editor_shell_background_color()))
+            .map(work_area_window_background)
             .child(header)
             .child(body)
             .into_any_element()
@@ -597,7 +628,9 @@ impl GhostexGpuiApp {
                     } else {
                         titlebar_project_text_color()
                     })
-                    .child(tab.display_title()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        tab.display_title(),
+                    )),
             )
     }
 
@@ -611,7 +644,7 @@ impl GhostexGpuiApp {
         let title = self
             .browser_tabs
             .tab(tab_id)
-            .map(|tab| tab.display_title())
+            .map(|tab| crate::app::screenshot_mode::masked_string(tab.display_title()))
             .unwrap_or_default();
         let project = self.side_panel_project_id().unwrap_or_default().to_string();
         div()

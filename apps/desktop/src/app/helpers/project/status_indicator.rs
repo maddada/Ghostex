@@ -105,6 +105,14 @@ pub(crate) struct GpuiStatusIndicatorProjectState {
     pub(crate) title: String,
 }
 
+/// A project's or session's title as the status indicator rows show it: the macOS menu bar's
+/// Running Agents dropdown and the Ghostex Capture panel both draw `sidebar_session_status_indicators`
+/// through this, masked while Broadcast mode is on. Their filter and click actions keep the real
+/// title and ids.
+pub(crate) fn status_indicator_shown_title(title: &str) -> String {
+    crate::app::screenshot_mode::mask_for_screen(title).into_owned()
+}
+
 /*
 CDXC:AgentLauncher 2026-08-01-16:00:
 What the tab strip needs to draw one Global Action button and to ask the sidebar

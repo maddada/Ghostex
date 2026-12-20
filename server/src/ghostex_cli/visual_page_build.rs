@@ -23,8 +23,9 @@ use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
        ghostex visual build --example [status]
 
-Writes a Live page from a short JSON spec: option cards with Pick buttons, a
-Recommended ribbon, each question right under its cards, report text and cards.
+Writes a Live page from a short JSON spec: a working example the reader tries
+(`example`: its html, named screens and script), option cards with Pick buttons,
+a Recommended ribbon, each question right under its cards, report text and cards.
 Then check it and publish it:
 
   ghostex visual check page.html
@@ -39,42 +40,80 @@ or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
 the spec's fields.";
 
 const EXAMPLE_SPEC: &str = r#"{
-  "title": "Sidebar: where the pin button goes",
+  "title": "Sidebar: what Archive does to a working chat",
   "area": "Sidebar",
-  "summary": "Two places for the pin button, then what is already done.",
+  "summary": "Archive the chat that is still working, then pick how Archive should behave.",
   "facts": ["2 decisions", "Old phones keep working"],
-  "submit": "Send decisions",
   "sections": [
     {
-      "heading": "1. Where the pin goes",
-      "text": "Today the pin hides under the row's menu.",
-      "question": "Where should the pin button go?",
+      "heading": "1. Try Archive",
+      "text": "Press Archive on the working chat. Your pick below decides what happens, and Restart puts the chat back.",
+      "example": {
+        "html": "<div id=\"archive-demo\"></div>",
+        "screens": ["Working", "Asked first", "Archived"],
+        "script": [
+          "var S = { archived: false, asking: false };",
+          "var box = document.getElementById('archive-demo');",
+          "function button(label, act) { var b = document.createElement('button'); b.type = 'button'; b.className = 'gx-button'; b.textContent = label; b.onclick = act; return b; }",
+          "function draw() {",
+          "  var row = document.createElement('p');",
+          "  if (S.archived) {",
+          "    row.append('Fix the login bug was archived. ');",
+          "    if (ghostex.picks.get('archive') === 'undo') row.append(button('Undo', function () { S.archived = false; draw(); }));",
+          "  } else if (S.asking) {",
+          "    row.append('Fix the login bug is still working. Archive anyway? ', button('Archive', function () { S.asking = false; S.archived = true; draw(); }), ' ', button('Cancel', function () { S.asking = false; draw(); }));",
+          "  } else {",
+          "    row.append('Fix the login bug \u00b7 Working ', button('Archive', function () { if (ghostex.picks.get('archive') === 'ask') S.asking = true; else S.archived = true; draw(); }));",
+          "  }",
+          "  box.replaceChildren(row);",
+          "  ghostex.example.at(S.archived ? 'Archived' : S.asking ? 'Asked first' : 'Working');",
+          "}",
+          "ghostex.picks.on('archive', function () { S.asking = false; draw(); });",
+          "ghostex.example.onScreen(function (name) { S.archived = name === 'Archived'; S.asking = name === 'Asked first'; draw(); });",
+          "ghostex.example.onRestart(function () { S.archived = false; S.asking = false; draw(); });",
+          "draw();"
+        ]
+      },
+      "question": "What should Archive do to a chat that is still working?",
+      "name": "archive",
       "options": [
         {
-          "title": "On the row",
-          "value": "row",
-          "picture": "shots/pin-row.png",
-          "summary": "A pin icon at the end of every row, shown on hover.",
-          "pros": "One click, right where the reader looks.",
-          "cons": "One more icon on busy rows.",
+          "title": "Archive at once, with Undo",
+          "value": "undo",
+          "summary": "The chat leaves the list right away and Undo brings it back.",
+          "pros": "One click.",
+          "cons": "A slip needs Undo.",
           "stats": [["Work", "S"], ["Phones", "Same"]],
           "recommended": true
         },
         {
-          "title": "In the header",
-          "value": "header",
-          "html": "<div style=\"padding:12px;border:1px solid var(--gx-line);border-radius:10px\">Header mockup</div>",
-          "summary": "One pin button for the selected row.",
-          "pros": "Rows stay quiet.",
-          "cons": "Two clicks: select, then pin.",
-          "stats": [["Work", "M"], ["Phones", "Same"]]
+          "title": "Ask first",
+          "value": "ask",
+          "summary": "Archive asks before it stops a chat that is working.",
+          "pros": "No surprises.",
+          "cons": "Two clicks every time.",
+          "stats": [["Work", "S"], ["Phones", "Same"]]
         }
       ]
     },
     {
-      "heading": "Already done",
-      "cards": [
-        { "label": "Shipped", "title": "Pinned rows stay on top", "text": "Pinned rows now keep their place after a restart." }
+      "heading": "2. How an archived chat looks",
+      "text": "Side-by-side cards are for how something looks.",
+      "question": "How should an archived chat look?",
+      "options": [
+        {
+          "title": "Faded in place",
+          "value": "faded",
+          "html": "<div style=\"padding:10px 12px;border:1px solid var(--gx-line);border-radius:10px;opacity:.55\">Fix the login bug</div>",
+          "summary": "The row stays where it was, dimmed.",
+          "recommended": true
+        },
+        {
+          "title": "Under Archived",
+          "value": "folder",
+          "html": "<div style=\"padding:10px 12px;border:1px solid var(--gx-line);border-radius:10px\">Archived · 1</div>",
+          "summary": "The row moves into a folded Archived group."
+        }
       ]
     }
   ]
@@ -196,14 +235,14 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let mut body = String::new();
     let mut asks = false;
     let mut names: Vec<String> = Vec::new();
+    let mut scripts = String::new();
     for (at, section) in sections.iter().enumerate() {
-        let (html, asked) = build_section(section, at + 1, folder, &mut names)?;
+        let (html, asked) = build_section(section, at + 1, folder, &mut names, &mut scripts)?;
         asks |= asked;
         body.push_str(&html);
     }
     let container = if asks {
-        let submit = text(spec, "submit").unwrap_or("Send answers");
-        format!("<gx-questions submit=\"{}\">", attr(submit))
+        "<gx-questions>".to_string()
     } else {
         "<gx-page>".to_string()
     };
@@ -241,13 +280,13 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
   /* Built by `ghostex visual build`: an option's numbers sit at the bottom of its card. */
   .gx-options > section {{ display: flex; flex-direction: column; gap: 10px; }}
   .gx-options > section > .gx-stats {{ margin-top: auto; }}
-  .gx-options > section > ul {{ margin: 0; padding-left: 18px; font-size: 13.5px; }}
+  .gx-options > section > ul:not(.gx-pc) {{ margin: 0; padding-left: 18px; font-size: 13.5px; }}
 </style>
 </head>
 <body>
 {container}
 {header}{body}{close}
-</body>
+{scripts}</body>
 </html>
 ",
         title = esc(title),
@@ -292,6 +331,7 @@ fn build_section(
     number: usize,
     folder: &Path,
     names: &mut Vec<String>,
+    scripts: &mut String,
 ) -> Result<(String, bool), String> {
     let mut html = String::new();
     if let Some(heading) = text(section, "heading") {
@@ -307,6 +347,9 @@ fn build_section(
             html.push_str(&format!("<figcaption>{}</figcaption>", esc(caption)));
         }
         html.push_str("</figure>\n");
+    }
+    if let Some(example) = section.get("example") {
+        html.push_str(&build_example(example, number, folder, scripts)?);
     }
     let bullets = strings(section, "bullets");
     if !bullets.is_empty() {
@@ -441,12 +484,12 @@ fn build_section(
         let pros = strings(item, "pros");
         let cons = strings(item, "cons");
         if !pros.is_empty() || !cons.is_empty() {
-            row.push_str("        <ul>");
+            row.push_str("        <ul class=\"gx-pc\">");
             for pro in pros {
-                row.push_str(&format!("<li><b>Good:</b> {}</li>", esc(&pro)));
+                row.push_str(&format!("<li class=\"gx-pro\">{}</li>", esc(&pro)));
             }
             for con in cons {
-                row.push_str(&format!("<li><b>Costs:</b> {}</li>", esc(&con)));
+                row.push_str(&format!("<li class=\"gx-con\">{}</li>", esc(&con)));
             }
             row.push_str("</ul>\n");
         }
@@ -473,6 +516,58 @@ fn build_section(
         "{question_tag}>{note}{choices}\n  </gx-question>\n"
     ));
     Ok((html, true))
+}
+
+/// A section's working example: `html` (the example's markup) in a `<gx-example>` with its named
+/// `screens`, and `script` (JavaScript as a string, a list of lines, or a `.js` file relative to the
+/// spec) added at the end of the page, where it can use `ghostex.picks` and `ghostex.example`.
+fn build_example(
+    example: &Value,
+    number: usize,
+    folder: &Path,
+    scripts: &mut String,
+) -> Result<String, String> {
+    let markup = text(example, "html").ok_or_else(|| {
+        format!("The \"example\" of section {number} needs \"html\": the markup of the working example.")
+    })?;
+    let screens = strings(example, "screens");
+    if let Some(bad) = screens.iter().find(|name| name.contains(',')) {
+        return Err(format!(
+            "Screen \"{bad}\" in section {number} has a comma; screen names are listed with commas between them."
+        ));
+    }
+    let code = match example.get("script") {
+        Some(Value::String(code)) if code.trim_end().ends_with(".js") && !code.contains('\n') => {
+            let path = folder.join(code.trim());
+            fs::read_to_string(&path).map_err(|error| {
+                format!(
+                    "Could not read the example script {}: {error}",
+                    path.display()
+                )
+            })?
+        }
+        Some(Value::String(code)) => code.clone(),
+        Some(Value::Array(lines)) => lines
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    if !code.trim().is_empty() {
+        scripts.push_str(&format!(
+            "<script>\n{}\n</script>\n",
+            code.replace("</script", "<\\/script")
+        ));
+    }
+    let screens = if screens.is_empty() {
+        String::new()
+    } else {
+        format!(" screens=\"{}\"", attr(&screens.join(", ")))
+    };
+    Ok(format!(
+        "  <gx-example{screens}>\n    <div>{markup}</div>\n  </gx-example>\n"
+    ))
 }
 
 /// `title` with its choice letter in front, unless it already starts with one ("A. Tabs").
@@ -503,6 +598,28 @@ fn slug(title: &str) -> String {
     }
 }
 
+/// A Windows path without its verbatim prefix, as `dunce` does: `\\?\C:\…` becomes `C:\…` and
+/// `\\?\UNC\host\share\…` becomes `\\host\share\…`. Other paths come back unchanged.
+///
+/// CDXC:SessionChat 2026-12-16 WHY:
+/// `fs::canonicalize` on Windows returns verbatim paths, and a page whose pictures were written as `\\?\C:\…` could not have them included by `ghostex visual check` or `ghostex show`. Only the paths written into the page drop it: reads keep the verbatim folder, which keeps a folder name ending in a dot or space.
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':'
+                && rest.as_bytes()[2] == b'\\' =>
+        {
+            rest.to_string()
+        }
+        _ => path.to_string(),
+    }
+}
+
 /// The picture of a section or an option: an image file (`picture`, with `alt`) or a mockup of the
 /// author's own (`html`, drawn in a `.gx-frame`).
 fn picture(item: &Value, folder: &Path) -> Option<String> {
@@ -511,11 +628,11 @@ fn picture(item: &Value, folder: &Path) -> Option<String> {
             path.to_string()
         } else {
             let file = Path::new(path);
-            if file.is_absolute() {
+            without_verbatim_prefix(&if file.is_absolute() {
                 path.to_string()
             } else {
                 folder.join(file).display().to_string()
-            }
+            })
         };
         let alt = text(item, "alt")
             .or_else(|| text(item, "title"))

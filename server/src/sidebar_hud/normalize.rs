@@ -451,8 +451,7 @@ pub(crate) fn default_sidebar_agent_command(agent_id: &str) -> Option<&'static s
     default_sidebar_agent_by_id(agent_id).map(|agent| agent.command)
 }
 
-/// The built-in agent whose own command starts with `program` (`acli` for Rovo Dev's
-/// `acli rovodev run`).
+/// The built-in agent whose own command starts with `program` (`rovo` for Rovo Dev's `rovo run`).
 pub(crate) fn default_sidebar_agent_of_program(program: &str) -> Option<&'static str> {
     DEFAULT_SIDEBAR_AGENTS
         .iter()

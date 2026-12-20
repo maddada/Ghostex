@@ -222,7 +222,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Ghostex Help")),
     ]),
     J::Obj(&[
-        ("description", J::Str("A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing development servers running on this computer, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("devServers")),
         ("placement", J::Str("titlebar-button")),
@@ -231,7 +231,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     J::Obj(&[
         ("appWide", J::Bool(true)),
-        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.")),
+        ("description", J::Str("A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("resources")),
         ("placement", J::Str("titlebar-button")),
@@ -287,7 +287,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:Workspaces 2026-10-09 DECISION:
     // User: "Please make the workspaces feature as a built in extension in the app: when enabled we show the workspaces page in settings and we show the switcher and we allow enabling work mode etc." A whole-feature entry like Cloud Boxes, off by default, with a new key (`workspacesHidden`, default on = hidden) because the settings file stores every default. Off hides the workspace tile, Move to workspace and the Workspaces page; gxserver publishes no workspaces, runs no team sync and applies no workspace Claude account, so every window shows every project as before workspaces. Saved workspaces, Linear keys and team connections are kept, so turning it on restores everything. Its "we allow enabling work mode" part is superseded by the user's "Yes, no Workspaces needed" (CDXC:WorkMode 2026-10-24 below).
     // CDXC:WorkMode 2026-10-24 DECISION: User: Issues Workflow (formerly Work mode) is "On everywhere once set up", and asked whether it should still need the Workspaces extension: "Yes, no Workspaces needed". This replaces the 2026-10-09 "we allow enabling work mode" above: Link to, Create ticket, the Issues view and branch titles work with Workspaces off. Workspaces keeps what is per company: its Linear key and primary tracker (a project outside one uses the Personal workspace's), the team backend and Slack.
-    // CDXC:Workspaces 2026-11-19 DECISION: User: "move workspaces to experimental extensions so i keep working on it more". Listed in the Experimental tab like Floating Capture; its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
+    // CDXC:Workspaces 2026-12-18 DECISION: User (W635, Q1886): Workspaces joins Staff picks (Your team's tools) with a Beta pill, and stays on the Beta tab (formerly Experimental, where the 2026-11-19 decision "move workspaces to experimental extensions so i keep working on it more" put it). Its switch is still `workspacesHidden` (off by default), so whoever has Workspaces on keeps it with no migration, and while it is off nothing of it shows.
     // SEE-ALSO: server/src/workspaces/feature.rs (gxserver's gate), packages/gx-core/src/sidebar_view/inputs.rs (`workspaces_enabled`).
     J::Obj(&[
         ("description", J::Str("Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.")),
@@ -316,6 +316,22 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("voiceAgent")])),
         ("hotkeys", J::Arr(&[J::Str("toggleVoiceAgent"), J::Str("voiceCallAboutSession"), J::Str("holdToTalk")])),
     ]),
+    // CDXC:Freefall 2026-12-16 DECISION:
+    // User: "Please add an extension to ghostex for this: https://github.com/walidboulanouar/freefall show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have) i want it to have settings page under extensions". Q1662 ("let's do linux wayland hyperland to begin with ... i want this to be fork of freefall that we publish and use in ghostex") replaces Q1654's Mac only: listed on macOS and Linux (Hyprland and sway, through Ghostex's fork); Q1745 ("windows-upstream") adds Windows through the same fork caught up to upstream Freefall 0.2.0. Off by default: turning it on adds Settings > Freefall and lets the rail's Freefall button show (⋯ on the rail pins it). Freefall is third-party code (Walid Boulanouar and contributors, MIT) that Ghostex installs on first use (server/src/freefall/install.rs).
+    // SEE-ALSO: server/src/freefall/ (install, keys, brain), apps/desktop/src/app/freefall/ (rail button, panel, driver), packages/settings-catalog/src/pages/freefall.rs.
+    J::Obj(&[
+        ("description", J::Str("Say what you want done on your computer and Freefall does it: it watches the screen and clicks and types for you, live like a call or when you ask. Turn it on from its button on the rail. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license.")),
+        ("category", J::Str("features")),
+        ("id", J::Str("freefall")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("freefallEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Freefall")),
+        ("platforms", J::Arr(&[J::Str("macos"), J::Str("linux"), J::Str("windows")])),
+        ("settingKeys", J::Arr(&[J::Str("freefallInstall"), J::Str("freefallStartIn"), J::Str("freefallLiveModel"), J::Str("freefallModel"), J::Str("freefallCustomModel"), J::Str("freefallDecider"), J::Str("freefallInputMode"), J::Str("freefallAllowDrive"), J::Str("freefallTargetApp"), J::Str("freefallOpenaiKey"), J::Str("freefallAnthropicKey"), J::Str("freefallGeminiKey"), J::Str("freefallOpenrouterKey")])),
+        ("settingsPages", J::Arr(&[J::Str("freefall")])),
+    ]),
     // CDXC:Chief 2026-11-24 DECISION:
     // User: "disable turning off main hub please make it always on thingy ppl can just keep it collapsed". Main Hub (with Ask Ghostex AI, GBots when enabled, and Autopilot supervisor sessions) is no longer a built-in extension switch and cannot be turned off; `mainHubHidden` is retired and ignored. Supersedes the 2026-11-08 and 2026-11-21 Main Hub extension entries.
     // CDXC:VoiceMode 2026-10-21 DECISION:
@@ -327,7 +343,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("readAloud")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("readAloudHidden")),
-        // CDXC:VoiceMode 2026-10-22 DECISION: User: "it's ok to bring read aloud work into this release just make it experimental for now if not finished yet (show experimental features makes it appear in the extensions where if enabled then it actually work)". Gated by Enable Experimental Features like Connectors: its card, its Chat rows and its hotkeys show only while that is on, and the phone hears it is on (`builtInFeatures`) only then.
+        // CDXC:VoiceMode 2026-12-18 DECISION: User (W635, Q1886): Read aloud joins Staff picks (Talk to your agents) with a Beta pill and stays on the Beta tab. Supersedes the 2026-10-22 "make it experimental for now if not finished yet": its card, its Chat rows and its hotkeys show only while its own switch is on, and the phone hears it is on (`builtInFeatures`) only then.
         ("appWide", J::Bool(true)),
         ("title", J::Str("Read aloud")),
         ("settingKeys", J::Arr(&[J::Str("readAloudVoice"), J::Str("readAloudRate"), J::Str("readAloudUnavailable")])),
@@ -418,7 +434,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // User: "this whole thing needs to be an extension called Ghostex Apps, disabled by default. put beta tag on its card in settings under extensions." Agents build HTML apps (dashboards, trackers, presentations) with `ghostex app show`, which open like Live pages and can be installed as their own small app. A whole-feature entry with a key that enables (`ghostexAppsEnabled`, default false), so a settings file from before it reads off. Off, nothing of it shows anywhere: no menu rows, no Settings page, no agent instructions, no CLI help beyond a one-line hint, and gxserver refuses its routes. Installed apps and their data are kept while it is off.
     // SEE-ALSO: server/src/ghostex_apps/ (store, routes, bridge, the gate), server/src/ghostex_cli/ghostex_app.rs (the verb and its hint).
     J::Obj(&[
-        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page, and you can install it as its own app with its own icon. Apps keep their own data and ask before they use anything more.")),
+        ("description", J::Str("Ask an agent for an app, a dashboard or a presentation: it builds one in HTML that opens like a Live page. Apps keep their own data and ask before they use anything more.")),
         ("category", J::Str("features")),
         ("id", J::Str("ghostexApps")),
         ("placement", J::Str("feature")),
@@ -469,6 +485,23 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKey", J::Str("codexWebHidden")),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Codex Web")),
+    ]),
+    // CDXC:Extensions 2026-12-13 DECISION:
+    // User (W420, merging community PR #1616): Hermes Web must "work just like the claude.ai embed one". So it is a built-in, off by default (`hermesWebHidden`, default on = hidden), pinned on the rail by default like Claude, Grok and Codex Web (drawn only while it is on), takes the sessions column's place with Claude's takeover, has the same bar with Reload on the right, and keeps its sign-in in a browser profile of its own. Off removes the rail button and the view; the sign-in is kept. Only the sign-in differs: Hermes has no saved accounts, so the bar's Paste sign-in link loads the one-use link `hermes webapp --no-open` prints. Ghostex never runs that command itself, because it can restart the user's Hermes gateway.
+    // SEE-ALSO: apps/desktop/src/app/claude_web/hermes.rs (the bar and the sign-in link), apps/desktop/src/app/claude_web/place.rs.
+    J::Obj(&[
+        (
+            "description",
+            J::Str(
+                "The local Hermes Desktop workspace inside Ghostex, opened from the sidebar rail. Run hermes webapp --no-open and paste its one-use sign-in link in the bar above the page.",
+            ),
+        ),
+        ("category", J::Str("features")),
+        ("id", J::Str("hermesWeb")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("hermesWebHidden")),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Hermes Web")),
     ]),
     // CDXC:Extensions 2026-11-09 DECISION:
     // User: "let's please add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Built like Claude: its own sidebar button beside Claude's, the page in the sessions column's place with the same takeover (apps/desktop/src/app/claude_web/takeover.rs), and a bar above the page to switch logins. Ghostex has no saved Grok accounts, so the logins are its own (`grokWebLogins`), each a named browser profile with its own cookies; the bar adds one, its Settings page renames and removes them (Settings > Grok Bot Embed since 2026-12-10, general/tools.rs `grok_web`). The start page is one setting for every login (`grokWebStartPage`, grok.com by default; the coordinator, for the user: "that url is mine but it should open grok.com usually"), as Claude has no per-account settings. A whole-feature entry with a new key (`grokWebHidden`, default on = hidden, so it starts off like Claude). Off removes the button, the page and the two rows; every login's sign-in is kept.
@@ -534,7 +567,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("debugging")])),
     ]),
     J::Obj(&[
-        ("description", J::Str("An entry under Tools in the sidebar's menu that lists your installed extensions.")),
+        ("description", J::Str("An entry in the rail's ⋯ menu that lists your installed extensions.")),
         ("category", J::Str("menus-and-panels")),
         ("id", J::Str("extensionsButton")),
         ("placement", J::Str("titlebar-button")),
@@ -571,6 +604,17 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Floating Capture")),
         ("settingKeys", J::Arr(&[J::Str("ghostexCapture"), J::Str("ghostexCaptureSwitchToSession")])),
     ]),
+    // CDXC:AgentProviders 2026-12-17 DECISION: User (Q1826, "Faster compactions: options"): T3 Code's background compaction comes to Ghostex behind an Experimental switch, off for one update, then on for everyone. Native Claude and Codex chats prepare their summary beside the chat and switch to it when they would compact, so the wait mostly disappears (server/src/acp/driver_claude_background_compaction.rs, where the full decision is). A key that enables (`backgroundCompactionEnabled`, default false), so a settings file from before it reads off.
+    J::Obj(&[
+        ("description", J::Str("Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("backgroundCompaction")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("backgroundCompactionEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Background compaction")),
+    ]),
     J::Obj(&[
         ("description", J::Str("Automations that belong to no project, in Automate's All Automations board. While this is off the board shows that it is coming soon.")),
         ("category", J::Str("experimental")),
@@ -580,6 +624,17 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("All Automations")),
+    ]),
+    // CDXC:Resources 2026-12-17 DECISION: User: "let's please disable the low memory/low storage etc notifications and notice top of the sidebar for now unless people enable in experimental this". Off by default, per computer (its settings file); off, gxserver reports nothing low (`server/src/computer_load.rs`), so no sidebar notice on the desktop, web or phone, and no bell row or phone push. The Resources popup stays.
+    J::Obj(&[
+        ("description", J::Str("Warn in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("computerLoadWarnings")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("computerLoadWarningsEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Low memory and disk warnings")),
     ]),
     J::Obj(&[
         ("description", J::Str("Apply the shaders from Ghostex's terminal config in order. Metal only; tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.")),
@@ -593,27 +648,12 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
-    // CDXC:CefRuntime 2026-12-10 DECISION: User, on the "Windowless browser: what works today"
-    // page: "add a toggle that i can enable somewhere in the app in experimental place called
-    // "windowless web views" / I wanna test this for a while before I enable it for everyone".
-    // Off by default until they have tested it; off keeps today's web pages exactly. Read once at
-    // start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
-    J::Obj(&[
-        ("description", J::Str("Applies after you restart Ghostex. Draws web pages inside the Ghostex window, so menus, tooltips and popups show over them and pages slide and clip with the rest of the app.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("windowlessWebViews")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("windowlessWebViews")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Windowless web views")),
-    ]),
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one
     // quiet line per run, rows inside"): "let's keep the current way how things work as is ... still
     // keep the new behavior under a toggle please". Off by default; the tool rows stay the look
     // (gx-chat-core `transcript/tool_card.rs`).
     J::Obj(&[
-        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows.")),
+        ("description", J::Str("Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("toolCallLines")),
         ("placement", J::Str("feature")),
@@ -665,7 +705,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSION_CATEGORIES: J = J::Arr(&[
     // please and main hub for now".
     J::Obj(&[
         ("id", J::Str("experimental")),
-        ("label", J::Str("Experimental")),
+        // CDXC:Extensions 2026-12-18 DECISION: User (W635): "let's rename the tab to Beta also. Let's rename experimental everywhere to Beta". Every word a user reads says Beta; the id stays `experimental`, so a saved `extensionsTab` and every reader keep working.
+        ("label", J::Str("Beta")),
         ("typeLabel", J::Str("Feature")),
     ]),
 ]);

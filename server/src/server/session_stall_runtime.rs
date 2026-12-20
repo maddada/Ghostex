@@ -94,17 +94,7 @@ pub(super) fn tick(state: &AppState, watches: &Mutex<HashMap<SessionKey, StallWa
 /// packages/gx-core/src/sidebar_view/ordering.rs: an open question or a waiting approval.
 /// Issue #459.
 fn watched(session: &Value, key: &SessionKey, now_iso: &str) -> bool {
-    if effective_lifecycle_state(session) != "running"
-        || presentation_activity(session, now_iso) != "working"
-        // A turn that ended with a background shell still running is not stuck: nothing runs in
-        // the turn (CDXC:Coordinators 2026-11-13 in session_status/model.rs).
-        || crate::presentation::working_only_in_background(session, now_iso)
-        || waits_on_the_user(session, now_iso)
-        || crate::accounts::quota_wait::is_quota_paused(session)
-        // Claude's idle compaction after a finished turn is no turn running
-        // (CDXC:Coordinators 2026-11-18 in coordinators/idle_compaction.rs).
-        || coordinators::idle_compacted_after_turn_end(session)
-    {
+    if !runs_a_turn(session, now_iso) {
         return false;
     }
     let has_transcript = crate::session_chat_follower::session_chat_agent_for_session(session)
@@ -117,6 +107,23 @@ fn watched(session: &Value, key: &SessionKey, now_iso: &str) -> bool {
     has_transcript
         && !coordinators::watched_as_thread(&key.0, &key.1)
         && !crate::session_self_heal::daemon_lost(&key.0, &key.1)
+}
+
+/// BLOCKING (the idle-compaction check stats the transcript). A running session whose `working`
+/// is a turn the agent is in: not background work left after the turn, not a wait on the user or
+/// a quota, not Claude's idle compaction. Autopilot's hung rule asks the same
+/// (server/src/server/autopilot_runtime.rs).
+pub(super) fn runs_a_turn(session: &Value, now_iso: &str) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && presentation_activity(session, now_iso) == "working"
+        // A turn that ended with a background shell still running is not stuck: nothing runs in
+        // the turn (CDXC:Coordinators 2026-11-13 in session_status/model.rs).
+        && !crate::presentation::working_only_in_background(session, now_iso)
+        && !waits_on_the_user(session, now_iso)
+        && !crate::accounts::quota_wait::is_quota_paused(session)
+        // Claude's idle compaction after a finished turn is no turn running
+        // (CDXC:Coordinators 2026-11-18 in coordinators/idle_compaction.rs).
+        && !coordinators::idle_compacted_after_turn_end(session)
 }
 
 /// An open question or a waiting approval, as the presentation row publishes them.
@@ -346,6 +353,18 @@ mod tests {
             &session, NOW
         ));
         assert!(waits_on_the_user(&session, NOW));
+        assert!(!watched(&session, &key(), NOW));
+    }
+
+    #[test]
+    fn background_work_left_after_the_turn_is_no_running_turn() {
+        // A coordinator whose turn ended with a monitor still running: `working`, yet idle at its
+        // prompt, so neither the stall watch nor Autopilot's hung rule may count it (GitHub #1718).
+        let mut session = claude_session(None);
+        assert!(runs_a_turn(&session, NOW));
+        session["runtimeSettings"]["agentActivity"]["backgroundOnlySince"] = json!(NOW);
+        assert_eq!(presentation_activity(&session, NOW), "working");
+        assert!(!runs_a_turn(&session, NOW));
         assert!(!watched(&session, &key(), NOW));
     }
 

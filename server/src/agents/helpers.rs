@@ -78,7 +78,7 @@ pub(crate) fn default_agent_command(agent_id: &str) -> Option<&'static str> {
         "opencode" => Some("opencode"),
         "pi" => Some("pi"),
         "qoder" => Some("qodercli"),
-        "rovodev" => Some("acli rovodev run"),
+        "rovodev" => Some("rovo run"),
         "zcode" => Some("zcode"),
         _ => None,
     }

@@ -47,6 +47,17 @@ pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
 ///
 /// CDXC:AgentProviders 2026-11-03 DECISION:
 /// User: "when i add an acconut in ghostex make it appear in sidebar enabled by default". A new account starts with `show_in_titlebar: true`, so its usage shows in the sidebar's account strip at once; accounts already saved keep the choice they have, including one the user hid.
+/// Manual (rigid) or Manual (flexible) from a Settings save's `rigid`, which only a Manual account
+/// keeps. A client from before 2026-12-15 sends none: an account it sets to Automatically stops
+/// being rigid, and one it leaves Manual keeps what it was.
+fn set_rigid(account: &mut SavedAccount, params: &Map<String, Value>) {
+    if account.eligible {
+        account.rigid = false;
+    } else if let Some(rigid) = params.get("rigid").and_then(Value::as_bool) {
+        account.rigid = rigid;
+    }
+}
+
 pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
     SavedAccount {
         id: account_id(found),
@@ -61,8 +72,10 @@ pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
         shared_history: true,
         disabled: None,
         user_disabled: false,
+        rigid: false,
         login_expired_at: None,
         login_confirmed_at: None,
+        signed_in_at: None,
         synced: None,
         sign_in_ignored: false,
     }
@@ -222,6 +235,8 @@ pub(super) fn dispatch_checked(
             let _ = store::read(&db);
         }
     }
+    // Taken before the steps below (restarting sessions, refreshing usage), so a refusal recorded while they run still counts against the new login.
+    let registering_at = chrono::Utc::now().to_rfc3339();
     // A CLI sign-in (`ghostex account-login`) registers through this operation too: clear any
     // expired-login mark and drop the 15-second snapshot cache before refreshing so the freshly
     // saved slot is read as ready right away (GitHub #1311).
@@ -316,6 +331,7 @@ pub(super) fn dispatch_checked(
                 if eligible {
                     account.disabled = None;
                 }
+                set_rigid(account, params);
             }
             store::write(&db, &registry)?;
             meters_changed(state);
@@ -516,8 +532,8 @@ pub(super) fn dispatch_checked(
                 // Signed in here again: its warning speaks again when it next signs out.
                 saved.sign_in_ignored = false;
                 // Signing in again is the user saying the login works now.
-                if saved.disabled.take().is_some() {
-                    saved.eligible = true;
+                if let Some(disabled) = saved.disabled.take() {
+                    saved.eligible = disabled.was_eligible.unwrap_or(true);
                 }
             }
             if !reconnecting {
@@ -527,6 +543,11 @@ pub(super) fn dispatch_checked(
                     ));
                 }
                 registry.accounts.push(new_saved_account(found));
+            }
+            // A refusal or login error from before this never marks the account (disabled.rs, login_expired.rs). Also set by `login_expired::signed_in`, which runs before a new account is in the list.
+            if let Some(saved) = registry.accounts.iter_mut().find(|a| a.id == id) {
+                saved.login_confirmed_at = Some(registering_at.clone());
+                saved.signed_in_at = Some(registering_at.clone());
             }
             store::write(&db, &registry)?;
             if reconnecting {
@@ -607,6 +628,7 @@ pub(super) fn dispatch_checked(
             if eligible {
                 account.disabled = None;
             }
+            set_rigid(account, params);
             store::write(&db, &registry)?;
             // Sessions carry only the name and color; an indicator or switching edit leaves them alone.
             let sessions = if renamed {
@@ -925,8 +947,9 @@ pub(super) fn dispatch_checked(
                         .iter_mut()
                         .find(|a| a.id == chosen && a.disabled.is_some())
                     {
-                        account.disabled = None;
-                        account.eligible = true;
+                        if let Some(disabled) = account.disabled.take() {
+                            account.eligible = disabled.was_eligible.unwrap_or(true);
+                        }
                         store::write(&db, &registry)?;
                     }
                     let selected = get_session(&repository, params)?;
@@ -1010,6 +1033,14 @@ pub(super) fn dispatch_checked(
         // Their accounts' meters at the bottom of the sidebar (hub/sidebar.rs).
         if operation == "titlebar" && super::hub::enabled(&state.paths) {
             value["hubAccounts"] = json!(super::hub::sidebar::titlebar_rows(&state.paths));
+            // The providers whose New sessions start on a hub here: the usage pop-up leaves out
+            // its Computers card for them, since the hub signs in once for every computer. New
+            // and optional: older clients ignore it.
+            value["hubProviders"] = json!([Provider::Claude, Provider::Codex]
+                .into_iter()
+                .filter(|provider| super::hub::launch::default_hub(&registry, *provider).is_some())
+                .map(Provider::id)
+                .collect::<Vec<_>>());
         }
     }
     if usage_history.is_some() {

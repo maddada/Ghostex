@@ -289,6 +289,7 @@ impl NativeChatView {
                         ROW_GAP,
                         key.clone(),
                         "Collapse tool calls",
+                        self.current_disclosure_row(),
                         body,
                         cx,
                     )
@@ -377,6 +378,7 @@ impl NativeChatView {
                 ROW_GAP,
                 run_key.clone(),
                 "Show fewer tool calls",
+                self.current_disclosure_row(),
                 body,
                 cx,
             );
@@ -393,6 +395,7 @@ impl NativeChatView {
                 ROW_GAP,
                 run_key.clone(),
                 "Show fewer tool calls",
+                self.current_disclosure_row(),
                 body,
                 cx,
             );
@@ -475,13 +478,14 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .rounded(px(4.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .when(has_body, |this| {
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(|style| style.bg(p.border.opacity(0.4)))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
                     }))
             })
             .child(
@@ -547,7 +551,13 @@ impl NativeChatView {
         // The copy button floats beside the bubble on its inner side, the message action of an
         // ordinary prompt, shown while the row is hovered; a `!` command keeps it at Compact too,
         // with no footer row (`has_user_bar`).
-        let copy = self.shell_command_copy_action(message, &full_command, p, cx);
+        // Copy copies the command as it ran, not as Broadcast mode draws it.
+        let real_command = card["realFullCommand"]
+            .as_str()
+            .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+            .map(str::to_owned)
+            .unwrap_or_else(|| full_command.clone());
+        let copy = self.shell_command_copy_action(message, &real_command, p, cx);
         let header_row = if band {
             bubble(
                 div()
@@ -602,6 +612,7 @@ impl NativeChatView {
                         None,
                         false,
                         p,
+                        cx,
                     ));
                 }
             }
@@ -766,9 +777,12 @@ impl NativeChatView {
                 .title(div().flex_1().min_w_0().truncate(), p)
                 .child(self.find_label(&key, label)),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
+            })
+        })
         .into_any_element()
     }
 
@@ -849,7 +863,10 @@ impl NativeChatView {
                     ),
             )
             .child(label)
-            .on_click(cx.listener(move |view, _, _, cx| view.toggle_disclosure(&key, cx)))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| view.toggle_disclosure(&key, row, cx))
+            })
             .into_any_element()
     }
 
@@ -951,10 +968,11 @@ impl NativeChatView {
                 } else {
                     p.foreground.opacity(0.03)
                 };
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                     }))
             })
             .child(
@@ -1125,6 +1143,19 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let body = self.tool_detail_body_unscoped(key, message_id, index, tool, p, cx)?;
+        Some(self.detail_scope_row(key, body, cx))
+    }
+
+    fn tool_detail_body_unscoped(
+        &mut self,
+        key: &str,
+        message_id: &str,
+        index: usize,
+        tool: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let s = p.scale;
         let failed = tool["failed"] == true;
         let detail_value = self.row_detail(key, "tool", message_id, index as u64);
@@ -1183,6 +1214,7 @@ impl NativeChatView {
                 copy.take(),
                 false,
                 p,
+                cx,
             ));
         }
         if !output.is_empty() && !detail_value["searchResults"].is_object() {
@@ -1196,6 +1228,7 @@ impl NativeChatView {
                 // The 12 lines and the full output after "Show all" both show without a scroll box.
                 p.tool_lines,
                 p,
+                cx,
             ));
             if capped {
                 let show_all_label = if output_lines == 1 {
@@ -1213,6 +1246,7 @@ impl NativeChatView {
                 8.0,
                 key.to_string(),
                 format!("Collapse {}", tool["name"].as_str().unwrap_or_default()),
+                self.current_disclosure_row(),
                 detail,
                 cx,
             );
@@ -1236,6 +1270,7 @@ impl NativeChatView {
     /// the copy button on the first block's label row.
     ///
     /// CDXC:SessionChat 2026-10-05 DECISION: "please let me select text here and copy". The text is a selectable `TextView` (one headerless fenced block, so it stays verbatim), the selection mechanism the transcript's prose already uses, so a drag selects it and Cmd/Ctrl+C or the transcript menu copies it.
+    #[allow(clippy::too_many_arguments)]
     fn tool_body(
         &self,
         key: String,
@@ -1245,6 +1280,7 @@ impl NativeChatView {
         copy: Option<String>,
         uncapped: bool,
         p: &ChatAppearance,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let color = if failed { p.error() } else { p.muted };
@@ -1259,12 +1295,15 @@ impl NativeChatView {
             .text_size(px(12.6 * s))
             .line_height(px(20.5 * s))
             .text_color(color);
-        let text_view = self.cached_tool_text_view(
-            format!("{key}:text"),
-            SharedString::from(verbatim_fence(&content)),
-            style,
-            color,
-        );
+        let text_id = format!("{key}:text");
+        let fenced = SharedString::from(verbatim_fence(&content));
+        // A >4 KB scroll-capped tool output parses asynchronously off the UI thread; reserving the
+        // fixed scroll-box height until its first parse commits keeps leading-overdraw measurement
+        // stable so scrolling upward into it never shifts the scroll anchor.
+        let reserve_capped_height = !uncapped
+            && fenced.len() > super::rich_markdown::MAX_SYNC_TEXT_VIEW_BYTES
+            && !self.text_view_has_parsed(&text_id, cx);
+        let text_view = self.cached_tool_text_view(text_id, fenced, style, color, uncapped, cx);
         div()
             .flex()
             .flex_col()
@@ -1279,6 +1318,7 @@ impl NativeChatView {
                         // React capped the block at 16.25 of its own lines plus its padding; Tool
                         // call lines cut the output at 12 lines instead (`LINE_OUTPUT_LINES`).
                         .when(!uncapped, |this| this.max_h(px(220.75 * s)))
+                        .when(reserve_capped_height, |this| this.min_h(px(220.75 * s)))
                         .px(px(10.0 * s))
                         .py(px(8.0 * s))
                         .bg(p.input)

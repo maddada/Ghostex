@@ -339,7 +339,9 @@ impl Render for GpuiCoordinatorsV2IntroModalWindow {
                     .text_color(hsla(p.muted))
                     .child(match &self.upgrade {
                         Some(offer) => match &offer.busy_note {
-                            Some(busy) => format!("{MIGRATE_NOTE} {busy}"),
+                            Some(busy) => crate::app::screenshot_mode::masked_string(format!(
+                                "{MIGRATE_NOTE} {busy}"
+                            )),
                             None => MIGRATE_NOTE.to_string(),
                         },
                         None => FOOTER_NOTE.to_string(),

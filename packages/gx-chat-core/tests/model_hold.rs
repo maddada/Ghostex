@@ -1,7 +1,6 @@
-//! The card above the composer while a model change that failed for good holds messages: one
-//! card that counts the held messages, names the failed change, keeps the diagnostic behind
-//! Details and offers Pick model, shown only
-//! while a failed change holds at least one queued message, in every agent's chat that has a
+//! The card in the dock while a model change failed for good: one card that names the failed
+//! change, says messages go on the model the agent runs now (gxserver no longer holds them),
+//! keeps the diagnostic behind Details and offers Pick model, in every agent's chat that has a
 //! model menu.
 //!
 //! Every test drives the chat core the way a host does (start, composer boot read with a model
@@ -15,6 +14,7 @@ use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatFrame, ChatRpcMethod, ChatSnapshotFrame, ComposerBootRead, Effect,
     Event, StartConfig, UserAction,
 };
+use ghostex_gx_protocol::Tri;
 use serde_json::{json, Value};
 
 /// 2026-10-30 12:30 UTC.
@@ -195,7 +195,7 @@ fn sso() -> Value {
 }
 
 #[test]
-fn one_held_message_gets_one_card_with_the_reason_and_pick_model() {
+fn a_failed_change_gets_one_card_with_the_reason_and_pick_model() {
     let mut chat = Chat::open();
     chat.snapshot(
         "omp",
@@ -205,12 +205,11 @@ fn one_held_message_gets_one_card_with_the_reason_and_pick_model() {
         chat.card(),
         json!({
             "tone": "warning",
-            "title": "1 message is held",
-            "body": "The model change failed.",
+            "title": "Model change failed",
+            "body": "Your messages go to the agent on the model it runs now.",
             "detail": SENTENCE,
-            "note": "Pick a model again; held messages send once it applies.",
+            "note": "Pick a model to try again.",
             "action": { "id": "pickModel", "label": "Pick model" },
-            "heldCount": 1,
         })
     );
     // The model menu the button opens is there, and still says why where the model was chosen.
@@ -218,30 +217,30 @@ fn one_held_message_gets_one_card_with_the_reason_and_pick_model() {
     assert!(document["modelMenu"].is_object());
     assert_eq!(document["modelSelection"]["selectionError"], json!(REASON));
 
-    for (model, effort, body, detail) in [
+    for (model, effort, title, detail) in [
         (
             "openrouter/qwen3.8-max",
             "",
-            "The model change failed.",
+            "Model change failed",
             "The change to openrouter/qwen3.8-max failed: No API key for openrouter.",
         ),
         (
             "",
             "high",
-            "The thinking-level change failed.",
+            "Thinking-level change failed",
             "The change to high failed: No API key for openrouter.",
         ),
         (
             "",
             "",
-            "The chat setting change failed.",
+            "Chat setting change failed",
             "The chat option change failed: No API key for openrouter.",
         ),
     ] {
         let mut pending = selection(model, "failed", Some(REASON));
         pending["effort"] = json!(effort);
         chat.state(json!({ "pendingModelSelection": pending }));
-        assert_eq!(chat.card()["body"], json!(body));
+        assert_eq!(chat.card()["title"], json!(title));
         assert_eq!(chat.card()["detail"], json!(detail));
         assert_eq!(
             chat.document()["modelSelection"]["selectionError"],
@@ -251,7 +250,7 @@ fn one_held_message_gets_one_card_with_the_reason_and_pick_model() {
 }
 
 #[test]
-fn several_held_messages_share_one_card_that_counts_only_the_waiting_ones() {
+fn several_queued_messages_share_the_one_card() {
     let mut chat = Chat::open();
     chat.snapshot(
         "omp",
@@ -266,25 +265,23 @@ fn several_held_messages_share_one_card_that_counts_only_the_waiting_ones() {
         }),
     );
     let card = chat.card();
-    assert_eq!(card["title"], json!("3 messages are held"));
-    assert_eq!(card["heldCount"], json!(3));
+    assert_eq!(card["title"], json!("Model change failed"));
     assert_eq!(card["detail"], json!(SENTENCE));
 }
 
 #[test]
-fn a_failed_change_with_nothing_held_shows_no_card() {
+fn a_failed_change_with_nothing_queued_still_shows_the_card() {
     let mut chat = Chat::open();
     chat.snapshot(
         "omp",
         json!({ "queue": [], "pendingModelSelection": failed() }),
     );
-    assert_eq!(chat.card(), Value::Null);
-    // A message that failed to deliver is not waiting behind the change.
+    assert_eq!(chat.card()["title"], json!("Model change failed"));
     chat.state(json!({
         "queue": [prompt("q-4", "Run the auth tests.", false, "failed")],
         "pendingModelSelection": failed(),
     }));
-    assert_eq!(chat.card(), Value::Null);
+    assert_eq!(chat.card()["title"], json!("Model change failed"));
     // The model menu keeps its Not applied reason either way.
     assert_eq!(
         chat.document()["modelSelection"]["selectionError"],
@@ -308,13 +305,13 @@ fn a_change_still_retrying_shows_no_card_even_with_messages_waiting() {
 }
 
 #[test]
-fn the_card_leaves_when_a_pick_applies_or_the_messages_leave() {
+fn the_card_leaves_only_when_a_pick_applies() {
     let mut chat = Chat::open();
     chat.snapshot(
         "omp",
         json!({ "queue": [sso()], "pendingModelSelection": failed() }),
     );
-    assert_eq!(chat.card()["heldCount"], json!(1));
+    assert_eq!(chat.card()["title"], json!("Model change failed"));
 
     // Picking again replaces the failed change with a queued one: the card goes at once.
     chat.state(json!({
@@ -333,15 +330,14 @@ fn the_card_leaves_when_a_pick_applies_or_the_messages_leave() {
         json!("The change to anthropic/claude-sonnet-5.5 high failed: Unknown model: anthropic/claude-sonnet-5.5")
     );
 
-    // The change applies: gxserver drops the row and delivers the message.
+    // The change applies: gxserver drops the row.
     chat.state(json!({ "queue": [sso()], "pendingModelSelection": null }));
     assert_eq!(chat.card(), Value::Null);
 
-    // A held message the user deleted leaves the queue, and the card goes with the last one.
+    // Messages leaving the queue (gxserver sent them on the current model) leave the card up.
     chat.state(json!({ "queue": [sso()], "pendingModelSelection": failed() }));
-    assert_eq!(chat.card()["heldCount"], json!(1));
     chat.state(json!({ "queue": [], "pendingModelSelection": failed() }));
-    assert_eq!(chat.card(), Value::Null);
+    assert_eq!(chat.card()["title"], json!("Model change failed"));
 }
 
 #[test]
@@ -369,7 +365,7 @@ fn claude_and_codex_chats_get_the_card_and_keep_not_applied() {
         let document = chat.document();
         assert_eq!(
             document["modelHoldCard"]["title"],
-            json!("1 message is held"),
+            json!("Model change failed"),
             "{agent}"
         );
         assert_eq!(
@@ -421,8 +417,8 @@ fn the_reason_is_the_sentence_gxserver_writes_for_the_sidebar() {
 }
 
 /// The card's Pick model opens the chat's model menu, which an OMP chat only has once gxserver has
-/// read the agent's model list. Until then the failed pick still holds the messages and the
-/// sidebar's mark explains it, and the card appears with the list.
+/// read the agent's model list. Until then the sidebar's mark explains the failed pick, and the
+/// card appears with the list.
 #[test]
 fn the_card_appears_once_the_agents_model_list_is_available() {
     let mut without_omp = catalog();
@@ -443,7 +439,7 @@ fn the_card_appears_once_the_agents_model_list_is_available() {
     let mut with_omp = catalog();
     with_omp["updatedAt"] = json!("2026-10-31");
     chat.drive(Event::ModelCatalogChanged { catalog: with_omp });
-    assert_eq!(chat.card()["title"], json!("1 message is held"));
+    assert_eq!(chat.card()["title"], json!("Model change failed"));
     assert_eq!(chat.card()["detail"], json!(SENTENCE));
 }
 
@@ -456,17 +452,22 @@ fn a_kept_card_never_outlives_what_it_describes() {
         "omp",
         json!({ "queue": [sso()], "pendingModelSelection": failed() }),
     );
-    assert_eq!(chat.card()["heldCount"], json!(1));
+    assert_eq!(chat.card()["detail"], json!(SENTENCE));
     let state = chat.core.state_mut();
-    *state.session.queue_prompts = Some(vec![
-        sso(),
-        prompt("q-2", "Keep the window at 15 minutes.", false, "queued"),
-    ]);
+    let other =
+        "The agent never confirmed this change after 3 tries, so Ghostex stopped retrying it.";
+    state.session.pending_model_selection =
+        Tri::Value(selection("openrouter/qwen3.8-max", "failed", Some(other)));
     let menu = state.pickers.model_menu_context.clone();
-    let card = model_hold_card(chat.core.state(), menu.as_ref()).expect("still held");
-    assert_eq!(card["title"], json!("2 messages are held"));
+    let card = model_hold_card(chat.core.state(), menu.as_ref()).expect("still failed");
+    let expected = json!(model_selection_failure_reason(
+        "openrouter/qwen3.8-max",
+        "high",
+        other
+    ));
+    assert_eq!(card["detail"], expected);
     chat.core.republish();
-    assert_eq!(chat.card()["heldCount"], json!(2));
+    assert_eq!(chat.card()["detail"], expected);
 }
 
 /// The model the session still runs after the failed change, and the level gxserver reads for it.
@@ -548,7 +549,7 @@ fn picks_of(chat: &Chat, model: &str, level: &str) -> [Value; 2] {
 /// The way out the card names: picking the model the session still runs, at the level it reports,
 /// is sent to gxserver, which replaces the failed change with it; the card then goes.
 #[test]
-fn while_messages_are_held_picking_the_running_model_again_is_sent() {
+fn after_a_failed_change_picking_the_running_model_again_is_sent() {
     for gesture in 0..2 {
         let mut chat = Chat::open();
         chat.snapshot(
@@ -559,7 +560,7 @@ fn while_messages_are_held_picking_the_running_model_again_is_sent() {
                 "selectedOptions": running_at_low(),
             }),
         );
-        assert_eq!(chat.card()["heldCount"], json!(1));
+        assert_eq!(chat.card()["title"], json!("Model change failed"));
         let pick = picks_of(&chat, RUNNING, "low")[gesture].clone();
         let effects = chat.act(pick);
         assert_eq!(
@@ -572,9 +573,9 @@ fn while_messages_are_held_picking_the_running_model_again_is_sent() {
     }
 }
 
-/// Without a hold, picking the model and level the session already runs still changes nothing.
+/// Without a failed change, picking the model and level the session already runs still changes nothing.
 #[test]
-fn without_a_hold_picking_the_running_model_again_changes_nothing() {
+fn without_a_failed_change_picking_the_running_model_again_changes_nothing() {
     for gesture in 0..2 {
         let mut chat = Chat::open();
         chat.snapshot(
@@ -597,9 +598,9 @@ fn without_a_hold_picking_the_running_model_again_changes_nothing() {
     }
 }
 
-/// While messages are held, picking another model is sent as before.
+/// After a failed change, picking another model is sent as before.
 #[test]
-fn while_messages_are_held_picking_another_model_is_sent_as_before() {
+fn after_a_failed_change_picking_another_model_is_sent_as_before() {
     let other = "openrouter/qwen3.8-max";
     for (gesture, level) in [(0, "low"), (1, "high")] {
         let mut chat = Chat::open();

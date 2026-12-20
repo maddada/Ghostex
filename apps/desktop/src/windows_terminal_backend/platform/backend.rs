@@ -38,6 +38,22 @@ pub(in crate::windows_terminal_backend) fn mark_package_update_required() {
     }
 }
 
+pub(in crate::windows_terminal_backend) fn package_update_required() -> bool {
+    state()
+        .lock()
+        .map(|state| state.package_update_required)
+        .unwrap_or(false)
+}
+
+pub(in crate::windows_terminal_backend) fn record_native_app_dir() {
+    super::native_package::record_app_dir();
+}
+
+pub(in crate::windows_terminal_backend) fn refresh_native_package_existing() -> Result<(), String> {
+    super::native_package::record_app_dir();
+    super::native_package::refresh_existing(false)
+}
+
 pub(in crate::windows_terminal_backend) fn auth_token() -> Option<String> {
     state().lock().ok()?.auth_token.clone()
 }
@@ -215,7 +231,11 @@ pub(in crate::windows_terminal_backend) fn prepare_gxserver(
     super::native_package::record_app_dir();
     let backend = resolve(preference)?;
     let ResolvedWindowsTerminalBackend::Wsl { distribution } = &backend else {
-        super::native_package::refresh_existing()?;
+        let force_full = package_update_required();
+        super::native_package::refresh_existing(force_full)?;
+        if force_full && let Ok(mut state) = state().lock() {
+            state.package_update_required = false;
+        }
         return Ok(backend);
     };
     let paths = resolve_wsl_ghostex_paths(distribution)?;

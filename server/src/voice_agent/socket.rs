@@ -434,8 +434,8 @@ async fn start_conversation(
         }
         Err(message) if client_remote => {
             let message = message.replace(
-                "Settings > Voice",
-                "Ghostex Settings > Voice on that computer",
+                "Settings > Voice Agent (Settings > Voice on the phone)",
+                "Ghostex Settings > Voice Agent on that computer",
             );
             fail(
                 socket,
@@ -654,23 +654,26 @@ async fn start_conversation(
 pub(super) fn no_key_message(provider: Provider, client_remote: bool) -> String {
     if client_remote {
         format!(
-            "The computer this session runs on has no {} API key for the voice agent. Add it in Ghostex Settings > Voice on that computer.",
+            "The computer this session runs on has no {} API key for the voice agent. Add it in Ghostex Settings > Voice Agent on that computer.",
             provider.label()
         )
     } else {
-        format!("Add your {} API key in Settings > Voice.", provider.label())
+        format!(
+            "Add your {} API key in Settings > Voice Agent (Settings > Voice on the phone).",
+            provider.label()
+        )
     }
 }
 
 pub(super) fn bad_key_message(provider: Provider, client_remote: bool) -> String {
     if client_remote {
         format!(
-            "The {label} API key on the computer this session runs on was refused by {label}. Check it in Ghostex Settings > Voice on that computer.",
+            "The {label} API key on the computer this session runs on was refused by {label}. Check it in Ghostex Settings > Voice Agent on that computer.",
             label = provider.label()
         )
     } else {
         format!(
-            "{} refused the API key. Check it in Settings > Voice.",
+            "{} refused the API key. Check it in Settings > Voice Agent (Settings > Voice on the phone).",
             provider.label()
         )
     }

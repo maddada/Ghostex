@@ -35,7 +35,12 @@ pub const ANSWER_SCHEME: &str = "ghostex-answer:";
 /// after the colon is [`InlineQuestion::mark_json`].
 pub const ANSWERS_OPEN: &str = "\u{e000}answers:";
 /// The most answers one question offers; links past it stay ordinary links.
-const MAX_CHOICES: usize = 6;
+const MAX_CHOICES: usize = 8;
+/// From this many answers on, the renderers draw them as separate chips that wrap ([`InlineQuestion::mark_json`]'s `chips`).
+///
+/// CDXC:SessionChat 2026-12-14 DECISION:
+/// The user found Ghostex AI's getting-started form (seven tall checkbox cards in a pop-up, its title shown three times) too heavy and picked look A on the design page (W453, Q1514): Ghostex AI's first message ends with one row of tappable chips, one pick at a time, and no form or pop-up (server/src/chief/playbook.md, "Your first reply"). So a question takes up to eight one-click answers, and five or more wrap as chips instead of one segmented pill or one answer per row. Q1515: the form fixes on that page stay for this first question only; other forms keep their look.
+const CHIP_CHOICES: usize = 5;
 
 /// One answer link.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +142,7 @@ impl InlineQuestion {
                 "value": choice.value,
                 "recommended": choice.recommended,
             })).collect::<Vec<_>>(),
+            "chips": self.choices.len() >= CHIP_CHOICES,
         })
         .to_string()
     }

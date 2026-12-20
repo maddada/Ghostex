@@ -148,14 +148,12 @@ pub(crate) fn default_login_tokens(home: &Path) -> Option<(Vec<String>, String)>
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
     }
-    let config: Value = serde_json::from_slice(
-        &std::fs::read(ghostex_paths::agent_homes::claude_json_path(&home)).ok()?,
-    )
-    .ok()?;
-    let organization = config["oauthAccount"]["organizationUuid"]
-        .as_str()
-        .filter(|value| !value.is_empty())?
-        .to_string();
+    let summary = super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(&home),
+    )?;
+    let organization = summary
+        .organization_uuid
+        .filter(|value| !value.is_empty())?;
     let tokens = usable_tokens(vec![
         keychain("Claude Code-credentials"),
         file(&home.join(".claude/.credentials.json")),
@@ -198,16 +196,16 @@ fn usable_tokens(sources: Vec<Option<String>>) -> Vec<String> {
 }
 
 fn default_login_matches(home: &Path, email: &str, organization: &str) -> bool {
-    std::fs::read(ghostex_paths::agent_homes::claude_json_path(&home))
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .is_some_and(|config| {
-            let account = &config["oauthAccount"];
-            account["emailAddress"]
-                .as_str()
-                .is_some_and(|e| e.eq_ignore_ascii_case(email))
-                && account["organizationUuid"].as_str() == Some(organization)
-        })
+    super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(&home),
+    )
+    .is_some_and(|summary| {
+        summary
+            .email_address
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(email))
+            && summary.organization_uuid.as_deref() == Some(organization)
+    })
 }
 
 /// The Keychain service Claude Code derives for a `CLAUDE_CONFIG_DIR`: the first eight hex digits of its SHA-256.
@@ -468,6 +466,7 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
         } else {
             None
         };
+        let scope = scope(&clears);
         for _ in 0..left.min(20) {
             credits.push(ResetCredit {
                 id: id.to_string(),
@@ -476,6 +475,7 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
                 paused,
                 requires_limit,
                 clears: Some(clears.clone()),
+                scope: scope.clone(),
             });
         }
     }
@@ -486,6 +486,23 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
         (None, None) => a.id.cmp(&b.id),
     });
     Some(credits)
+}
+
+/// CDXC:AgentProviders 2026-12-15 DECISION:
+/// GitHub #1656: Claude offers resets that clear every limit and resets that clear only Fable's weekly limit, and Ghostex listed both the same way, so a Fable-only reset was offered to unblock an account at its all-usage weekly limit. User: a reset that only covers Fable shows just "Fable", and a reset that covers all usage shows nothing at all, in Settings > Accounts, the CLI and the reset confirmation, on the desktop and the phone. A reset is a model's own when every limit it clears is that model's weekly limit (`seven_day_overage_included` is Fable's, `seven_day_<model>` another model's); anything else, or a grant that names nothing, counts as all usage.
+pub(crate) fn scope(clears: &[String]) -> Option<String> {
+    let mut models = clears.iter().map(|limit| match limit.as_str() {
+        "seven_day_overage_included" => Some("Fable".to_string()),
+        "five_hour" | "seven_day" => None,
+        other => other
+            .strip_prefix("seven_day_")
+            .filter(|model| !model.is_empty() && model.bytes().all(|b| b.is_ascii_lowercase()))
+            .map(|model| model[..1].to_ascii_uppercase() + &model[1..]),
+    });
+    let first = models.next()??;
+    models
+        .all(|model| model.as_deref() == Some(first.as_str()))
+        .then_some(first)
 }
 
 fn valid_grant(id: &str) -> bool {

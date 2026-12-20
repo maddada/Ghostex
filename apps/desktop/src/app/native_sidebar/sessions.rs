@@ -224,6 +224,11 @@ impl GhostexGpuiApp {
             Some(name) => format!("{tooltip}\nOn {name}"),
             None => tooltip,
         };
+        // A thread under a coordinator of another project says which project it works in.
+        let tooltip = match super::threads::thread_project_label(session) {
+            Some(project) => format!("{tooltip}\nIn project {project}"),
+            None => tooltip,
+        };
         // A worktree session its parent project lists says which worktree (`worktree_badge`).
         let tooltip = match session.details.get("worktree") {
             Some(worktree) => {
@@ -313,9 +318,12 @@ impl GhostexGpuiApp {
         };
         let bold_title = coordinator_title
             && hud["settings"]["sessionsBoldCoordinatorTitle"].as_bool() == Some(true);
+        // A computer's name stays (OrcDev: "computer names stay"); a session's title, which a shell
+        // or an agent can set to a host or a path, is masked in Broadcast mode
+        // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => session.title().to_owned(),
+            None => crate::app::screenshot_mode::masked_string(session.title()),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
@@ -618,9 +626,7 @@ impl GhostexGpuiApp {
                 .on_mouse_down(MouseButton::Right, cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if !selected { app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "mode": "clear", "sessionId": context_id}), cx); }
-                    // Chief of Staff's row starts its menu with its own items (chief.rs).
-                    let menu = app.native_sidebar_session_menu_with_chief(&context_session, context_session.details.get("menu").unwrap_or(&Value::Null));
-                    Self::show_native_sidebar_context_menu(&menu, app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
+                    Self::show_native_sidebar_context_menu(context_session.details.get("menu").unwrap_or(&Value::Null), app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
                 }))
                 .map(|row| self.sidebar_focus_stop(row, super::focus_order::session_stop_key(&session.session_id), super::focus_order::SidebarStopPlace::List, appearance, cx)))
             .into_any_element()

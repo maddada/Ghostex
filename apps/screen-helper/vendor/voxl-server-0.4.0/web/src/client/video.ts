@@ -42,7 +42,9 @@ export function createVideo(
 	app: App,
 	canvas: HTMLCanvasElement,
 	useVideo: boolean,
-	onLayout: () => void
+	onLayout: () => void,
+	/** Never larger than one desktop pixel per screen pixel (zoom.ts, actual size). */
+	actual: () => boolean
 ) {
 	let outs: StripeOut[] = [];
 	let stripes: Stripe[] = [[0, 1]];
@@ -87,15 +89,14 @@ export function createVideo(
 		const { w: dw, h: dh } = app.desk;
 		if (!dw) return;
 		const vw = window.innerWidth,
-			vh = window.innerHeight;
+			vh = window.innerHeight + app.inset;
 		const dpr = window.devicePixelRatio || 1;
 		// Snap the height so every stripe boundary lands on a whole device pixel;
 		// otherwise the stacked stripe layers show hairline seams.
 		const q = dh / stripes.reduce((g, [y]) => gcd(g, y), dh);
-		const devH = Math.max(
-			q,
-			Math.floor(((Math.min(vw / dw, vh / dh) || 1) * dh * dpr) / q) * q
-		);
+		let fit = Math.min(vw / dw, vh / dh) || 1;
+		if (actual()) fit = Math.min(fit, 1 / dpr);
+		const devH = Math.max(q, Math.floor((fit * dh * dpr) / q) * q);
 		app.view.scale = devH / dpr / dh;
 		app.surface.style.width = `${dw * app.view.scale}px`;
 		app.surface.style.height = `${dh * app.view.scale}px`;

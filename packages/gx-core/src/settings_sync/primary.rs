@@ -4,7 +4,7 @@
 //! so what follows the primary is the same everywhere.
 //!
 //! CDXC:SettingsSync 2026-12-05 DECISION:
-//! User (Q486 to Q492, every recommended choice, and the note "when we set a primary it's set for all machines and the phone also"): the primary is picked in Settings > Sync and that pick holds for every computer and phone; the Sync switches set there decide what follows it everywhere; a followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got and may still change things, and when it is back its own change of the same setting meanwhile wins; computers and phones with an older Ghostex follow it through today's sync; the settings that belong to one computer (glass picture or video, scale and zoom, shortcuts between different systems) stay on each computer; without a primary, sync works exactly as before. Only a computer can be the primary, never a phone.
+//! User (Q486 to Q492, every recommended choice, and the note "when we set a primary it's set for all machines and the phone also"): the primary is picked in Settings > Sync and that pick holds for every computer and phone; the Sync switches set there decide what follows it everywhere; a followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got and may still change things, and when it is back its own change of the same setting meanwhile wins; computers and phones with an older Ghostex follow it through today's sync; the settings that belong to one computer (glass picture or video, scale and zoom, shortcuts between different systems) stay on each computer; without a primary, sync works exactly as before. Only a computer can be the primary, never a phone. Since 2026-12-19 (Q1968, apps/desktop/src/app/window/settings_modal/fields/primary_line.rs) a followed setting is read-only on the others while the main computer is offline.
 //!
 //! SEE-ALSO: server/src/settings_sync/primary.rs (taking over, the primary winning a conflict), apps/desktop/src/app/window/settings_modal/tabs/sync.rs and fields/row.rs (the menu and the "From <primary>" line), apps/mobile/app/src/settingsSync/primary.ts.
 
@@ -105,10 +105,35 @@ pub fn category_follows(
 /// The settings-file keys that follow the primary: every setting of a value category the primary
 /// has on (the ones that belong to one computer are never among them, settings_keys.rs
 /// `APPEARANCE_LEFT_OUT`). Empty without a primary, and until the primary has taken over.
+/// Rows besides settings-file keys whose value comes with `prefix`, by their Settings row id.
+///
+/// CDXC:SettingsSync 2026-12-18 DECISION:
+/// User (issue #1814, Live page Q1935): while Sync > Coordinator follows the main computer, the Coordinators page's Thread models and When usage runs low rows show the "From <main>" line other followed rows show. Their values are gxserver's coordinator setup (`coordinator/setup/defaults`), not settings-file keys, so they are named here by row id for that line only; value sync never reads this list.
+fn followed_row_ids(prefix: &str) -> &'static [&'static str] {
+    match prefix {
+        "coordinator" => &[
+            "coordinatorWork-large",
+            "coordinatorWork-focused",
+            "coordinatorWork-simple",
+            "coordinatorLowUsage",
+            "coordinatorLowUsageAgent",
+            "coordinatorWeeklyCap",
+        ],
+        // Autopilot's shared settings (server settings_sync/autopilot_bridge.rs), named once so
+        // its page can tell they follow the main computer.
+        "autopilot" => &["autopilotShared"],
+        _ => &[],
+    }
+}
+
 pub fn followed_settings(entries: &BTreeMap<String, SyncEntry>) -> Vec<&'static str> {
     SYNC_CATEGORIES
         .iter()
         .filter(|category| category.available && shared_switch(category, entries) == Some(true))
-        .flat_map(|category| category_setting_keys(category.prefix))
+        .flat_map(|category| {
+            category_setting_keys(category.prefix)
+                .into_iter()
+                .chain(followed_row_ids(category.prefix).iter().copied())
+        })
         .collect()
 }

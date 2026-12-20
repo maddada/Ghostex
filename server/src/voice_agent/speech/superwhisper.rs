@@ -160,8 +160,8 @@ fn failure(code: &'static str, message: &str, transient: bool, detail: Option<St
     }
 }
 
-/// Transcribes `audio` (the WAV gxserver keeps) with Superwhisper. Blocking: run it off the async
-/// runtime.
+/// Transcribes `audio` (WAV directly, or `.m4a` decoded to a temporary WAV) with Superwhisper.
+/// Blocking: run it off the async runtime.
 pub(crate) fn transcribe(home: &Path, audio: &Path, timeout: Duration) -> Result<String, Failure> {
     let Some(binary) = binary(home) else {
         return Err(failure(
@@ -179,9 +179,31 @@ pub(crate) fn transcribe(home: &Path, audio: &Path, timeout: Duration) -> Result
             None,
         ));
     }
+    struct TempWavGuard(Option<PathBuf>);
+    impl Drop for TempWavGuard {
+        fn drop(&mut self) {
+            if let Some(path) = self.0.take() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    let decoded_guard = if audio.extension().is_some_and(|ext| ext == "m4a") {
+        let wav = crate::voice_agent::recordings::decode_m4a_to_wav(audio).map_err(|detail| {
+            failure(
+                "badAudio",
+                "Ghostex couldn't prepare the recording for Superwhisper. Transcribe again.",
+                false,
+                Some(detail),
+            )
+        })?;
+        TempWavGuard(Some(wav))
+    } else {
+        TempWavGuard(None)
+    };
+    let effective_audio = decoded_guard.0.as_deref().unwrap_or(audio);
     // Also starts the service when it isn't running, so the ids below come from one run of it.
     let before = run(&binary, &["read"], COMMAND_TIMEOUT).ok();
-    let path = audio.to_string_lossy();
+    let path = effective_audio.to_string_lossy();
     let accepted = run(&binary, &["transcribe", &*path], COMMAND_TIMEOUT).map_err(|detail| {
         if detail.contains("decode") {
             failure(

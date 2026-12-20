@@ -73,6 +73,11 @@ const CODEX_ARROW_DOWN: &str = "\u{1b}[B";
 /// One press per row of the longest reasoning list, with slack.
 const CODEX_ROW_STEP_LIMIT: usize = 12;
 const CODEX_ULTRA_CURSOR: char = '\u{00bb}';
+/// Markers a scrolled selection list paints above and below its visible rows.
+const CODEX_SCROLL_UP_MARKER: &str = "\u{2191}";
+const CODEX_SCROLL_DOWN_MARKER: &str = "\u{2193}";
+/// Arrow presses allowed while looking for a model in a long list (Codex wraps at both ends).
+const CODEX_MODEL_LIST_STEP_LIMIT: usize = 400;
 
 /// Typed as a bracketed paste; its list lives in session_chat_claude_model_list.rs.
 const CLAUDE_MODEL_COMMAND: &str = "/model";
@@ -198,6 +203,17 @@ fn input_box_refusal(
     }
 }
 
+/// The bottom rows of a picker's screen for a log line: the last 40 rows with text, without colours.
+fn picker_screen_tail(screen: &str) -> Vec<String> {
+    let rows: Vec<String> = screen
+        .lines()
+        .map(crate::session_chat_options::strip_ansi_sgr)
+        .map(|line| line.trim_end().to_string())
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    rows[rows.len().saturating_sub(40)..].to_vec()
+}
+
 fn picker_timeout(step: &str) -> DomainStateError {
     DomainStateError {
         code: "timeout",
@@ -320,10 +336,46 @@ fn codex_status_row(line: &str) -> bool {
     })
 }
 
+/// CDXC:AgentScreenDetection 2026-12-16 WHY:
+/// GitHub #1690 (Codex 0.177.4, 55 models): once the model list scrolls, Codex paints `↑`/`↓`
+/// markers and drops the row numbers, so a numbers-only read never saw the open picker and every
+/// change timed out at "open". Rows between the markers are read without numbers (number 0), and
+/// the drive moves the highlight with arrows instead of typing a digit.
 fn model_picker_rows(screen: &str) -> Option<Vec<PickerRow>> {
-    picker_rows_under(&screen_lines(screen), |line| {
-        line == CODEX_MODEL_PICKER_TITLE
-    })
+    let lines = screen_lines(screen);
+    let title = lines
+        .iter()
+        .rposition(|line| line == CODEX_MODEL_PICKER_TITLE)?;
+    let below = &lines[title + 1..];
+    let scrolled = below
+        .iter()
+        .find(|line| !line.is_empty())
+        .is_some_and(|line| line == CODEX_SCROLL_UP_MARKER);
+    if !scrolled {
+        return picker_rows_under(&lines, |line| line == CODEX_MODEL_PICKER_TITLE);
+    }
+    let rows: Vec<PickerRow> = below
+        .iter()
+        .filter(|line| !line.is_empty() && *line != CODEX_SCROLL_UP_MARKER)
+        .take_while(|line| *line != CODEX_SCROLL_DOWN_MARKER && !line.starts_with("enter "))
+        .map(|line| {
+            parse_picker_row(line).unwrap_or_else(|| {
+                let selected = line.starts_with(CODEX_CURSOR);
+                let text = line
+                    .strip_prefix(CODEX_CURSOR)
+                    .unwrap_or(line)
+                    .trim()
+                    .to_string();
+                PickerRow {
+                    number: 0,
+                    text,
+                    selected,
+                }
+            })
+        })
+        .filter(|row| !row.text.is_empty())
+        .collect();
+    (!rows.is_empty()).then_some(rows)
 }
 
 /// Whether `line` is the reasoning list's title for `model`.
@@ -715,6 +767,37 @@ impl PickerDriver<'_> {
         capture_session_terminal_text(self.zmx_name).await
     }
 
+    /// CDXC:SessionChat 2026-12-15 WHY: GitHub #1596 timed out at Codex's "open" step six times
+    /// while Codex did switch model, and the log said only which step timed out, so the cause could
+    /// not be found. A step that times out now logs the screen it last read (its bottom rows, where
+    /// the picker, the input box and the footer are), how long it waited and how many reads it
+    /// made, in gxserver.jsonl, which `ghostex logs` and the Send Bug / Feedback agent read.
+    fn log_step_timeout(
+        &self,
+        step: &str,
+        timeout_ms: u64,
+        started: std::time::Instant,
+        polls: u32,
+        screen: Option<&str>,
+    ) {
+        log_picker(
+            LogLevel::Warn,
+            "sessionChatModelPickerStepTimedOut",
+            json!({
+                "projectId": self.project_id,
+                "sessionId": self.session_id,
+                "providerSessionId": self.zmx_name,
+                "source": self.source,
+                "step": step,
+                "timeoutMs": timeout_ms,
+                "elapsedMs": started.elapsed().as_millis() as u64,
+                "screenReads": polls,
+                "screenTail": screen.map(picker_screen_tail),
+            }),
+            None,
+        );
+    }
+
     /// CDXC:SessionChat 2026-11-17 WHY:
     /// A model pick from the chat view of S1u:P4vwp:G0sy2 (Claude Code 2.1.326, idle, input box
     /// empty) typed `/effort high`, and Claude never showed it in its input box: Claude was not
@@ -848,18 +931,22 @@ impl PickerDriver<'_> {
     ) -> Result<T, DomainStateError> {
         let started = std::time::Instant::now();
         let deadline = started + Duration::from_millis(timeout_ms);
+        let (mut polls, mut last_screen) = (0u32, None::<String>);
         loop {
             if (self.cancelled)() {
                 return Err(agent_busy(
                     "The model change was cancelled by another action on this session.",
                 ));
             }
+            polls += 1;
             if let Some(screen) = self.capture().await {
                 if let Some(value) = accept(&screen) {
                     return Ok(value);
                 }
+                last_screen = Some(screen);
             }
             if std::time::Instant::now() >= deadline {
+                self.log_step_timeout(step, timeout_ms, started, polls, last_screen.as_deref());
                 return Err(picker_timeout(step));
             }
             let poll_ms = if started.elapsed() < Duration::from_millis(PICKER_FAST_POLL_WINDOW_MS) {
@@ -1176,6 +1263,7 @@ pub(crate) async fn run_codex_model_picker_job(
         source,
         cancelled,
     };
+    let started = std::time::Instant::now();
     let outcome = async {
         driver.wait_for_codex_turn_end(&plan).await?;
         if !plan.model.is_empty() {
@@ -1187,6 +1275,12 @@ pub(crate) async fn run_codex_model_picker_job(
     }
     .await;
     if let Err(error) = outcome.as_ref() {
+        // What Codex shows once the pick gave up: its footer's model and effort (#1596 ended on
+        // xhigh for a high pick), whether a picker is still open or a turn is running.
+        let after = driver.capture().await;
+        let shown = after.as_deref().and_then(|screen| {
+            detect_session_chat_selection(SessionChatOptionAgent::Codex, screen)
+        });
         log_picker(
             LogLevel::Error,
             "sessionChatCodexModelPickFailed",
@@ -1197,6 +1291,13 @@ pub(crate) async fn run_codex_model_picker_job(
                 "code": error.code,
                 "model": plan.model,
                 "effort": plan.effort,
+                "sessionOnly": plan.session_only,
+                "durationMs": started.elapsed().as_millis() as u64,
+                "shownModel": shown.as_ref().and_then(|s| s.model.as_ref()).map(|m| m.value.clone()),
+                "shownEffort": shown.as_ref().and_then(|s| s.effort.as_ref()).map(|e| e.value.clone()),
+                "pickerOpen": after.as_deref().map(any_picker_open),
+                "turnRunning": after.as_deref().map(codex_turn_running),
+                "screenTail": after.as_deref().map(picker_screen_tail),
             }),
             Some(error.message.clone()),
         );

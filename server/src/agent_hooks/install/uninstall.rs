@@ -119,13 +119,16 @@ pub(crate) fn uninstall_marked_yaml_hook(
         if !config_path.is_file() {
             continue;
         }
-        let current_text = read_file_text(&config_path);
+        let current_text = read_marked_config(&config_path)?;
         let normalized_text = current_text.replace("\r\n", "\n");
         let lines = normalized_text
             .split('\n')
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-        let next_lines = without_marked_block(&lines, &begin_marker, &end_marker);
+        let mut next_lines = without_marked_block(&lines, &begin_marker, &end_marker);
+        if definition.agent_id == "rovodev" {
+            remove_rovodev_ghostex_commands(&mut next_lines, false);
+        }
         let next_text = format!("{}\n", next_lines.join("\n").trim_end_matches('\n'));
         if current_text == next_text {
             continue;

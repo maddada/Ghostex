@@ -350,6 +350,7 @@ impl Drop for TerminationSignalGuard {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct HostArgs {
     pub(super) family: String,
     pub(super) cli_command: Option<String>,
@@ -917,6 +918,24 @@ impl GxserverEndpoint {
         }
         let body = json!({
             "requestId": format!("acp-close-{}", now_ms()),
+            "params": params,
+        });
+        let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
+    }
+
+    /// Tells gxserver the agent refused to start because it is updating, and the host is waiting
+    /// to start it again (acp/agent_updating.rs).
+    pub(super) fn report_agent_updating(&self, family: &str) {
+        let mut params = json!({
+            "action": "agentUpdating",
+            "sessionRef": self.session_ref,
+            "family": family,
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-agent-updating-{}", now_ms()),
             "params": params,
         });
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
@@ -2514,7 +2533,7 @@ pub(super) fn exec_interactive_cli(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> i32 {
-    let (envs, program, args) = build_cli_switch_argv_with_options(
+    let (mut envs, program, mut args) = build_cli_switch_argv_with_options(
         spec,
         cli_command,
         native_session_id,
@@ -2525,6 +2544,9 @@ pub(super) fn exec_interactive_cli(
         model,
         effort,
     );
+    if spec.family == "codex" {
+        crate::codex_workers::apply(&mut envs, &program, &mut args, native_session_id);
+    }
     println!(
         "\r\nSwitching to interactive {} terminal...",
         spec.display_name
@@ -2638,10 +2660,53 @@ pub fn run(args: &[String]) -> i32 {
     if spec.family == "muse" {
         return super::driver_muse::run(spec, parsed);
     }
+    let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
+    run_waiting_for_updates(spec, &parsed, endpoint)
+}
+
+/// What [`run_generic`] answers when its agent refused to start because it is updating itself
+/// (acp/agent_updating.rs). Never a process exit code.
+const EXIT_AGENT_UPDATING: i32 = i32::MIN + 75;
+
+/// Runs the generic Native host, starting its agent again every
+/// [`super::agent_updating::UPDATE_RETRY_EVERY`] while the agent says it is updating, so the
+/// message queued in gxserver goes out once the update is done (CDXC:AgentProviders 2026-12-15 in
+/// agent_updating.rs). The endpoint is read once: its channel secret file is gone after the first
+/// read.
+fn run_waiting_for_updates(
+    spec: &'static AcpAgentSpec,
+    parsed: &HostArgs,
+    endpoint: Option<GxserverEndpoint>,
+) -> i32 {
+    let first_start = std::time::Instant::now();
+    loop {
+        let code = run_generic(spec, parsed, endpoint.clone(), first_start.elapsed());
+        if code != EXIT_AGENT_UPDATING {
+            return code;
+        }
+        if let Some(ep) = endpoint.as_ref() {
+            ep.report_agent_updating(spec.family);
+        }
+        println!(
+            "Ghostex Native Host · {} · Updating; starting it again when the update is done...",
+            spec.display_name
+        );
+        let _ = std::io::stdout().flush();
+        thread::sleep(super::agent_updating::UPDATE_RETRY_EVERY);
+    }
+}
+
+/// One start of the generic Native host (every family without a driver of its own), and its run
+/// until the chat ends.
+fn run_generic(
+    spec: &'static AcpAgentSpec,
+    parsed: &HostArgs,
+    endpoint: Option<GxserverEndpoint>,
+    waited_for_update: Duration,
+) -> i32 {
     let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
-    let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
     let spool_session_id = endpoint
         .as_ref()
         .map(|ep| ep.session_id.clone())
@@ -3319,6 +3384,17 @@ pub fn run(args: &[String]) -> i32 {
                 None => message,
             };
             eprintln!("Native host initialize failed: {message}");
+            let message = match super::agent_updating::on_start_failure(
+                spec.family,
+                &message,
+                waited_for_update,
+            ) {
+                super::agent_updating::StartFailure::WaitForUpdate => {
+                    stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
+                    return EXIT_AGENT_UPDATING;
+                }
+                super::agent_updating::StartFailure::Report(message) => message,
+            };
             report_driver_startup_error(
                 endpoint.as_ref(),
                 spec.family,
@@ -3414,6 +3490,20 @@ pub fn run(args: &[String]) -> i32 {
         Ok(res) => res,
         Err(err) => {
             eprintln!("Native session open failed: {err}");
+            let err =
+                match super::agent_updating::on_start_failure(spec.family, &err, waited_for_update)
+                {
+                    super::agent_updating::StartFailure::WaitForUpdate => {
+                        stop_child_gracefully(
+                            &transport,
+                            &mut child,
+                            &mut child_lifetime,
+                            &child_pid,
+                        );
+                        return EXIT_AGENT_UPDATING;
+                    }
+                    super::agent_updating::StartFailure::Report(err) => err,
+                };
             let is_auth = super::startup_error::looks_like_auth_error(&err);
             // A profile chat's sign-in card points at the profile's row in Settings
             // (startup_error.rs reads the sentence the message starts with).

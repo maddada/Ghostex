@@ -489,7 +489,9 @@ impl GpuiAgentsHubModalWindow {
                     .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
                     .text_size(px(12.0))
                     .text_color(hsla(hp.foreground))
-                    .child(SharedString::from(report.source.path.clone())),
+                    .child(SharedString::from(
+                        crate::app::screenshot_mode::masked_string(report.source.path.clone()),
+                    )),
             )
             .child(
                 div()
@@ -1061,12 +1063,13 @@ impl GpuiAgentsHubModalWindow {
             .pb(px(16.0))
             .child(label("WHERE"));
         if agents.is_empty() {
-            where_col = where_col.child(
-                div()
-                    .text_size(px(12.48))
-                    .text_color(hsla(hp.muted))
-                    .child(format!("In your shared folder, {}", report.source.path)),
-            );
+            where_col =
+                where_col.child(div().text_size(px(12.48)).text_color(hsla(hp.muted)).child(
+                    crate::app::screenshot_mode::masked_string(format!(
+                        "In your shared folder, {}",
+                        report.source.path
+                    )),
+                ));
         } else {
             for (index, entry) in agents.iter().take(shown_agents).enumerate() {
                 let agent_id = entry.agent.id.clone();
@@ -1191,7 +1194,9 @@ impl GpuiAgentsHubModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SharedString::from(item.clone()))
+                            .child(SharedString::from(
+                                crate::app::screenshot_mode::masked_string(item.clone()),
+                            ))
                     })),
             );
         }

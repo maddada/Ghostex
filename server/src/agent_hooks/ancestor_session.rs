@@ -247,7 +247,27 @@ const ANCESTOR_AGENTS: &[&str] = &["empryo", "em", "codex"];
 /// up: inside its sandbox `ghostex agents whoami` answered "Cannot identify the caller". The Native
 /// host is let through above a Codex (and above the `node` that starts an npm Codex), as the pane's
 /// own program; a `ghostex` anywhere else still ends the walk.
-const NATIVE_HOST: &str = "ghostex";
+///
+/// CDXC:AgentSandbox 2026-12-16 WHY:
+/// GitHub #1693: `ghostex` is a link to gxserver (CDXC:Release 2026-10-23 in main.rs). Linux names a
+/// process after the link it was started through, but macOS names it after the file the link points
+/// to, so on a Mac the Native host runs as `gxserver acp-host` and the walks below never met a
+/// `ghostex`: a Native Codex that hides Ghostex's variables still answered "Cannot identify the
+/// caller" on 13.5.0. Either name counts, and a `gxserver` only when its own arguments say
+/// `acp-host`, so the gxserver daemon never passes for a session's host.
+/// SEE-ALSO: server/src/accounts/exit.rs (the same two names for the host's own process).
+const NATIVE_HOST_NAMES: [&str; 2] = ["ghostex", "gxserver"];
+
+/// Whether `pid`, whose short name is `stem`, is a Native host: `ghostex acp-host`, which macOS
+/// shows as `gxserver acp-host`.
+#[cfg(unix)]
+fn is_native_host_process(pid: u32, stem: &str) -> bool {
+    match stem {
+        "ghostex" => true,
+        "gxserver" => is_native_host(pid),
+        _ => false,
+    }
+}
 
 /// The session name of the closest `zmx run <name>` above this process, when that pane runs
 /// Empryo or Codex itself: above the agent's process only shells may stand before the daemon. An
@@ -275,7 +295,8 @@ fn ancestor_zmx_session() -> Option<(String, u32)> {
             return zmx_run_session_name(parent).zip(agent);
         }
         let launcher_of_codex = right_above_codex && stem == "node";
-        let host_of_codex = (right_above_codex || launched_codex) && stem == NATIVE_HOST;
+        let host_of_codex =
+            (right_above_codex || launched_codex) && is_native_host_process(parent, &stem);
         right_above_codex = stem == "codex";
         launched_codex = launcher_of_codex;
         if ANCESTOR_AGENTS.contains(&stem.as_str()) {
@@ -321,7 +342,7 @@ fn ancestor_native_host() -> Option<(String, u32)> {
         if stem == "zmx" {
             return None;
         }
-        if stem == NATIVE_HOST && is_native_host(parent) {
+        if NATIVE_HOST_NAMES.contains(&stem.as_str()) && is_native_host(parent) {
             if !host_shares_server(parent) {
                 return None;
             }

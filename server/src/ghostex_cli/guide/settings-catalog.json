@@ -1300,7 +1300,7 @@
     {
       "key": "markComputerYouAreOn",
       "title": "Mark the computer you're on",
-      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
+      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1768,19 +1768,6 @@
       "sectionTitle": "Session Cards",
       "type": "boolean",
       "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "cleanUpMergedThreads",
-      "title": "Clean up merged threads by themselves",
-      "subtitle": "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.",
-      "tab": "sidebar",
-      "tabTitle": "Sessions",
-      "section": "sessionCards",
-      "sectionTitle": "Session Cards",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -2885,6 +2872,21 @@
       "agentWritable": true
     },
     {
+      "key": "notificationSoundVolume",
+      "title": "Sound volume",
+      "subtitle": "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.",
+      "tab": "notifications",
+      "tabTitle": "Notifications",
+      "section": "sounds",
+      "sectionTitle": "Sounds",
+      "type": "number",
+      "default": 30,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "showMacOSAttentionNotifications",
       "title": "System notification when a session needs you",
       "subtitle": "Show a system notification when a session needs attention.",
@@ -3754,6 +3756,32 @@
       "agentWritable": true
     },
     {
+      "key": "autoWatchPullRequests",
+      "title": "Watch pull requests automatically",
+      "subtitle": "Turn on Watch by itself for one session per open pull request or merge request, so its agent hears about new reviews, comments, failing checks, reviewers added and merges. Owning session: the session that opened it or works on its branch watches it (or a session that linked it to review it). Its coordinator: the same, but a coordinator's thread hands the watch to its coordinator. Other sessions on the same pull request stay unwatched, and a pull request you switched Watch off for stays off.",
+      "tab": "browser",
+      "tabTitle": "Browser",
+      "section": "browserLinks",
+      "sectionTitle": "Links",
+      "type": "enum",
+      "default": "off",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "Owning session",
+          "value": "session"
+        },
+        {
+          "label": "Its coordinator",
+          "value": "coordinator"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "browserPagesInViewRow",
       "title": "Browser pages",
       "subtitle": "Beside the views: each page is a tab beside the views in the side panel's tab bar. In their own row: the Browser is one tab there, with its pages as a row of tabs under it. Pages open, close, sleep and drag as before either way.",
@@ -3824,6 +3852,18 @@
         }
       ],
       "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "windowlessWebViews",
+      "title": "Draw web pages in the window",
+      "subtitle": "Menus and popups show over web pages. Turn this off if a page looks wrong or stops responding. Applies after Ghostex restarts.",
+      "tab": "browser",
+      "tabTitle": "Browser",
+      "section": "browserPages",
+      "sectionTitle": "Pages",
+      "type": "boolean",
+      "default": false,
       "agentWritable": true
     },
     {
@@ -4206,6 +4246,30 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "keepAwakeAlways",
+      "title": "Always keep this computer awake",
+      "subtitle": "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "keepAwakeScreenUnlocked",
+      "title": "Keep the screen from locking",
+      "subtitle": "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": false,
       "agentWritable": true
     },
     {
@@ -10267,7 +10331,7 @@
     {
       "key": "linuxDisplayScale",
       "title": "Display scale",
-      "subtitle": "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale; pick a fixed one if Ghostex gets it wrong. UI Scale applies on top. Takes effect when Ghostex restarts. Default: Automatic.",
+      "subtitle": "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -11045,6 +11109,18 @@
       "agentWritable": false
     },
     {
+      "key": "screenshotModeAuto",
+      "title": "screenshotModeAuto",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
+    },
+    {
       "key": "sidebarRailPins",
       "title": "sidebarRailPins",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11063,6 +11139,8 @@
         "claude",
         "grok",
         "remote",
+        "storage",
+        "docs",
         "usage",
         "settings"
       ],
@@ -11576,22 +11654,34 @@
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Broadcast privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": false
     },
     {
       "key": "screenshotMode",
-      "title": "Screenshot mode",
-      "subtitle": "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy.",
+      "title": "Broadcast mode",
+      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts-screen-sharing",
-      "sectionTitle": "Screen sharing",
+      "sectionTitle": "Broadcast privacy",
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "broadcastAutoOn",
+      "title": "Turn on Broadcast mode automatically",
+      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "accounts-screen-sharing",
+      "sectionTitle": "Broadcast privacy",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
     },
     {
       "key": "coordinatorWork-large",
@@ -11685,6 +11775,18 @@
       "key": "coordinatorUseV2",
       "title": "Use Coordinator v2",
       "subtitle": "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorContinueWorkersAfterRestart",
+      "title": "Continue worker threads after Ghostex closes",
+      "subtitle": "Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -12002,7 +12104,7 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
+      "subtitle": "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
@@ -12094,7 +12196,7 @@
     {
       "key": "collabEnabled",
       "title": "Ghostex Collab",
-      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it, with Touch ID or your system's equivalent; this page shows only once it is). Share is in each chat's header, and each share asks for your approval. Uninstall ends every share at once and removes Collab from this computer; it never asks.",
+      "subtitle": "Collab is installed on this computer (Settings > Extensions installs it; this page shows only once it is). Share is in each chat's header. Uninstall ends every share at once and removes Collab from this computer.",
       "tab": "collab",
       "tabTitle": "Shared Chats",
       "section": "switch",
@@ -12136,17 +12238,6 @@
       "agentWritable": false
     },
     {
-      "key": "collabRequireCode",
-      "title": "Ask for a code",
-      "subtitle": "Guests also type the six-digit code shown in the Share popover, so a link alone is not enough. On by default.",
-      "tab": "collab",
-      "tabTitle": "Shared Chats",
-      "section": "newShares",
-      "sectionTitle": "New shares start with",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "collabShares",
       "title": "Shared chats",
       "subtitle": "Every chat shared right now, how many are watching it and when its link ends, with Stop sharing for each and Stop all.",
@@ -12171,61 +12262,7 @@
     {
       "key": "defaultPromptAgent",
       "title": "Default Prompt Agent",
-      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "ui",
-      "powerUserFlag": true,
-      "agentWritable": false
-    },
-    {
-      "key": "titleGenerationAgent",
-      "title": "Quick tasks model",
-      "subtitle": "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. Opens the same model picker as a new chat, with Off to stop them. Hover the info icon to see the exact command Ghostex sends.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "ui",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "codex"
-        },
-        {
-          "label": "Claude",
-          "value": "claude"
-        },
-        {
-          "label": "Grok Build",
-          "value": "grok"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "pi"
-        },
-        {
-          "label": "Empryo",
-          "value": "empryo"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        },
-        {
-          "label": "Off",
-          "value": "off"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": false
-    },
-    {
-      "key": "customTitleCommand",
-      "title": "Custom Title Command",
-      "subtitle": "Run this command with the prompt on stdin. It should print only the answer.",
+      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12264,95 +12301,13 @@
     {
       "key": "defaultPromptAgentId",
       "title": "Default Prompt Agent",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review). Use an id from the configured agents.",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
       "sectionTitle": "Agent roles",
       "type": "string",
       "default": "claude",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationAgent",
-      "title": "Quick tasks model",
-      "subtitle": "Agent Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. The value off stops them all. Settings > Agents opens the model picker to choose it with its model and effort.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "enum",
-      "default": "claude",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "codex"
-        },
-        {
-          "label": "Claude",
-          "value": "claude"
-        },
-        {
-          "label": "Grok Build",
-          "value": "grok"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "pi"
-        },
-        {
-          "label": "Empryo",
-          "value": "empryo"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        },
-        {
-          "label": "Off",
-          "value": "off"
-        }
-      ],
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationModel",
-      "title": "Quick tasks model: model",
-      "subtitle": "Model the Quick tasks model runs, as the model picker names it. Empty uses that agent's quick default (Haiku for Claude, GPT 6 Luna for Codex).",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionTitleGenerationEffort",
-      "title": "Quick tasks model: effort",
-      "subtitle": "Reasoning effort for the Quick tasks model, such as low or medium. Empty uses the agent's default for titles (low).",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "customSessionTitleGenerationCommand",
-      "title": "Custom Title Command",
-      "subtitle": "Custom command run with the prompt on stdin when the Quick tasks model is custom. It should print only the answer.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentRoles",
-      "sectionTitle": "Agent roles",
-      "type": "string",
-      "default": "",
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -13040,19 +12995,6 @@
       "agentWritable": true
     },
     {
-      "key": "chiefConfirmNewChat",
-      "title": "Ask before New Chat",
-      "subtitle": "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "homeFolder",
-      "sectionTitle": "Home folder",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "gbotsChiefAddsOnItsOwn",
       "title": "Ghostex AI may add GBots on its own",
       "subtitle": "With GBots on, Ghostex AI adds a GBot when a job needs one and tells you in a card you can undo. Off, it asks you before adding each one.",
@@ -13103,6 +13045,7 @@
         "~/AppData/Roaming/Mozilla/Firefox",
         "~/AppData/Roaming/Microsoft/Credentials"
       ],
+      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -13169,6 +13112,326 @@
       "default": false,
       "powerUserFlag": true,
       "agentWritable": true
+    },
+    {
+      "key": "titleGenerationAgent",
+      "title": "Background model",
+      "subtitle": "The agent, model and effort Ghostex uses for small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions. Automatically falls back to another enabled agent if your pick isn't available here. Hover the info icon to see the exact command Ghostex sends.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "ui",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "Codex",
+          "value": "codex"
+        },
+        {
+          "label": "Claude",
+          "value": "claude"
+        },
+        {
+          "label": "Grok Build",
+          "value": "grok"
+        },
+        {
+          "label": "Pi Agent",
+          "value": "pi"
+        },
+        {
+          "label": "Empryo",
+          "value": "empryo"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": false
+    },
+    {
+      "key": "sessionTitleGenerationAgent",
+      "title": "Background model",
+      "subtitle": "Agent Ghostex uses for small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions. The value auto picks the first enabled agent; off stops them all. Settings > Background model opens the model picker to choose it with its model and effort.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "enum",
+      "default": "claude",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "Codex",
+          "value": "codex"
+        },
+        {
+          "label": "Claude",
+          "value": "claude"
+        },
+        {
+          "label": "Grok Build",
+          "value": "grok"
+        },
+        {
+          "label": "Pi Agent",
+          "value": "pi"
+        },
+        {
+          "label": "Empryo",
+          "value": "empryo"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationModel",
+      "title": "Background model: model",
+      "subtitle": "Model the Background model runs, as the model picker names it. Empty uses that agent's fast default (Haiku for Claude, GPT 6 Luna for Codex).",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationEffort",
+      "title": "Background model: effort",
+      "subtitle": "Reasoning effort for the Background model, such as low or medium. Empty uses the agent's default (low).",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModel",
+      "sectionTitle": "Model",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelAutoNameSessions",
+      "title": "Auto-name sessions & coordinators",
+      "subtitle": "Automatically name sessions when their agent doesn't, and name coordinators from their first request. On-demand Generate name still works while this is off.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelNameBoardItems",
+      "title": "Name untitled board items",
+      "subtitle": "Generate a short task title when you create a board or Beads item without one.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelGbotMemory",
+      "title": "GBot memory reflection",
+      "subtitle": "A few minutes after a GBot finishes a turn, reflect on the conversation and save up to three lasting notes.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelCommitMessages",
+      "title": "Git commit messages",
+      "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "customTitleCommand",
+      "title": "Custom background command",
+      "subtitle": "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelCustom",
+      "sectionTitle": "Custom command",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "customSessionTitleGenerationCommand",
+      "title": "Custom background command",
+      "subtitle": "Custom command run with the prompt on stdin when the Background model is custom. It should print only the answer.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelCustom",
+      "sectionTitle": "Custom command",
+      "type": "string",
+      "default": "",
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "mediaGenMainComputer",
+      "title": "Main computer for Media Gen",
+      "subtitle": "One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenMainComputer",
+      "sectionTitle": "Main computer",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenOpenrouterKey",
+      "title": "OpenRouter API key",
+      "subtitle": "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenGeminiKey",
+      "title": "Google AI Studio API key",
+      "subtitle": "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenFalKey",
+      "title": "fal.ai API key",
+      "subtitle": "Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenAntigravityWorker",
+      "title": "Antigravity worker (agy)",
+      "subtitle": "Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenCodexWorker",
+      "title": "Codex worker (codex)",
+      "subtitle": "Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Providers & API keys",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenImageModels",
+      "title": "Image generation",
+      "subtitle": "Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenEditModels",
+      "title": "Image editing",
+      "subtitle": "Main model and optional secondary fallback for editing an existing image.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenVideoModels",
+      "title": "Video generation",
+      "subtitle": "Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Default models (Main & Secondary)",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenConfirmAbove",
+      "title": "Confirm paid calls above ($)",
+      "subtitle": "Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenDailyCap",
+      "title": "Daily spending cap ($)",
+      "subtitle": "Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenOutputDir",
+      "title": "Gallery save folder",
+      "subtitle": "Where the main computer stores generated images and videos.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenSpending",
+      "sectionTitle": "Spending guardrails & gallery",
+      "type": "ui",
+      "agentWritable": false
     },
     {
       "key": "ghostexCapture",
@@ -14083,7 +14346,7 @@
     {
       "key": "resourcesTitlebarButtonHidden",
       "title": "Hide Resources button",
-      "subtitle": "Stop offering the Resources page, so it is missing from the sidebar's menu and the view picker.",
+      "subtitle": "Stop offering the Resources page, so it is missing from the rail's ⋯ menu and the view picker.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14095,7 +14358,7 @@
     {
       "key": "devServersTitlebarButtonHidden",
       "title": "Hide Dev Servers button",
-      "subtitle": "Hide Dev servers from the sidebar's menu.",
+      "subtitle": "Hide Dev servers from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14107,7 +14370,7 @@
     {
       "key": "extensionsTitlebarButtonHidden",
       "title": "Hide Extensions button",
-      "subtitle": "Hide Extensions from the sidebar's menu.",
+      "subtitle": "Hide Extensions from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -14373,7 +14636,7 @@
     {
       "key": "devServers",
       "title": "Dev servers",
-      "subtitle": "A panel listing development servers running on this computer, opened from Tools in the sidebar's menu.",
+      "subtitle": "A panel listing development servers running on this computer, opened from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14384,7 +14647,7 @@
     {
       "key": "resources",
       "title": "Resources",
-      "subtitle": "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu.",
+      "subtitle": "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14483,7 +14746,7 @@
     {
       "key": "extensionsButton",
       "title": "Extensions",
-      "subtitle": "An entry under Tools in the sidebar's menu that lists your installed extensions.",
+      "subtitle": "An entry in the rail's ⋯ menu that lists your installed extensions.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14505,7 +14768,18 @@
     {
       "key": "voiceAgent",
       "title": "Voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "freefall",
+      "title": "Freefall",
+      "subtitle": "Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14516,7 +14790,7 @@
     {
       "key": "readAloud",
       "title": "Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14582,7 +14856,7 @@
     {
       "key": "catchMeUp",
       "title": "Catch Me Up",
-      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Quick tasks model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
+      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Background model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14635,6 +14909,17 @@
       "agentWritable": false
     },
     {
+      "key": "hermesWeb",
+      "title": "Hermes Web",
+      "subtitle": "Turn off Hermes Web: the sidebar rail button and the Hermes Web view, which shows the Hermes Desktop workspace from your local Hermes gateway. Off by default; its sign-in is kept, and Hermes bots and the gateway are not affected.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "grokWeb",
       "title": "Grok Bot Embed",
       "subtitle": "Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on its own page, Settings > Grok Bot Embed, while it is on.",
@@ -14659,7 +14944,18 @@
     {
       "key": "floatingCapture",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "backgroundCompaction",
+      "title": "Background compaction",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14670,7 +14966,18 @@
     {
       "key": "allAutomations",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerLoadWarnings",
+      "title": "Low memory and disk warnings",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14681,7 +14988,7 @@
     {
       "key": "terminalShaders",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14690,21 +14997,9 @@
       "agentWritable": false
     },
     {
-      "key": "windowlessWebViews",
-      "title": "Windowless web views",
-      "subtitle": "Draw every web page (the Browser, Files, Live pages, extension pages and DevTools) as part of the Ghostex window itself, so menus, tooltips and popups show over pages; a page you clicked into still gets its keys first. Takes effect after you restart Ghostex. Experimental, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Built-in",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "toolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14787,11 +15082,11 @@
     {
       "key": "workspacesHidden",
       "title": "Turn off Workspaces",
-      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Experimental, off by default; your workspaces, keys and team connections are kept.",
+      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; your workspaces, keys and team connections are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -14799,7 +15094,7 @@
     {
       "key": "readAloudHidden",
       "title": "Turn off Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14871,7 +15166,7 @@
     {
       "key": "chatCatchMeUp",
       "title": "Catch Me Up",
-      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Quick tasks model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
+      "subtitle": "Turn Catch Me Up on or off: a button at the top right of the chat box while it is empty, on the computer and on the phone. It has your Background model (a small, cheap model) read the session's last 30 agent messages and shows where the session stands: what needs you, what is done, in progress or untested. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14917,6 +15212,18 @@
       "agentWritable": true
     },
     {
+      "key": "hermesWebHidden",
+      "title": "Turn off Hermes Web",
+      "subtitle": "Turn off Hermes Web: the sidebar rail button and the Hermes Web view, which shows the Hermes Desktop workspace from your local Hermes gateway. Off by default; its sign-in is kept, and Hermes bots and the gateway are not affected.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "grokWebHidden",
       "title": "Turn off Grok Bot Embed",
       "subtitle": "Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on its own page, Settings > Grok Bot Embed, while it is on.",
@@ -14943,7 +15250,7 @@
     {
       "key": "connectorsHidden",
       "title": "Turn off Connectors",
-      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Experimental, off by default; your sign-ins and connected apps are kept.",
+      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; your sign-ins and connected apps are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14955,7 +15262,7 @@
     {
       "key": "osIntegrationHidden",
       "title": "Turn off Default Apps",
-      "subtitle": "Leave the Default Apps page out of Settings. Experimental, off by default.",
+      "subtitle": "Leave the Default Apps page out of Settings. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14967,11 +15274,11 @@
     {
       "key": "ghostexCaptureEnabled",
       "title": "Floating Capture",
-      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.",
+      "subtitle": "Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -14979,11 +15286,35 @@
     {
       "key": "allAutomationsEnabled",
       "title": "All Automations",
-      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.",
+      "subtitle": "Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "computerLoadWarningsEnabled",
+      "title": "Low memory and disk warnings",
+      "subtitle": "Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundCompactionEnabled",
+      "title": "Background compaction",
+      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -14991,11 +15322,11 @@
     {
       "key": "chatToolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15003,11 +15334,11 @@
     {
       "key": "terminalShadersEnabled",
       "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Experimental, off by default.",
+      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Experimental",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true,
@@ -15028,7 +15359,7 @@
     {
       "key": "voiceAgentHidden",
       "title": "Turn off the voice agent",
-      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the call rows on Settings > Voice and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Voice. On by default; your voice settings are kept.",
+      "subtitle": "Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15036,6 +15367,19 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "freefallEnabled",
+      "title": "Freefall",
+      "subtitle": "Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
     },
     {
       "key": "store",
@@ -15519,6 +15863,18 @@
       "agentWritable": true
     },
     {
+      "key": "noProjectChatsFolder",
+      "title": "No project chats start in",
+      "subtitle": "Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "noProject",
+      "sectionTitle": "No project",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "docsFolders",
       "title": "Docs folders",
       "subtitle": "Comma-separated project-relative folders to scan recursively in the Files view.",
@@ -15545,6 +15901,18 @@
       "key": "globalWorktreeCommand",
       "title": "Global worktree command",
       "subtitle": "Worktree command every project uses unless it sets its own.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "globalDefaults",
+      "sectionTitle": "Global Defaults",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "globalWorktreesFolder",
+      "title": "Worktrees folder",
+      "subtitle": "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "globalDefaults",
@@ -15658,7 +16026,7 @@
       "title": "Name",
       "subtitle": "The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "currentMachine",
       "sectionTitle": "The computer you're on",
       "type": "ui",
@@ -15669,7 +16037,7 @@
       "title": "Short name",
       "subtitle": "The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without \"(2)\" or the owner's name.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "currentMachine",
       "sectionTitle": "The computer you're on",
       "type": "ui",
@@ -15680,7 +16048,7 @@
       "title": "Icon",
       "subtitle": "The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "currentMachine",
       "sectionTitle": "The computer you're on",
       "type": "ui",
@@ -15691,7 +16059,7 @@
       "title": "SSH access",
       "subtitle": "Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "currentMachine",
       "sectionTitle": "The computer you're on",
       "type": "ui",
@@ -15702,7 +16070,7 @@
       "title": "Easy Connect",
       "subtitle": "Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "easyConnect",
       "sectionTitle": "Phones and computers that can reach this machine",
       "type": "ui",
@@ -15713,7 +16081,7 @@
       "title": "Connect a Phone",
       "subtitle": "Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "easyConnect",
       "sectionTitle": "Phones and computers that can reach this machine",
       "type": "ui",
@@ -15724,7 +16092,7 @@
       "title": "Paired devices",
       "subtitle": "Phones and computers that can reach this machine, and any waiting for Approve; remove one to cut it off.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "easyConnect",
       "sectionTitle": "Phones and computers that can reach this machine",
       "type": "ui",
@@ -15735,7 +16103,7 @@
       "title": "Tailscale on or off",
       "subtitle": "Offer the Tailscale path; off leaves it out of the Connect a device window.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "tailscale",
       "sectionTitle": "Tailscale",
       "type": "ui",
@@ -15746,7 +16114,7 @@
       "title": "Tailscale checklist",
       "subtitle": "Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "tailscale",
       "sectionTitle": "Tailscale",
       "type": "ui",
@@ -15757,7 +16125,7 @@
       "title": "Tailscale code",
       "subtitle": "Scan the Tailscale code with the Ghostex app, or type the host, IP and username.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "tailscale",
       "sectionTitle": "Tailscale",
       "type": "ui",
@@ -15768,7 +16136,7 @@
       "title": "Tailscale on or off",
       "subtitle": "Offer the Tailscale path in Remote setup.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "tailscale",
       "sectionTitle": "Tailscale",
       "type": "boolean",
@@ -15780,7 +16148,7 @@
       "title": "Add a computer",
       "subtitle": "Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15791,7 +16159,7 @@
       "title": "Show in sidebar",
       "subtitle": "Hide a saved remote machine from the sidebar without deleting it.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15802,7 +16170,7 @@
       "title": "Computer icons",
       "subtitle": "Each saved computer's icon in the sidebar, picked in its settings while it is connected; it is kept on that computer.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15813,7 +16181,7 @@
       "title": "SSH host",
       "subtitle": "Remote machine SSH host.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15824,7 +16192,7 @@
       "title": "SSH user",
       "subtitle": "Remote machine SSH user.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15835,7 +16203,7 @@
       "title": "SSH port",
       "subtitle": "Remote machine SSH port.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15846,7 +16214,7 @@
       "title": "Identity file",
       "subtitle": "SSH identity file used to connect to the remote machine.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15857,7 +16225,7 @@
       "title": "Reuse an existing SSH connection",
       "subtitle": "Use the SSH connection you already signed in to, for computers that ask for a verification code each time.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15868,7 +16236,7 @@
       "title": "Password",
       "subtitle": "SSH passwords are stored in the system keychain.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15879,7 +16247,7 @@
       "title": "Install / Connect gxserver",
       "subtitle": "Install, update, or connect gxserver on a saved remote machine.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteMachines",
       "sectionTitle": "Computers this machine connects to",
       "type": "ui",
@@ -15890,7 +16258,7 @@
       "title": "Allow remote screen",
       "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "boolean",
@@ -15902,10 +16270,48 @@
       "title": "Screen capture permission",
       "subtitle": "Whether this computer can share its screen, and the permission it needs.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenQuality",
+      "title": "Picture while things move",
+      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "enum",
+      "default": "balanced",
+      "options": [
+        {
+          "label": "Sharp",
+          "value": "sharp"
+        },
+        {
+          "label": "Balanced",
+          "value": "balanced"
+        },
+        {
+          "label": "Smooth",
+          "value": "smooth"
+        }
+      ],
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenSound",
+      "title": "Sound",
+      "subtitle": "Let viewers hear this computer. Nothing is captured until one turns sound on.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
       "agentWritable": false
     },
     {
@@ -15913,7 +16319,7 @@
       "title": "File transfers",
       "subtitle": "Allow viewers to send and download files while connected.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "boolean",
@@ -15925,7 +16331,7 @@
       "title": "Allow agents to use this screen",
       "subtitle": "Off by default. Lets agents take screenshots and click when you ask.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "boolean",
@@ -15937,7 +16343,7 @@
       "title": "Always allowed devices",
       "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "ui",
@@ -15948,7 +16354,7 @@
       "title": "Relay",
       "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -15960,7 +16366,7 @@
       "title": "Easy Connect served ports",
       "subtitle": "Local ports Easy Connect exposes to paired phones.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -15972,7 +16378,7 @@
       "title": "Allowed client keys",
       "subtitle": "Client keys allowed to connect; empty allows any device that scanned the code.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -15984,7 +16390,7 @@
       "title": "Pairing address",
       "subtitle": "The raw Easy Connect address inside the QR, for pasting by hand.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -15996,7 +16402,7 @@
       "title": "Easy Connect binary",
       "subtitle": "Path and version of the Easy Connect binary.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -16008,7 +16414,7 @@
       "title": "gxserver",
       "subtitle": "Local API the app and phones talk to.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -16020,7 +16426,7 @@
       "title": "Raw Easy Connect status",
       "subtitle": "Raw Easy Connect status JSON for bug reports.",
       "tab": "remote",
-      "tabTitle": "Remote",
+      "tabTitle": "Devices",
       "section": "remoteAdvanced",
       "sectionTitle": "Power User Flags",
       "type": "ui",
@@ -16041,7 +16447,7 @@
     {
       "key": "syncSpaces",
       "title": "Sidebar organization",
-      "subtitle": "Keep the sidebar organized the same way on your computers while they are connected to each other: your Spaces (names, icons, colours, order and which projects are in each, in which order), project groups, Project or Unified sidebar, Computers (One list or A tab each) and the other sidebar settings that arrange it, and your Session Tags and their order. The sidebar's width, animations and card details stay on each computer. On by default.",
+      "subtitle": "Keep the sidebar organized the same way on your computers while they are connected to each other: your Spaces (names, icons, colours, order and which projects are in each, in which order), project groups, Project or Unified sidebar, Computers (One list or A tab each) and the other sidebar settings that arrange it, and your Session Tags and their order. The sidebar's width, animations and card details stay on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16053,7 +16459,7 @@
     {
       "key": "syncAppearance",
       "title": "Appearance",
-      "subtitle": "Keep the theme, colours, fonts, the chat's look and the glass the same on your computers. The glass picture or video, the interface scale and zoom stay on each computer. Off by default.",
+      "subtitle": "Keep the theme, colours, fonts, the chat's look and the glass the same on your computers. The glass picture or video, the interface scale and zoom stay on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16065,7 +16471,7 @@
     {
       "key": "syncAgentDefaults",
       "title": "Agent defaults",
-      "subtitle": "Keep the default agent, how new sessions open, the title agent, and each agent's default model and effort the same on your computers. Permission levels stay on each computer. Off by default.",
+      "subtitle": "Keep the default agent, how new sessions open, the background model, and each agent's default model and effort the same on your computers. Permission levels stay on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16077,7 +16483,7 @@
     {
       "key": "syncAgents",
       "title": "Agents",
-      "subtitle": "Keep which agents are on in Settings > Agents, their names, commands and flags, and their order the same on your computers. An agent a computer doesn't have shows Not installed here, with Install and Install all missing; nothing installs until you click. Off by default.",
+      "subtitle": "Keep which agents are on in Settings > Agents, their names, commands and flags, and their order the same on your computers. An agent a computer doesn't have shows Not installed here, with Install and Install all missing; nothing installs until you click. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16089,7 +16495,7 @@
     {
       "key": "syncSkills",
       "title": "Skills",
-      "subtitle": "Keep your own skills in ~/.agents/skills and the Ghostex skills you installed the same on your computers. Skills over 512 KB stay on each computer, and a skill removed on one computer is put aside on the others, not deleted. Off by default.",
+      "subtitle": "Keep your own skills in ~/.agents/skills and the Ghostex skills you installed the same on your computers. Skills over 512 KB stay on each computer, and a skill removed on one computer is put aside on the others, not deleted. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16101,7 +16507,7 @@
     {
       "key": "syncAccounts",
       "title": "Accounts",
-      "subtitle": "Keep your Claude and Codex account list the same on your computers: names, numbers, Use this account and the sidebar pins. Logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login; an account that arrives shows Sign in on this computer. Off by default.",
+      "subtitle": "Keep your Claude and Codex account list the same on your computers: names, numbers, Automatically or Manual, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login; an account that arrives shows Sign in on this computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16113,7 +16519,7 @@
     {
       "key": "syncBoosts",
       "title": "Boosts",
-      "subtitle": "Keep your own Boosts, their order and the Boost prompts you edited the same on your computers, so typing * in any chat offers them. Turning Boosts on or off stays on each computer. On by default.",
+      "subtitle": "Keep your own Boosts, their order and the Boost prompts you edited the same on your computers, so typing * in any chat offers them. Turning Boosts on or off stays on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16125,7 +16531,7 @@
     {
       "key": "syncSoundsAndNotifications",
       "title": "Sounds and notifications",
-      "subtitle": "Keep completion and copy sounds, attention notifications and the finished-work border the same on your computers. Off by default.",
+      "subtitle": "Keep completion and copy sounds, attention notifications and the finished-work border the same on your computers. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16137,7 +16543,7 @@
     {
       "key": "syncKeybindings",
       "title": "Keybindings",
-      "subtitle": "Keep keyboard shortcuts the same on your computers of the same system (a Mac with a Mac, Windows with Windows). Off by default.",
+      "subtitle": "Keep keyboard shortcuts the same on your computers of the same system (a Mac with a Mac, Windows with Windows). On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16149,7 +16555,19 @@
     {
       "key": "syncCoordinator",
       "title": "Coordinator",
-      "subtitle": "Keep coordinator settings and your playbook overrides the same on your computers. Off by default.",
+      "subtitle": "Keep coordinator settings and your playbook overrides the same on your computers. On for new installs.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "syncAutopilot",
+      "title": "Autopilot",
+      "subtitle": "Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",
@@ -16849,7 +17267,7 @@
     {
       "key": "voiceAgentDictationHistory",
       "title": "Dictation history",
-      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer until you delete them.",
+      "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "dictations",
@@ -17325,6 +17743,386 @@
       "agentWritable": false
     },
     {
+      "key": "freefallInstall",
+      "title": "Freefall",
+      "subtitle": "Freefall lets you say what you want done on your computer and does it: it watches the screen and clicks and types for you. Ghostex installs a version we checked in its own folder the first time you turn it on; it needs Python 3.11 or uv, git on Linux and Windows, and on a Mac Apple's Command Line Tools. On Linux it runs on Hyprland and sway. Made by Walid Boulanouar and contributors, MIT license.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallStartIn",
+      "title": "Starts in",
+      "subtitle": "Live: Freefall listens and watches the screen the whole time it is on, like a call. Ask: it waits until you hold to talk or type a task in its panel. The panel's menu switches between them at any time.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "live",
+      "options": [
+        {
+          "label": "Live",
+          "value": "live"
+        },
+        {
+          "label": "Ask",
+          "value": "ask"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallLiveModel",
+      "title": "Live model",
+      "subtitle": "The realtime model Freefall talks with in Live. Gemini Live needs a Gemini key, OpenAI Realtime the OpenAI key. Billed by the provider while Live is on.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "gemini-live:gemini-4-live",
+      "options": [
+        {
+          "label": "Gemini Live",
+          "value": "gemini-live:gemini-4-live"
+        },
+        {
+          "label": "OpenAI Realtime",
+          "value": "openai-realtime:gpt-realtime"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallModel",
+      "title": "Model",
+      "subtitle": "The model that plans and does what you ask in Ask. OpenRouter gives you many models with one key; a local model through Ollama needs no key. Custom takes any provider:model Freefall supports.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "openrouter:google/gemini-3.1-flash-lite",
+      "options": [
+        {
+          "label": "OpenRouter: Gemini 3.1 Flash Lite",
+          "value": "openrouter:google/gemini-3.1-flash-lite"
+        },
+        {
+          "label": "OpenRouter: Claude Haiku 5.5",
+          "value": "openrouter:anthropic/claude-haiku-5.5"
+        },
+        {
+          "label": "OpenAI: GPT-6 Luna",
+          "value": "openai:gpt-6-luna"
+        },
+        {
+          "label": "Anthropic: Claude Haiku 5.5",
+          "value": "anthropic:claude-haiku-5-5"
+        },
+        {
+          "label": "Gemini: Gemini 3.1 Flash Lite",
+          "value": "gemini:gemini-3.1-flash-lite"
+        },
+        {
+          "label": "Ollama: Qwen 2.5 VL (on this computer)",
+          "value": "ollama:qwen2.5vl:7b"
+        },
+        {
+          "label": "Custom",
+          "value": "custom"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallCustomModel",
+      "title": "Custom model",
+      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "string",
+      "default": "",
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallDecider",
+      "title": "Quick checks",
+      "subtitle": "The model that answers Freefall's quick questions while it works: is this speech for me, is the step done, is this action risky. OpenAI Decisions needs the OpenAI key; Offline needs nothing.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "openai:gpt-6-luna",
+      "options": [
+        {
+          "label": "OpenAI Decisions",
+          "value": "openai:gpt-6-luna"
+        },
+        {
+          "label": "Same as the model",
+          "value": "structured"
+        },
+        {
+          "label": "Offline",
+          "value": "local"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallInputMode",
+      "title": "Acts by",
+      "subtitle": "Dry run: shows where it would act and changes nothing. Background: works inside the app through Accessibility while your pointer stays put. Drive: uses your real mouse and keyboard, and needs Allow Drive. Sends, deletes and purchases ask you first, and Stop in its panel stops it; on a Mac Esc twice does too. Linux has Dry run and Drive; on Windows Background needs Keep to one app. The panel's menu changes it too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "enum",
+      "default": "background",
+      "options": [
+        {
+          "label": "Dry run",
+          "value": "dry-run"
+        },
+        {
+          "label": "Background",
+          "value": "background"
+        },
+        {
+          "label": "Drive",
+          "value": "drive"
+        }
+      ],
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallAllowDrive",
+      "title": "Allow Drive",
+      "subtitle": "Lets Freefall move your real mouse and type with your keyboard. Moving the mouse or typing takes over again.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallTargetApp",
+      "title": "Keep to one app",
+      "subtitle": "The name of one app Freefall may see and use, such as Safari. Only that app is captured and read. Leave empty to use the whole screen. On Windows write the program's name, such as notepad. Not on Linux yet.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefall",
+      "sectionTitle": "Freefall",
+      "type": "string",
+      "default": "",
+      "agentWritable": true,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallOpenaiKey",
+      "title": "OpenAI API key",
+      "subtitle": "The same key as the Voice agent's. Freefall uses it for OpenAI models, OpenAI Realtime, speech-to-text when you hold to talk, and OpenAI Decisions. Kept encrypted on this computer.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallAnthropicKey",
+      "title": "Anthropic API key",
+      "subtitle": "For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallGeminiKey",
+      "title": "Gemini API key",
+      "subtitle": "For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "freefallOpenrouterKey",
+      "title": "OpenRouter API key",
+      "subtitle": "One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.",
+      "tab": "freefall",
+      "tabTitle": "Freefall",
+      "section": "freefallKeys",
+      "sectionTitle": "API keys",
+      "type": "ui",
+      "agentWritable": false,
+      "availability": "Only on macOS and Windows and Linux."
+    },
+    {
+      "key": "storageInstall",
+      "title": "Install Storage",
+      "subtitle": "Downloads Storage's disk scanner for this computer (a few MB), then the Storage button shows on the rail: a map of what fills each of your computers' disks, and what Ghostex itself left behind. Uninstall removes the scanner and its cache; your settings here are kept.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "install",
+      "sectionTitle": "Storage",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "storageCleanUpNow",
+      "title": "Clean up now",
+      "subtitle": "Runs the cleanups switched on below right away. It lists what would go first, and removes nothing until you confirm.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "install",
+      "sectionTitle": "Storage",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cleanUpMergedThreads",
+      "title": "Auto clean worktrees",
+      "subtitle": "Removes a worktree Ghostex made once its branch is merged and it has nothing uncommitted or unpushed, or once no one has used it for the days below, after saving its unsaved work to a hidden git commit. Never one whose chat is running or waiting on you; the chat stays, asleep.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageWorktreeIdleDays",
+      "title": "Unmerged worktrees go after",
+      "subtitle": "How long a worktree Ghostex made that isn't merged stays unused before Auto clean worktrees removes it, its unsaved work saved first. Shown while Auto clean worktrees is on.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "enum",
+      "default": "30",
+      "options": [
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        },
+        {
+          "label": "60 days",
+          "value": "60"
+        },
+        {
+          "label": "90 days",
+          "value": "90"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "storageClearBuildOutput",
+      "title": "Clear build output in idle worktrees",
+      "subtitle": "Deletes target, node_modules, dist, .next and build inside worktrees no one has opened for the days below. Your code and git history stay; the next build makes them again.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageBuildOutputIdleDays",
+      "title": "Build output goes after",
+      "subtitle": "How long a worktree stays unopened before its build output is cleared. Shown while Clear build output in idle worktrees is on.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "enum",
+      "default": "14",
+      "options": [
+        {
+          "label": "7 days",
+          "value": "7"
+        },
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "storageRemoveTestCopies",
+      "title": "Remove leftover test copies",
+      "subtitle": "Test servers agents left behind, 7 days after their last use, and older versions of what Ghostex downloads for Collab, Easy Connect and Storage once the newer one is installed.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageClearAgentTemp",
+      "title": "Clear agent temp folders",
+      "subtitle": "Temp folders of chats that ended more than 7 days ago. Never a folder of a chat that is still open.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "cleanUp",
+      "sectionTitle": "Clean up by itself",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "storageLowSpaceWarning",
+      "title": "Warn when a computer is low on space",
+      "subtitle": "Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.",
+      "tab": "storage",
+      "tabTitle": "Storage",
+      "section": "warn",
+      "sectionTitle": "Warn",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "expandCollapsedProjectsOnJump",
       "title": "Expand collapsed projects on jump",
       "subtitle": "Expand a collapsed project when a project-jump hotkey lands on it.",
@@ -17417,6 +18215,69 @@
       "title": "Inbox: Snooze Item",
       "description": "While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item.",
       "defaultKey": "s",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxReply",
+      "title": "Inbox: Reply",
+      "description": "While the Session Inbox has keyboard focus, reply to the highlighted item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxOpenLink",
+      "title": "Inbox: Open Link",
+      "description": "While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "inboxMarkRead",
+      "title": "Inbox: Mark Seen",
+      "description": "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpLater",
+      "title": "Catch up: Later",
+      "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
+      "defaultKey": "left",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpRead",
+      "title": "Catch up: Read",
+      "description": "While Catch up is open, mark the current item read and go on.",
+      "defaultKey": "right",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpOpenLink",
+      "title": "Catch up: Open Link",
+      "description": "While Catch up is open, open the current item's link (an issue, a pull request or a page).",
+      "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpReply",
+      "title": "Catch up: Reply",
+      "description": "While Catch up is open, reply to the current item.",
+      "defaultKey": "r",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpDetails",
+      "title": "Catch up: Details",
+      "description": "While Catch up is open, show or hide the current item's details.",
+      "defaultKey": "d",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpUndo",
+      "title": "Catch up: Undo",
+      "description": "While Catch up is open, undo the last Read or Later.",
+      "defaultKey": "z",
       "noTerminalBinding": true
     },
     {
@@ -17590,7 +18451,7 @@
     {
       "id": "toggleDictation",
       "title": "Dictate",
-      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode).",
+      "description": "Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Dictation > Hotkey mode).",
       "defaultKey": "ctrl+alt+space",
       "noTerminalBinding": true
     },
@@ -17713,8 +18574,8 @@
     },
     {
       "id": "toggleScreenshotMode",
-      "title": "Toggle Screenshot Mode",
-      "description": "Hide account names and emails, the account tiles and your other workspaces for screenshots, or show them again.",
+      "title": "Toggle Broadcast Mode",
+      "description": "Hide emails, keys, IPs, hosts, account names and web pages on screen while you stream or record, or show them again.",
       "defaultKey": "",
       "terminalDefaultKey": ""
     },

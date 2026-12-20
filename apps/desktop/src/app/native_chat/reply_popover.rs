@@ -99,6 +99,9 @@ pub(in crate::app::native_chat) struct ReplyPopoverState {
     /// Rows edited since their last save, saved `SAVE_AFTER` after the last edit.
     unsaved: HashSet<String>,
     save_generation: u64,
+    /// Incremented on every local Reply edit or drop so an in-flight `list` response cannot merge
+    /// stale server text over a newer local edit or clear.
+    mutation_generation: u64,
     /// Saves and drops waiting, sent one at a time so a late save cannot bring back a draft that
     /// was just sent (`pump_kept_replies`).
     queue: std::collections::VecDeque<serde_json::Value>,
@@ -333,6 +336,8 @@ struct ReplyPopover {
     /// The field's pills (its pictures, Boosts, sessions, skills), parsed from the text.
     references: Vec<super::composer_references::ComposerReference>,
     reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    reference_mask: Option<u64>,
     /// Active `*` / `+` / `/` / `$` mention menu, or `None` when no trigger matches or dismissed.
     mention_menu: Option<ReplyMentionMenu>,
     /// Last `(text, utf16_caret)` queried against `replyMentions`.
@@ -632,16 +637,36 @@ impl NativeChatView {
     }
 
     /// Asks the session's gxserver for its drafts, once, and keeps them beside any typed since.
+    ///
+    /// Defers while local mutations are unsaved, queued, or in flight so a `list` request never
+    /// races ahead of a pending clear/edit and resurrects deleted text.
     fn load_kept_replies(&mut self, cx: &mut Context<Self>) {
-        if self.reply_popover.loaded || self.config.session_id.is_empty() {
+        if self.reply_popover.loaded
+            || self.config.session_id.is_empty()
+            || self.reply_popover.sending
+            || !self.reply_popover.queue.is_empty()
+            || !self.reply_popover.unsaved.is_empty()
+        {
             return;
         }
         self.reply_popover.loaded = true;
-        self.reply_drafts_call(json!({ "op": "list" }), cx, |chat, answer, cx| {
+        let load_generation = self.reply_popover.mutation_generation;
+        self.reply_drafts_call(json!({ "op": "list" }), cx, move |chat, answer, cx| {
+            // A local edit or clear ran while this `list` was in flight; discard the stale
+            // snapshot and re-load once pending mutations finish.
+            if chat.reply_popover.mutation_generation != load_generation {
+                chat.reply_popover.loaded = false;
+                chat.load_kept_replies(cx);
+                return;
+            }
             let Some(drafts) = answer
                 .as_ref()
                 .and_then(|answer| answer["drafts"].as_object())
             else {
+                // Retry once a remote tunnel connects if the initial load ran while offline.
+                if answer.is_none() {
+                    chat.reply_popover.loaded = false;
+                }
                 return;
             };
             let scope = chat.kept_reply_key("");
@@ -728,6 +753,7 @@ impl NativeChatView {
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
         self.reply_popover.unsaved.insert(row);
         self.reply_popover.save_generation += 1;
+        self.reply_popover.mutation_generation += 1;
         let generation = self.reply_popover.save_generation;
         cx.spawn(async move |chat, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
@@ -775,6 +801,7 @@ impl NativeChatView {
         for row in &rows {
             self.reply_popover.unsaved.remove(row);
         }
+        self.reply_popover.mutation_generation += 1;
         self.reply_popover
             .queue
             .push_back(json!({ "op": "drop", "rows": rows }));
@@ -785,18 +812,51 @@ impl NativeChatView {
     }
 
     /// Sends the next waiting save or drop once the one before it has answered.
+    ///
+    /// Keeps the head operation queued until gxserver acknowledges it so edits typed while a
+    /// cached remote chat is still offline are never dropped, and stops pumping on failure until
+    /// a later edit or `set_remote_target` resumes the queue after connection.
     fn pump_kept_replies(&mut self, cx: &mut Context<Self>) {
         if self.reply_popover.sending {
             return;
         }
-        let Some(params) = self.reply_popover.queue.pop_front() else {
+        let Some(params) = self.reply_popover.queue.front().cloned() else {
             return;
         };
         self.reply_popover.sending = true;
-        self.reply_drafts_call(params, cx, |chat, _, cx| {
+        self.reply_drafts_call(params, cx, |chat, answer, cx| {
             chat.reply_popover.sending = false;
-            chat.pump_kept_replies(cx);
+            if answer.is_some() {
+                chat.reply_popover.queue.pop_front();
+                if chat.reply_popover.queue.is_empty() {
+                    chat.load_kept_replies(cx);
+                } else {
+                    chat.pump_kept_replies(cx);
+                }
+            }
         });
+    }
+
+    /// Updates the remote tunnel target on this mounted chat view and resumes any Reply draft
+    /// loads or saves that waited while the chat was offline.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn set_remote_target(
+        &mut self,
+        target: Option<crate::GpuiRemoteGxserverRequestTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        let connected = target.is_some();
+        self.config.remote = target;
+        if connected {
+            if !self.reply_popover.unsaved.is_empty() {
+                self.save_kept_replies(cx);
+            } else {
+                self.pump_kept_replies(cx);
+            }
+            if !self.reply_popover.loaded {
+                self.load_kept_replies(cx);
+            }
+        }
     }
 
     /// One `/api/sessionReplyDrafts` call to the session's gxserver (a Cloud Box's own when it is
@@ -817,6 +877,12 @@ impl NativeChatView {
                         .await
                     {
                         Ok(Some(target)) => Some(target),
+                        Ok(None)
+                            if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                                && config.remote.is_none() =>
+                        {
+                            return None;
+                        }
                         Ok(None) => config.remote,
                         Err(_) => return None,
                     };
@@ -989,6 +1055,10 @@ impl NativeChatView {
 /// What a Reply command answers (a question, a work item ask, a whole form or page), `None` for a
 /// quoted selection's Reply.
 pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
+    // Broadcast mode masks the reply's words where they are drawn; what is sent, and the pill put
+    // in the chat box, is the real text the mask left beside each field (`real<Field>`).
+    let real = crate::app::screenshot_mode::with_real_twins(&command["question"]);
+    let command = &serde_json::json!({ "question": real });
     // A work item with no open question has no tag: its words go to the item ("W7: words").
     let item = command["question"]["item"].as_str().unwrap_or_default();
     let questions = command["question"]["questions"]
@@ -1190,7 +1260,10 @@ impl ReplyPopover {
     ) -> Self {
         let placeholder = match &question {
             Some(question) if !question.name.is_empty() => {
-                format!("Reply about {}…", question.name)
+                format!(
+                    "Reply about {}…",
+                    crate::app::screenshot_mode::masked_string(question.name.clone())
+                )
             }
             Some(_) => "Your answer…".to_string(),
             None => "Reply…".to_string(),
@@ -1298,6 +1371,7 @@ impl ReplyPopover {
             picking: false,
             references: Vec::new(),
             reference_draft: None,
+            reference_mask: None,
             mention_menu: None,
             last_mention_query: None,
             mentions_dirty: false,
@@ -1668,7 +1742,9 @@ impl ReplyPopover {
                 .text_size(px(11.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
-                .child(text.to_uppercase())
+                .child(crate::app::screenshot_mode::masked_string(
+                    text.to_uppercase(),
+                ))
         };
         let mut list = div()
             .id("reply-mention-list")
@@ -1696,7 +1772,7 @@ impl ReplyPopover {
                     .items_center()
                     .text_size(px(12.0 * s))
                     .text_color(p.muted)
-                    .child(status.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(status.clone())),
             );
         }
         for (index, row) in menu.rows.iter().enumerate() {
@@ -1776,7 +1852,7 @@ impl ReplyPopover {
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(12.5 * s))
                         .text_color(p.foreground)
-                        .child(label),
+                        .child(crate::app::screenshot_mode::masked_string(label)),
                 )
                 .child(
                     div()
@@ -1789,7 +1865,7 @@ impl ReplyPopover {
                         } else {
                             p.muted
                         })
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
                 .when_some(computer_mark, |el, (icon, name)| {
                     el.child(
@@ -1798,7 +1874,7 @@ impl ReplyPopover {
                             .flex_shrink_0()
                             .when_some(name, |mark, name| {
                                 mark.aria_label(name.clone()).tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                    crate::app::screenshot_mode::tooltip(name.clone())
                                         .build(window, cx)
                                 })
                             })
@@ -1858,11 +1934,13 @@ impl ReplyPopover {
     /// The field's picture pills, drawn as the chat box draws them.
     fn sync_references(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        if self.reference_draft.as_deref() == Some(text.as_str()) {
+        let mask = super::composer_references::mask_key();
+        if self.reference_draft.as_deref() == Some(text.as_str()) && self.reference_mask == mask {
             return;
         }
         self.references = super::composer_references::parse_draft(&text);
         self.reference_draft = Some(text);
+        self.reference_mask = mask;
         let replacements =
             super::composer_references::replacements(&self.references, &self.appearance, 13.0);
         self.input.update(cx, |input, cx| {
@@ -1946,7 +2024,7 @@ impl ReplyPopover {
             .when(live, |button| button.bg(hover))
             .hover(move |button| button.bg(hover))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -2087,11 +2165,13 @@ impl Render for ReplyPopover {
                         .px(px(4.0 * s))
                         .truncate()
                         .text_color(error_color)
-                        .child(self.error.clone())
+                        .child(crate::app::screenshot_mode::masked_string(
+                            self.error.clone(),
+                        ))
                         .tooltip({
                             let error = self.error.clone();
                             move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(error.clone())
+                                crate::app::screenshot_mode::tooltip(error.clone())
                                     .build(window, cx)
                             }
                         }),
@@ -2139,7 +2219,7 @@ impl Render for ReplyPopover {
                             .text_size(px(12.0 * s))
                             .when_some(status, |line, (status, error)| {
                                 line.text_color(if error { error_color } else { p.muted })
-                                    .child(status)
+                                    .child(crate::app::screenshot_mode::masked_string(status))
                             }),
                     )
                     .child(self.action_button(

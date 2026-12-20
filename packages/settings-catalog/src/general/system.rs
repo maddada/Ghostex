@@ -111,6 +111,16 @@ pub(crate) fn power() -> Section {
         "Power",
         vec![
             row(
+                "keepAwakeAlways",
+                "Always keep this computer awake",
+                "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+            ),
+            row(
+                "keepAwakeScreenUnlocked",
+                "Keep the screen from locking",
+                "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
+            ),
+            row(
                 "keepAwakeWhileWorkingSessions",
                 "Keep awake for working sessions",
                 "Keep the computer awake while sessions are working and for 20 minutes after.",

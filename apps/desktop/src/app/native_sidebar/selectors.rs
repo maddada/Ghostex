@@ -279,7 +279,16 @@ impl GhostexGpuiApp {
                     .child(titlebar_svg_icon("titlebar/dots.svg", 16.0 * scale, appearance.chrome_icon))
                     .on_click(cx.listener(move |_, event: &gpui::ClickEvent, window, cx| {
                         // CDXC:Spaces 2026-09-20 DECISION: User: the More menu lists the overflowing Spaces first and puts New Space last, under a separator.
-                        let mut items: Vec<_> = hidden.iter().map(|space| json!({"label": space.name, "icon": space.icon, "iconColor": crate::app::window::space_editor_modal::space_display_color(&space.color, light), "checked": space.selected, "current": space.selected, "command": {"type": "selectSpace", "spaceId": space.id}})).collect();
+                        let mut items: Vec<_> = hidden.iter().map(|space| {
+                            let mut item = json!({"label": space.name, "icon": space.icon, "iconColor": crate::app::window::space_editor_modal::space_display_color(&space.color, light), "checked": space.selected, "current": space.selected, "command": {"type": "selectSpace", "spaceId": space.id}});
+                            // CDXC:Spaces 2026-12-14 DECISION: User: "I have logos for all of my spaces here but they are not seen in the dropdown. Create a PR to replace these default space icons in the dropdown as well, not only the sidebar." A Space with an uploaded logo shows it in place of its icon on its More row, from the same data URL and decoder its tile uses (`space_tile_mark`, space_drag.rs), with the tile's rounded corners; a Space without one keeps its icon in its colour.
+                            if let Some(logo) = space.logo.as_deref().filter(|logo| super::images::sidebar_image(logo).is_some()) {
+                                item["imageDataUrl"] = json!(logo);
+                                item["imageRounded"] = json!(true);
+                                if let Some(item) = item.as_object_mut() { item.remove("icon"); }
+                            }
+                            item
+                        }).collect();
                         if !items.is_empty() { items.push(json!({"separator": true})); }
                         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
                         Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), None, Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);

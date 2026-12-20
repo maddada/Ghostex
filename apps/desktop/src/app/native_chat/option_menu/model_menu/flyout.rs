@@ -1,7 +1,6 @@
 use super::super::window::ChatOptionMenuPanel;
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, LIST_HEIGHT, Palette, ROW_GAP,
-    TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, Palette, ROW_GAP, TRAIT_ROW_HEIGHT,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -95,22 +94,11 @@ impl ChatOptionMenuPanel {
         }
         state.flyout = Some(index);
         state.active = state.footer_start() + index;
-        let error = if state.view["error"].is_string() {
-            ERROR_HEIGHT
-        } else {
-            0.0
-        };
         let scale = self.menu.read(cx).appearance.scale;
-        let line = index / button_lines(state.traits().len()).1.max(1);
-        // Beside the card rather than over it, level with the button's line.
         let mut anchor = window.bounds();
-        anchor.origin.y += px((1.0
-            + BAR_HEIGHT
-            + error
-            + LIST_HEIGHT
-            + 5.0
-            + line as f32 * (TRAIT_ROW_HEIGHT + BUTTON_GAP))
-            * scale);
+        if let Some(top) = state.button_tops.borrow().get(index) {
+            anchor.origin.y += *top;
+        }
         anchor.size.height = px(TRAIT_ROW_HEIGHT * scale);
         self.menu.update(cx, |menu, cx| {
             menu.open_panel(

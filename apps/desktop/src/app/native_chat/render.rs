@@ -293,6 +293,7 @@ impl Render for NativeChatView {
         super::tray_hotkeys::register(cx);
         super::search::register(cx);
         super::zoom::register(cx);
+        super::composer_references::nudge_chats_on_mask_change();
         let first_render = self.last_render.is_none();
         self.last_render = Some(web_time::Instant::now());
         if first_render || window.view_was_notified(cx.entity_id()) {

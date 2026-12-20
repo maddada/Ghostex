@@ -1,6 +1,7 @@
 //! Coordinators: one agent session the user talks to, which starts, briefs and supervises thread
 //! sessions and reports back. The supervisor's clock is `server/coordinator_runtime.rs`.
 
+mod active_pipeline;
 mod ask_guard;
 mod auto_sleep;
 mod board;
@@ -8,8 +9,10 @@ mod brief;
 mod brief_import;
 mod close;
 mod coming_pages;
+mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
+mod copy_from;
 mod create;
 mod customize;
 mod delivery;
@@ -19,6 +22,7 @@ mod drift;
 mod earlier_turns;
 mod endpoint;
 mod guide_changes;
+mod handoff;
 mod held_reports;
 mod idle_compaction;
 mod idle_progress;
@@ -50,20 +54,25 @@ mod reopen;
 mod report_page;
 mod restore;
 mod role;
+mod role_addresses;
 mod seen_threads;
+mod session_cache;
 mod session_work;
 mod settings;
 mod setup;
 mod setup_lineup;
 mod setup_options;
+mod skill_to_thread;
 mod sleep_threads;
 mod smoke_sessions;
 mod stale_report;
 mod stall;
+pub(crate) mod standing_rules;
 mod state;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;
+pub(crate) mod task_wait;
 mod thread_messages;
 mod thread_reads;
 mod thread_rules;
@@ -80,13 +89,18 @@ mod versions;
 mod work;
 mod work_requests;
 
+pub use active_pipeline::*;
 pub use ask_guard::*;
 pub use auto_sleep::*;
 pub use board::*;
 pub use brief::*;
 pub use close::*;
 pub use coming_pages::*;
+pub use compaction_policy::*;
 pub(crate) use completion_gate::*;
+pub use copy_from::{
+    handle_copy_coordinator_settings, CopyOutcome, COPY_COORDINATOR_SETTINGS_ENDPOINT,
+};
 pub use create::*;
 pub use customize::*;
 pub use delivery::*;
@@ -95,6 +109,12 @@ pub(crate) use done_guard::*;
 pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
+pub(crate) use handoff::handle_role_handoff_http;
+pub use handoff::{
+    find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
+    record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
+    TransferReceipt, ROLE_HANDOFF_ENDPOINT,
+};
 pub use held_reports::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;
@@ -111,7 +131,9 @@ pub use main_coordinator::*;
 pub use panel::*;
 pub use playbook::*;
 pub use presentation::*;
-pub(crate) use progress_row::set_thread_progress_line;
+pub(crate) use progress_row::{
+    note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
+};
 pub use project_checks::*;
 pub use promote::*;
 pub(crate) use question_ping::*;
@@ -128,7 +150,16 @@ pub use rename::*;
 pub use reopen::*;
 pub use restore::*;
 pub use role::*;
+pub(crate) use role_addresses::handle_role_addresses_http;
+pub use role_addresses::{
+    carry_role_addresses_on_restore, is_role_address_ref, is_session_retired_owner,
+    is_verified_successor_of, list_role_addresses, read_role_by_id, read_role_by_scope_slug,
+    repoint_roles_for_handoff, resolve_role_query, resolve_verified_successor,
+    roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
+    RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
+};
 pub(crate) use seen_threads::*;
+pub use session_cache::*;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,
@@ -137,10 +168,12 @@ pub use session_work::{
 pub use settings::*;
 pub use setup::*;
 pub use setup_options::*;
+pub(crate) use skill_to_thread::*;
 pub use sleep_threads::*;
 pub use smoke_sessions::*;
 pub use stale_report::*;
 pub use stall::*;
+pub use standing_rules::*;
 pub use state::*;
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;

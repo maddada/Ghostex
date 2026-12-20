@@ -267,6 +267,7 @@ pub const BACKGROUND_KEYS: &[&str] = &[
     "windowArtLight",
     "windowArtDim",
     "windowArtBlur",
+    "windowArtStyle",
     "windowGlass",
     "windowGlassSource",
     "windowGlassLiveStyleDark",
@@ -402,6 +403,10 @@ struct Theme {
     live: Option<(String, String, String)>,
     /// The art dimming and blur it shows its artwork with.
     art_look: Option<(String, String)>,
+    /// How Art draws its artwork (`windowArtStyle`): the one it names, Picture when it names none.
+    ///
+    /// CDXC:Theming 2026-12-14 WHY: Orchid Dusk draws its artwork in Dither (CDXC:Theming 2026-12-14 in theme_gallery.rs), so every theme's Art sets the style, or a Dither left behind by Orchid Dusk would draw the next theme's artwork in dots.
+    art_style: String,
     /// Its glass tints (sidebar, work area) for Live and Transparent; the shipped ones when it
     /// names none.
     tints: [String; 2],
@@ -456,6 +461,7 @@ impl Theme {
                 });
                 changes.set("windowArtDim", &dim);
                 changes.set("windowArtBlur", &blur);
+                changes.set("windowArtStyle", &self.art_style);
                 if self.kind == "default" {
                     self.set_tints(&mut changes);
                 } else {
@@ -614,6 +620,7 @@ fn gallery_theme(look: &J) -> Theme {
                 all.get("windowArtBlur").unwrap_or("0").to_string(),
             )
         }),
+        art_style: all.get("windowArtStyle").unwrap_or("picture").to_string(),
         tints: tint_keys.map(|key| {
             all.get(key)
                 .map(str::to_string)
@@ -677,6 +684,7 @@ fn default_theme(platform: Platform) -> Theme {
             shipped("windowGlassLiveBrightness"),
         )),
         art_look: has_default_art.then(|| (shipped("windowArtDim"), shipped("windowArtBlur"))),
+        art_style: shipped("windowArtStyle"),
         tints: TINT_KEYS_DARK.map(|key| shipped(key)),
         art,
         changes,

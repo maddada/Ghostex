@@ -380,39 +380,12 @@ async fn poll(
                 channel_key.1.clone(),
                 agent_for_reconcile.clone(),
             );
-            // Reset any 5s retry backoff on a model/option pick queued while this Native host was
-            // still starting so it applies right away now that the channel is live.
-            let wake_state = state.clone();
-            let wake_project = channel_key.0.clone();
-            let wake_session = channel_key.1.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::session_chat_model_selection::wake_for_session(
-                    &wake_state,
-                    &wake_project,
-                    &wake_session,
-                );
-            })
-            .await;
         }
         // Kick the chat queue right away so messages or thread reports queued while this session
         // was switching to Native drain as soon as the host channel comes online.
         crate::session_chat_queue_runtime::kick_session_chat_queue();
         read_persisted_acp_approval_level(state, &channel_key.0, &channel_key.1).await
     } else {
-        if newly_registered {
-            let wake_state = state.clone();
-            let wake_project = channel_key.0.clone();
-            let wake_session = channel_key.1.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::session_chat_model_selection::wake_for_session(
-                    &wake_state,
-                    &wake_project,
-                    &wake_session,
-                );
-            })
-            .await;
-            crate::session_chat_queue_runtime::kick_session_chat_queue();
-        }
         None
     };
 
@@ -582,7 +555,21 @@ fn startup_error(
         .get("isAuth")
         .and_then(Value::as_bool)
         .unwrap_or_else(|| crate::acp::startup_error::looks_like_auth_error(&message));
+    // Before the record, which an account switch waiting on this start reads and fails on.
+    let refused_at = chrono::Utc::now().timestamp_millis();
     crate::acp::startup_error::record(&project_id, &session_id, &family, &message, is_auth);
+    if is_auth {
+        let (mark_state, project, session) =
+            (state.clone(), project_id.clone(), session_id.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::start_refused(
+                &mark_state,
+                &project,
+                &session,
+                refused_at,
+            );
+        });
+    }
     if let Ok(mut cache) = state.session_chat_option_cache.lock() {
         cache.remove(&crate::server::session_observer_key(
             &project_id,
@@ -609,8 +596,29 @@ fn startup_error(
     Ok(json!({ "recorded": true }))
 }
 
-/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError` and
-/// `rateLimits`.
+/// A Native host's report that its agent refused to start because it is updating itself, sent
+/// on every retry while it waits (acp/agent_updating.rs). Replaces any failed start on record, so
+/// the queued message waits as "updating" instead of "couldn't start".
+fn agent_updating(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = channel_key(params)?;
+    let family = read_string(params, "family").unwrap_or_default();
+    crate::acp::startup_error::clear_failed_start(&project_id, &session_id);
+    if crate::acp::agent_updating::note(&project_id, &session_id, &family) {
+        log(
+            LogLevel::Info,
+            "piChatChannel.agentUpdating",
+            json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+                "family": family,
+            }),
+        );
+    }
+    Ok(json!({ "recorded": true }))
+}
+
+/// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError`,
+/// `agentUpdating` and `rateLimits`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -622,6 +630,7 @@ pub(crate) async fn dispatch(
         Some("trust") => trust(state, params),
         Some("readGrants") => read_grants(state, params),
         Some("startupError") => startup_error(state, params),
+        Some("agentUpdating") => agent_updating(params),
         Some("rateLimits") => {
             let (project_id, session_id) = channel_key(params)?;
             Ok(crate::accounts::live_usage::record(
@@ -632,7 +641,7 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError or rateLimits.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating or rateLimits.",
         )),
     }
 }

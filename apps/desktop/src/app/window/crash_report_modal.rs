@@ -249,7 +249,7 @@ impl GpuiCrashReportModalWindow {
                     .text_size(px(11.5))
                     .line_height(px(16.5))
                     .whitespace_normal()
-                    .child(text),
+                    .child(crate::app::screenshot_mode::masked_string(text)),
             );
             if let Some(removed) = &self.report.removed {
                 panel = panel.child(
@@ -294,7 +294,9 @@ impl GpuiCrashReportModalWindow {
                         .py(px(9.0))
                         .text_size(px(13.0))
                         .line_height(px(18.0))
-                        .child(self.config.summary.clone())
+                        .child(crate::app::screenshot_mode::masked_string(
+                            self.config.summary.clone(),
+                        ))
                         .into_any_element(),
                     self.whats_sent(cx),
                     modal_text_input(&p, &self.note_input, self.busy, window, cx),

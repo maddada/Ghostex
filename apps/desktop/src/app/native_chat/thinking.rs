@@ -53,6 +53,7 @@ impl NativeChatView {
         &self,
         id: &str,
         body: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
@@ -66,7 +67,8 @@ impl NativeChatView {
         let motion = capped
             .then(|| self.disclosure_frame(&key, expanded, cx))
             .flatten();
-        let prose = self.rich_markdown_projected(format!("body:{id}"), body, references, &lane, cx);
+        let prose =
+            self.rich_markdown_projected(format!("body:{id}"), body, real, references, &lane, cx);
         let text_body = match motion {
             // "Show more" and "Show less" ease between the capped height and the full one.
             Some(frame) => self.capped_body_motion(
@@ -150,15 +152,22 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(if expanded { "Show less" } else { "Show more" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&key, !expanded);
-                if expanded {
-                    this.expanded.remove(&key);
-                } else {
-                    this.expanded.insert(key.clone());
-                }
-                cx.notify();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.anchor_disclosure_toggle(
+                        &key,
+                        !expanded,
+                        row.map(super::disclosure_anchor::DisclosureScope::Row),
+                    );
+                    if expanded {
+                        this.expanded.remove(&key);
+                    } else {
+                        this.expanded.insert(key.clone());
+                    }
+                    cx.notify();
+                })
+            })
             .into_any_element()
     }
 }

@@ -147,6 +147,7 @@ impl NativeChatView {
                     self.side_answer_body(
                         format!("ready-to-code-plan:{key}"),
                         text(plan, "markdown"),
+                        plan["realMarkdown"].as_str(),
                         &plan["references"],
                         Some(window.viewport_size().height.as_f32() * 0.55),
                         p,
@@ -202,6 +203,7 @@ impl NativeChatView {
             body.push(self.side_answer_body(
                 format!("ready-to-code-plan:{key}"),
                 text(plan, "markdown"),
+                plan["realMarkdown"].as_str(),
                 &plan["references"],
                 Some(window.viewport_size().height.as_f32() * 0.55),
                 p,
@@ -391,12 +393,17 @@ impl NativeChatView {
         // The sign-in page of a chat whose agent is signing in on this computer, and the box for
         // the code that page ends on (gx-chat-core questions/sign_in.rs).
         // Only a web page opens from here.
+        // Broadcast mode draws the link masked and opens and copies its real twin.
         let sign_in_link = text(notice, "signInLink");
+        let real_sign_in_link = crate::app::screenshot_mode::real_piece(
+            &sign_in_link,
+            notice["realSignInLink"].as_str(),
+        );
         if notice["signInAutoOpen"] == true {
-            self.open_sign_in_page_once(&sign_in_link, window, cx);
+            self.open_sign_in_page_once(&real_sign_in_link, window, cx);
         }
-        if !collapsed && sign_in_link.starts_with("https://") {
-            body.push(self.sign_in_link_row(sign_in_link, p, cx));
+        if !collapsed && real_sign_in_link.starts_with("https://") {
+            body.push(self.sign_in_link_row(sign_in_link, real_sign_in_link, p, cx));
         }
         if !collapsed && notice["signInCode"].is_object() {
             body.push(self.sign_in_code_row(&notice["signInCode"], p, window, cx));
@@ -1018,7 +1025,7 @@ impl NativeChatView {
                         None,
                         Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                         move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         },
                     ),
             );
@@ -1037,6 +1044,10 @@ impl NativeChatView {
 /// nor a dialog, so it got the generic Dismiss too, which hid its terminal guidance while OMP still
 /// waited for the answer.
 fn notice_offers_dismiss(notice: &Value, snapshot: &Value) -> bool {
+    // A card whose own Not now closes it (gxserver's `ownsDismiss`) gets no second close button.
+    if notice["ownsDismiss"] == true && !snapshot["noticeError"].is_string() {
+        return false;
+    }
     if ghostex_gx_chat_core::questions::model::is_omp_tool_approval(
         &text(notice, "kind"),
         &text(notice, "title"),
@@ -1104,11 +1115,12 @@ impl NativeChatView {
     fn sign_in_link_row(
         &self,
         url: String,
+        real_url: String,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open_url = url.clone();
-        let copy_url = url.clone();
+        let open_url = real_url.clone();
+        let copy_url = real_url;
         div()
             .id("notice-sign-in-link")
             .flex()

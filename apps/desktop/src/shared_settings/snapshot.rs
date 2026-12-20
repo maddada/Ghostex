@@ -133,6 +133,10 @@ impl SharedSidebarSettingsSnapshot {
         GPUI Keep Awake automation consumes the advanced shared Settings fields with the same strict boolean defaults and battery-threshold clamp as `ghostex-settings.ts`. Keep the parsed snapshot narrow and runtime-owned: renderer payloads do not supply commands, paths, shell text, probe output, or persisted Keep Awake state.
         */
         SharedKeepAwakeTitlebarSettings {
+            always: strict_bool_field(&self.object, "keepAwakeAlways")
+                .unwrap_or(DEFAULT_KEEP_AWAKE_ALWAYS),
+            screen_unlocked: strict_bool_field(&self.object, "keepAwakeScreenUnlocked")
+                .unwrap_or(DEFAULT_KEEP_AWAKE_SCREEN_UNLOCKED),
             hide_titlebar_control: strict_bool_field(&self.object, "hideKeepAwakeTitlebarControl")
                 .unwrap_or(DEFAULT_HIDE_KEEP_AWAKE_TITLEBAR_CONTROL),
             activate_on_external_display: strict_bool_field(
@@ -229,6 +233,14 @@ impl SharedSidebarSettingsSnapshot {
         ghostex_settings_catalog::built_in_extensions::enabled(
             &self.object,
             ghostex_settings_catalog::built_in_extensions::CODEX_WEB,
+        )
+    }
+
+    /// Whether the Hermes Web built-in extension is on.
+    pub fn hermes_web_enabled(&self) -> bool {
+        ghostex_settings_catalog::built_in_extensions::enabled(
+            &self.object,
+            ghostex_settings_catalog::built_in_extensions::HERMES_WEB,
         )
     }
 

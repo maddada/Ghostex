@@ -240,21 +240,36 @@ fn process_age(pid: i64) -> Option<std::time::Duration> {
 /// whenever the shell shows its prompt. It is left out by that id on every platform, on purpose:
 /// an empty list is "only the session's shell is in front".
 #[cfg(unix)]
-fn foreground_commands(zmx_name: &str) -> Option<Vec<(i64, String)>> {
-    let zmx = require_zmx().ok()?;
-    let result = run_zmx_probe_script(
-        super::provider::build_zmx_process_snapshot_command(&zmx.executable_path),
-        ZmxCommandOptions {
-            stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
-            ..ZmxCommandOptions::default()
-        },
-    )
-    .ok()?;
-    if result.exit_code != 0 {
-        return None;
+fn probe_unix_session_root_pid(zmx_name: &str) -> Option<i64> {
+    match super::unix_client::probe_session_info(zmx_name) {
+        super::unix_client::SocketProbeOutcome::Alive(pid) => (pid > 0).then_some(pid),
+        super::unix_client::SocketProbeOutcome::Missing
+        | super::unix_client::SocketProbeOutcome::TimedOut
+        | super::unix_client::SocketProbeOutcome::Unresponsive => None,
+        super::unix_client::SocketProbeOutcome::ProtocolMismatch => {
+            let zmx = require_zmx().ok()?;
+            let result = run_zmx_probe_script(
+                super::provider::build_zmx_process_snapshot_command(&zmx.executable_path),
+                ZmxCommandOptions {
+                    stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
+                    ..ZmxCommandOptions::default()
+                },
+            )
+            .ok()?;
+            if result.exit_code != 0 {
+                return None;
+            }
+            let names = [zmx_name.to_string()];
+            super::provider::parse_zmx_root_pids(&result.stdout, &names)
+                .get(zmx_name)
+                .copied()
+        }
     }
-    let names = [zmx_name.to_string()];
-    let shell = *super::provider::parse_zmx_root_pids(&result.stdout, &names).get(zmx_name)?;
+}
+
+#[cfg(unix)]
+fn foreground_commands(zmx_name: &str) -> Option<Vec<(i64, String)>> {
+    let shell = probe_unix_session_root_pid(zmx_name)?;
     #[cfg(target_os = "macos")]
     {
         let rows = super::process_table_macos::process_tree_rows(&[shell]);

@@ -88,10 +88,13 @@ pub fn resolve_session_chat_transcript_path(
         );
     }
     if let Some(expanded) = supplied_path {
-        if agent == SessionChatTranscriptAgent::Codex && !expanded.is_file() {
-            if let Some(readable) = crate::codex_rollout_archive::readable_rollout(&expanded) {
-                return Some(readable);
-            }
+        if agent == SessionChatTranscriptAgent::Codex {
+            let id = agent_session_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .or_else(|| crate::agent_transcripts::codex_lookup::saved_identity(&expanded))?;
+            return crate::agent_transcripts::codex_lookup::from_saved_path(&id, &expanded);
         }
         // CDXC:AgentScreenDetection 2026-09-15 WHY:
         // Claude's startup hook names its future transcript before the first prompt creates it. Searching every account's history for that same id on each screen probe delayed the model pills even after the terminal was ready.
@@ -124,7 +127,7 @@ pub fn resolve_session_chat_transcript_path(
         }
         SessionChatTranscriptAgent::Claude => find_claude_chat_transcript(session_id),
         SessionChatTranscriptAgent::Codex => {
-            crate::agent_transcripts::find_codex_transcript(session_id)
+            crate::agent_transcripts::codex_lookup::in_current_home(session_id)
         }
         SessionChatTranscriptAgent::Cursor => {
             crate::session_chat_cursor_mirror::resolve_cursor_chat_transcript_path(
@@ -275,9 +278,12 @@ fn find_claude_chat_transcript(session_id: &str) -> Option<PathBuf> {
 
 const CLAUDE_EMBEDDED_ID_SCAN_FILE_LIMIT: usize = 50;
 pub(crate) const CLAUDE_EMBEDDED_ID_SCAN_HEAD_BYTES: u64 = 256 * 1024;
+/// When `roots_stamp` (directory mtimes of `~/.claude/projects` and all project subfolders) is
+/// unchanged, no new transcript file was created, so negative lookups stay valid much longer while
+/// invalidating immediately the moment a new file appears in any project directory.
 const CLAUDE_EMBEDDED_ID_NEGATIVE_CACHE_TTL: std::time::Duration =
-    std::time::Duration::from_secs(5);
-const CLAUDE_EMBEDDED_ID_CACHE_MAX_ENTRIES: usize = 512;
+    std::time::Duration::from_secs(120);
+const CLAUDE_EMBEDDED_ID_CACHE_MAX_ENTRIES: usize = 1024;
 
 struct CachedEmbeddedLookup {
     checked_at: std::time::Instant,
@@ -327,6 +333,17 @@ fn claude_project_roots_stamp(roots: &[PathBuf]) -> u64 {
 }
 
 fn find_claude_transcript_by_embedded_session_id(session_id: &str) -> Option<PathBuf> {
+    // Check positive hits before walking all project roots for `roots_stamp`: an existing file on
+    // disk costs one `stat()` instead of enumerating ~1,000 project subdirectories.
+    if !cfg!(test) {
+        if let Ok(cache) = claude_embedded_lookup_cache().lock() {
+            if let Some(entry) = cache.get(session_id) {
+                if let Some(path) = entry.path.as_ref().filter(|path| path.is_file()) {
+                    return Some(path.clone());
+                }
+            }
+        }
+    }
     let roots = crate::agent_transcripts::claude_project_roots();
     let roots_stamp = claude_project_roots_stamp(&roots);
     if !cfg!(test) {

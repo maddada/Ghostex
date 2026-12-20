@@ -155,17 +155,22 @@ impl NativeAutomateView {
                                 p.foreground.opacity(0.7)
                             })
                             .line_clamp(3)
-                            .child(reminder.message.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                reminder.message.clone(),
+                            )),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(status_color)
                             .truncate()
-                            .child(match reminder.tag.trim() {
-                                "" => reminder_status_line(reminder),
-                                tag => format!("{tag} · {}", reminder_status_line(reminder)),
-                            }),
+                            // "Set by <session title>" and a failure's error (CDXC:ScreenshotMode).
+                            .child(crate::app::screenshot_mode::masked_string(
+                                match reminder.tag.trim() {
+                                    "" => reminder_status_line(reminder),
+                                    tag => format!("{tag} · {}", reminder_status_line(reminder)),
+                                },
+                            )),
                     ),
             )
             .children(cancel)

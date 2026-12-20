@@ -8,16 +8,39 @@
 
 use super::disclosure_motion::Reveal;
 use super::disclosure_reveal::{ToggleScroll, reveal_distance, toggle_scroll};
+use super::row_details::RowRef;
 use super::state::NativeChatView;
 use gpui::{FollowMode, Window, px};
+use std::ops::Range;
 
 /// The header row's height, unscaled, kept in view above an opened body when it is revealed.
 const HEADER_ROOM: f32 = 28.0;
 
+/// Which list rows a disclosure toggle affects, captured when the row is drawn so toggling a
+/// single fold or quiet stretch remeasures only those rows instead of the whole transcript.
+#[derive(Clone)]
+pub(super) enum DisclosureScope {
+    Row(RowRef),
+    MainRange(Range<usize>),
+}
+
 impl NativeChatView {
+    /// The transcript row currently being drawn, captured by disclosure click handlers so toggles
+    /// remeasure only their own row.
+    pub(super) fn current_disclosure_row(&self) -> Option<RowRef> {
+        self.detail_rows.borrow().current_row()
+    }
+
     /// Every transcript disclosure calls this when the reader toggles it, before the open state
-    /// flips. `key` is the disclosure's key, `opening` what the press does.
-    pub(super) fn anchor_disclosure_toggle(&mut self, key: &str, opening: bool) {
+    /// flips. `key` is the disclosure's key, `opening` what the press does, and `scope` the
+    /// toggled row or quiet-stretch range (falling back to `last_measured_range()` when absent or
+    /// invalidated by a splice).
+    pub(super) fn anchor_disclosure_toggle(
+        &mut self,
+        key: &str,
+        opening: bool,
+        scope: Option<DisclosureScope>,
+    ) {
         let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
         // A focused field or a clicked answer holds the list, and a subagent's transcript is
         // another list than the one this scrolls.
@@ -65,8 +88,46 @@ impl NativeChatView {
         }
         motions.awaiting = Some((key.to_string(), web_time::Instant::now()));
         drop(motions);
-        let count = self.list.item_count();
-        self.list.remeasure_items(0..count);
+        // A Quiet View stretch can span several rows (or shift across a splice), so always resolve
+        // its current span from the active snapshot when `key` names one.
+        let scope = self
+            .quiet_stretch_span(key)
+            .map(DisclosureScope::MainRange)
+            .or(scope);
+        match scope {
+            Some(DisclosureScope::MainRange(span)) => {
+                let count = self.list.item_count();
+                let clamped = span.start.min(count)..span.end.min(count);
+                if !clamped.is_empty() {
+                    self.list.remeasure_items(clamped);
+                }
+            }
+            Some(DisclosureScope::Row(row)) => {
+                let list = if row.main {
+                    &self.list
+                } else {
+                    &self.subagent_list
+                };
+                let count = list.item_count();
+                let span = if row.count == count && row.index < count {
+                    row.index..row.index + 1
+                } else {
+                    let held = list.last_measured_range();
+                    held.start.min(count)..held.end.min(count)
+                };
+                if !span.is_empty() {
+                    list.remeasure_items(span);
+                }
+            }
+            None => {
+                let count = self.list.item_count();
+                let held = self.list.last_measured_range();
+                let span = held.start.min(count)..held.end.min(count);
+                if !span.is_empty() {
+                    self.list.remeasure_items(span);
+                }
+            }
+        }
     }
 
     /// Before the list lays out: scroll the end of a disclosure opened by a reader who had

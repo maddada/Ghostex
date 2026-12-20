@@ -16,6 +16,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ghostex-gx-chat-json = { path = "../gx-chat-json" }
+# CDXC:ScreenshotMode 2026-12-16 WHY: the phone masks its own screens (its chat box, account rows, computers, pairing, Find) with Broadcast mode's one detector (`gx_screen_mask`, src/screen_mask.rs), so the phone and the computer hide the same things.
+ghostex-gx-chat-core = { path = "../gx-chat-core" }
 # CDXC:CloudBoxes 2026-11-02 WHY: the phone starts, wakes, stops and deletes Cloud Boxes with the computer off on the same provider rules gxserver runs (`gx_cloud_call`).
 ghostex-gx-cloud = { path = "../gx-cloud" }
 # CDXC:ProjectBoard 2026-11-13 WHY: the phone's Beads screen arranges beads with the desktop's Tree rules (`beads_view::json_api::tree`).

@@ -134,21 +134,6 @@ impl SessionChatOptionDetector {
         detected
     }
 
-    /// Whether the option cache currently holds a reading for `(project_id, session_id)` that has
-    /// not been invalidated by a draft agent switch.
-    pub(crate) fn has_entry(&self, project_id: &str, session_id: &str) -> bool {
-        let key = session_observer_key(project_id, session_id);
-        self.cache.lock().ok().is_some_and(|cache| {
-            cache.get(&key).is_some_and(|entry| {
-                !crate::agents::screen_reading_predates_agent_switch(
-                    project_id,
-                    session_id,
-                    entry.fetched_at,
-                )
-            })
-        })
-    }
-
     /// BLOCKING: refreshes through the TTL (`force` bypasses it).
     pub(crate) fn detect_blocking(
         &self,
@@ -166,7 +151,7 @@ impl SessionChatOptionDetector {
         if crate::session_chat_options::session_chat_option_agent(agent).is_none()
             && !crate::session_chat_composer::has_session_chat_composer_signature(agent)
             && !crate::acp::family_options::is_acp_option_agent(agent)
-            && crate::acp::channel::live(project_id, session_id, "state").is_none()
+            && crate::acp::channel::channel_state(project_id, session_id).is_none()
         {
             return crate::session_chat_options::SessionChatTerminalDetection::default();
         }

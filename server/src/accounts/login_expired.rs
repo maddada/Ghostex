@@ -359,6 +359,88 @@ fn mark(
     Ok(true)
 }
 
+/// A Native session's agent refused to start because its login no longer works: its account is
+/// marked Needs sign-in. BLOCKING.
+///
+/// CDXC:AgentProviders 2026-12-17 WHY:
+/// GitHub #1772: the checks above read a login error from a transcript, and an agent that never started wrote none, so an account kept reading "ready" while every thread on it failed to start for three hours. The failed start itself is the evidence. One launched before the account's last sign-in says nothing about the new login.
+pub(crate) fn start_refused(state: &AppState, project_id: &str, session_id: &str, refused_at: i64) {
+    let launched = refused_at
+        - crate::acp::startup_error::launched_ago(project_id, session_id)
+            .map_or(0, |ago| ago.as_millis() as i64);
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = DomainRepository::new(&db, &state.metadata.server_id);
+    let Ok(Some(session)) = repo.get_session(project_id, session_id) else {
+        return;
+    };
+    let Some(id) = refused_account(&session, refused_at) else {
+        return;
+    };
+    let _gate = state.accounts.mutation_gate();
+    let Ok(registry) = store::read(&db) else {
+        return;
+    };
+    let refused = registry
+        .accounts
+        .iter()
+        .find(|account| account.id == id && supports_login_expired(account.provider))
+        .is_some_and(|account| {
+            millis(account.login_confirmed_at.as_deref())
+                .is_none_or(|confirmed| launched > confirmed)
+        });
+    if refused {
+        let _ = mark(state, &db, id, refused_at, &session, "failedStart");
+    }
+}
+
+/// The account whose agent refused to start at `refused_at`: during an account switch the one the
+/// switch starts, since the session names the account it is leaving until the switch worked.
+fn refused_account(session: &Value, refused_at: i64) -> Option<&str> {
+    let runtime = &session["runtimeSettings"];
+    let switch = &runtime["accountSwitch"];
+    let switching = match switch["phase"].as_str() {
+        Some("switching" | "resuming") => true,
+        // This refusal is what failed it.
+        Some("failed") => millis(switch["updatedAt"].as_str()).is_some_and(|at| at >= refused_at),
+        _ => false,
+    };
+    switching
+        .then(|| switch["toAccountId"].as_str())
+        .flatten()
+        .or_else(|| runtime["accountId"].as_str())
+}
+
+/// Sessions on these accounts that Ghostex gave up restarting because their login had expired
+/// start again by themselves now that it works (session_self_heal.rs).
+fn restart_given_up(state: &AppState, db: &rusqlite::Connection, accounts: &[String]) {
+    let repo = DomainRepository::new(db, &state.metadata.server_id);
+    for key in crate::session_self_heal::gave_up_sessions().into_keys() {
+        let stopped_by_login =
+            crate::acp::startup_error::get(&key.0, &key.1).is_some_and(|error| error.is_auth);
+        let on_account = || {
+            repo.get_session(&key.0, &key.1)
+                .ok()
+                .flatten()
+                .and_then(|session| {
+                    session
+                        .pointer("/runtimeSettings/accountId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .is_some_and(|id| accounts.contains(&id))
+        };
+        if stopped_by_login && on_account() && crate::session_self_heal::forget_give_up(&key) {
+            log(
+                state,
+                "sessionSelfHealResumedAfterSignIn",
+                json!({ "projectId": key.0, "sessionId": key.1 }),
+            );
+        }
+    }
+}
+
 /// The one bell row that says the account needs signing in again, on the session that found out.
 fn announce(
     state: &AppState,
@@ -561,6 +643,24 @@ pub(crate) fn recover(
             "reason": reason, "updatedAt": Utc::now().to_rfc3339()
         })
     };
+    let pname = provider_name(provider);
+    // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
+    if registry
+        .accounts
+        .iter()
+        .find(|a| a.id == current)
+        .is_some_and(SavedAccount::keeps_its_sessions)
+    {
+        super::recovery::save(
+            state,
+            repo,
+            &session,
+            attention(&format!(
+                "{pname} is signed out on this account. It is set to Manual (rigid), so this chat stays on it. Sign in again on the card or switch this chat to another account."
+            )),
+        )?;
+        return Ok(true);
+    }
     let workspace_pool = super::workspace_pool::session_pool(db, project, &session, provider);
     let Some(target) = replacement(
         &registry,
@@ -570,7 +670,6 @@ pub(crate) fn recover(
         &current,
         workspace_pool.as_deref(),
     ) else {
-        let pname = provider_name(provider);
         super::recovery::save(
             state,
             repo,
@@ -645,7 +744,8 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
 }
 
 /// The account in `provider`'s slot `selector` signed in again through Ghostex (setup.rs): it no
-/// longer needs signing in, and the errors its sessions showed before this never mark it again.
+/// longer needs signing in, the errors its sessions showed before this never mark it again, and
+/// the sessions its expired login stopped for good are started again.
 pub(crate) fn signed_in(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -655,16 +755,21 @@ pub(crate) fn signed_in(
     let _gate = state.accounts.mutation_gate();
     let mut registry = store::read(db)?;
     let mut cleared = false;
+    let mut accounts = Vec::new();
     for account in registry
         .accounts
         .iter_mut()
         .filter(|a| a.provider == provider && a.selector == selector)
     {
         cleared |= account.login_expired_at.take().is_some();
-        account.login_confirmed_at = Some(Utc::now().to_rfc3339());
+        accounts.push(account.id.clone());
+        let now = Utc::now().to_rfc3339();
+        account.login_confirmed_at = Some(now.clone());
+        account.signed_in_at = Some(now);
     }
     store::write(db, &registry)?;
     state.accounts.invalidate();
+    restart_given_up(state, db, &accounts);
     if cleared {
         log(
             state,

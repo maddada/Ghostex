@@ -12,10 +12,10 @@ use std::sync::OnceLock;
 /// One agent of the roster (`SidebarAgentButton`, or a gxserver `agentRoster` entry that also
 /// carries agents that are off).
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct AgentButton {
-    pub(super) agent_id: String,
-    pub(super) name: String,
-    pub(super) command: Option<String>,
+pub(in super::super) struct AgentButton {
+    pub(in super::super) agent_id: String,
+    pub(in super::super) name: String,
+    pub(in super::super) command: Option<String>,
     pub(super) icon: Option<String>,
     pub(super) accept_all_mode: Option<String>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
@@ -72,7 +72,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 /// `useSidebarStore((state) => state.hud.agents)`: the agents that are on.
-pub(super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton> {
+pub(in super::super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton> {
     hud.and_then(|hud| hud.get("agents"))
         .and_then(Value::as_array)
         .map(|agents| {
@@ -358,12 +358,12 @@ pub(super) fn inherit_value() -> String {
 }
 
 /// `SESSION_TITLE_GENERATION_AGENT_OPTIONS`.
-pub(super) fn title_generation_options() -> Vec<SettingOption> {
+pub(in super::super) fn title_generation_options() -> Vec<SettingOption> {
     settings_catalog().options(module::SETTINGS, "SESSION_TITLE_GENERATION_AGENT_OPTIONS")
 }
 
 /// `resolveSettingsTitleGenerationCommand`.
-pub(super) fn resolve_title_generation_command(
+pub(in super::super) fn resolve_title_generation_command(
     agent: &str,
     agents: &[AgentButton],
     custom_command: &str,
@@ -444,14 +444,14 @@ fn one_shot_text_job_command(agent: &str, command: &str) -> String {
     output.join(" ")
 }
 
-fn here_doc(command: &str, prompt: &str) -> String {
-    format!("{command} <<'PROMPT'\n{prompt}\nPROMPT")
+fn stdin_pipe(command: &str, prompt: &str) -> String {
+    format!("printf '%s\\n' '{prompt}' | {command}")
 }
 
 /// `getSessionTitleGenerationCommandPreview(agent, { command })`, with the picked `model` and
-/// `effort` in place of the title defaults (empty keeps them), as gxserver's `with_title_pick`
+/// `effort` in place of the background defaults (empty keeps them), as gxserver's `with_title_pick`
 /// (server/src/server/title_generation/title_command.rs) runs them.
-pub(super) fn title_generation_preview(
+pub(in super::super) fn title_generation_preview(
     agent: &str,
     command: Option<&str>,
     model: &str,
@@ -465,7 +465,7 @@ pub(super) fn title_generation_preview(
             value.to_string()
         }
     };
-    // A command that runs agy is refused and titles use Claude (Q5229, CDXC:AgentProviders
+    // A command that runs agy is refused and background jobs use Claude (Q5229, CDXC:AgentProviders
     // 2026-11-27 in packages/gx-core/src/sidebar_actions/generate_title.rs).
     if command.is_some_and(ghostex_gx_core::title_command_runs_agy) {
         return format!(
@@ -481,14 +481,14 @@ pub(super) fn title_generation_preview(
         "SESSION_TITLE_GENERATION_PROMPT_PLACEHOLDER",
     );
     let prompt = if prompt.is_empty() {
-        "<title generation prompt>".to_string()
+        "<prompt>".to_string()
     } else {
         prompt
     };
     match agent {
         // gxserver passes only the features the installed Codex knows (CDXC:AgentProviders
         // 2026-11-20 in server/src/agents/codex_lean.rs); a current Codex knows them all.
-        "codex" => here_doc(
+        "codex" => stdin_pipe(
             &format!(
                 "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m {} -c 'model_reasoning_effort=\"{}\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install",
                 or(model, "gpt-6-luna"),
@@ -496,9 +496,9 @@ pub(super) fn title_generation_preview(
             ),
             &prompt,
         ),
-        "claude" => here_doc(
+        "claude" => stdin_pipe(
             &format!(
-                "{read_only} -p --permission-mode dontAsk --model {} --effort {}",
+                "{read_only} -p --permission-mode dontAsk --model {} --effort {} --no-session-persistence",
                 or(model, "claude-haiku-5-5"),
                 or(effort, "low")
             ),
@@ -518,13 +518,13 @@ pub(super) fn title_generation_preview(
             },
             or(effort, "low")
         ),
-        "empryo" => here_doc(
+        "empryo" => stdin_pipe(
             &format!(
                 "{command} --headless --quiet --no-genome --marionette-mode none --max-steps 1"
             ),
             &prompt,
         ),
-        _ => here_doc(&command, &prompt),
+        _ => stdin_pipe(&command, &prompt),
     }
 }
 

@@ -114,6 +114,18 @@ impl AccountUsagePanel {
     fn render_confirm(&self, credit: &Value, cx: &mut gpui::Context<Self>) -> AnyElement {
         let p = self.palette;
         let note = text(credit, "note");
+        let scope = text(credit, "scope");
+        let (title, body) = if scope.is_empty() {
+            (
+                "Use this reset?".to_string(),
+                "Immediately resets your usage limits. This can't be undone.".to_string(),
+            )
+        } else {
+            (
+                format!("Use this {scope} reset?"),
+                format!("Immediately resets your {scope} limit. This can't be undone."),
+            )
+        };
         v_flex()
             .w_full()
             .gap(px(3.0))
@@ -122,15 +134,8 @@ impl AccountUsagePanel {
             .border_color(p.line)
             .rounded(px(RESOURCE_CARD_RADIUS))
             .bg(p.raised)
-            .child(label("Use this reset?", 12.0, p.ink).font_weight(usage_font_weight(600.0)))
-            .child(
-                label(
-                    "Immediately resets your usage limits. This can't be undone.",
-                    10.5,
-                    p.muted,
-                )
-                .line_height(px(15.0)),
-            )
+            .child(label(title, 12.0, p.ink).font_weight(usage_font_weight(600.0)))
+            .child(label(body, 10.5, p.muted).line_height(px(15.0)))
             .when(!note.is_empty(), |this| {
                 this.child(label(note.to_string(), 10.5, p.muted))
             })
@@ -196,6 +201,17 @@ fn reset_row(p: Palette, index: usize, credit: &Value) -> gpui::Div {
     let expires = timestamp(text(credit, "expiresAt"));
     let now = now();
     let note = text(credit, "note");
+    // "Expires in 2d 4h · Fable" for a reset that only covers Fable; nothing for an all-usage one
+    // (CDXC:AgentProviders 2026-12-15 in server/src/accounts/claude_resets.rs `scope`).
+    let scope = text(credit, "scope");
+    let expires_words = expires
+        .map(|date| format!("Expires in {}", duration(date - now)))
+        .unwrap_or_else(|| "No expiry reported".into());
+    let expires_words = if scope.is_empty() {
+        expires_words
+    } else {
+        format!("{expires_words} · {scope}")
+    };
     h_flex()
         .w_full()
         .min_h(px(44.0))
@@ -227,17 +243,11 @@ fn reset_row(p: Palette, index: usize, credit: &Value) -> gpui::Div {
                 .flex_1()
                 .gap(px(1.0))
                 .child(
-                    label(
-                        expires
-                            .map(|date| format!("Expires in {}", duration(date - now)))
-                            .unwrap_or_else(|| "No expiry reported".into()),
-                        12.0,
-                        p.ink,
-                    )
-                    .font_weight(usage_font_weight(550.0))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis(),
+                    label(expires_words, 12.0, p.ink)
+                        .font_weight(usage_font_weight(550.0))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis(),
                 )
                 .child(label(
                     if expires.is_some() {

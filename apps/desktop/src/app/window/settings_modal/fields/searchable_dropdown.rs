@@ -344,6 +344,45 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
     window: &Window,
     cx: &mut Context<V>,
 ) -> Option<AnyElement> {
+    searchable_dropdown_shell_at(
+        1,
+        p,
+        id,
+        state,
+        get_state,
+        count,
+        body,
+        empty_message,
+        align,
+        width,
+        keep_open,
+        footer,
+        on_choose,
+        window,
+        cx,
+    )
+}
+
+/// [`searchable_dropdown_shell`] drawn at `priority`: GPUI paints every deferred layer in
+/// priority order, so a dropdown inside a nested dialog (drawn at 2) must sit above it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn searchable_dropdown_shell_at<V: 'static>(
+    priority: usize,
+    p: &SettingsPalette,
+    id: SharedString,
+    state: &DropdownState,
+    get_state: fn(&mut V) -> &mut DropdownState,
+    count: usize,
+    body: Option<AnyElement>,
+    empty_message: &'static str,
+    align: DropdownAlign,
+    width: Option<f32>,
+    keep_open: bool,
+    footer: Option<AnyElement>,
+    on_choose: Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>,
+    window: &Window,
+    cx: &mut Context<V>,
+) -> Option<AnyElement> {
     let trigger = state.trigger_bounds.get()?;
     let filter = state.filter.clone()?;
     let p = *p;
@@ -545,7 +584,7 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
                 .snap_to_window_with_margin(px(8.0))
                 .child(popup),
         )
-        .with_priority(1)
+        .with_priority(priority)
         .into_any_element(),
     )
 }

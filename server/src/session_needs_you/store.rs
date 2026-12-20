@@ -600,6 +600,13 @@ impl NewItem {
         if let Some(refusal) = paste_refusal(&title, &self.detail, &self.command, &answers) {
             return Err(DomainStateError::bad_request(refusal));
         }
+        // Never allow `needs-you add` (including worker threads) to create a separate Inbox ping
+        // pointing at a Live page or linking `/visual/<id>`: put the question inside the Live page
+        // itself (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609 in ask_guard.rs).
+        if let Some(refusal) = crate::coordinators::live_page_pointer_refusal(&title, &self.detail)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
         // A decision gets its choices as answer buttons, never typed into --detail (the why is at
         // `decision_title_refusal`).
         if let Some(refusal) =
@@ -609,6 +616,13 @@ impl NewItem {
         }
         if let Some(refusal) =
             crate::coordinators::choices_refusal(&self.detail, &answers, self.free_text)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        // Dense walls of text or long explanations belong on a Live page instead of a ping card
+        // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1583 in ask_guard.rs).
+        if let Some(refusal) =
+            crate::coordinators::detail_readability_refusal(&self.detail, "--detail")
         {
             return Err(DomainStateError::bad_request(refusal));
         }

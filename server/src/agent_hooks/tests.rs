@@ -15,16 +15,18 @@ use super::config::{
 };
 use super::event_mapping::activity_for_hook_event;
 use super::install::{
-    ghostex_theme_file, inspect_agent_hook_installation, install_ghostex_opencode_theme,
-    install_notify_hook, is_notify_hook_current, json_contains_hook_command,
-    migrate_hook_session_sidecars, read_json_object, remove_json_hook,
+    ghostex_theme_file, inspect_agent_hook_installation, install_agent_hook,
+    install_ghostex_opencode_theme, install_notify_hook, is_notify_hook_current,
+    json_contains_hook_command, migrate_hook_session_sidecars, read_json_object, remove_json_hook,
     remove_retired_opencode_plugin, set_executable_permissions, uninstall_marked_yaml_hook,
     uninstall_plugin_file_hook,
 };
 use super::notify_runtime::{read_hook_state, read_state_string, run_notify_hook};
-use super::plugin_sources::{build_plugin_file_source, command_for_agent, shell_quote};
+use super::plugin_sources::{
+    build_plugin_file_source, command_for_agent, shell_quote, yaml_double_quote,
+};
 use super::probing::{command_exists, decode_base64_text, path_string, read_file_text};
-use super::resolution::provider_hook_paths;
+use super::resolution::{provider_hook_paths, text_contains_ghostex_owned_hook_command};
 use super::statusline::{install_statusline_hook, statusline_command};
 
 #[test]
@@ -191,7 +193,7 @@ fn hook_status_uses_pi_agent_extension_before_legacy_root_paths() {
     write_test_file(
         &agent_extension_path,
         &format!(
-            "// {PI_EXTENSION_MARKER} v9\nconst hook = \"{}\";\n",
+            "// {PI_EXTENSION_MARKER} v10\nconst hook = \"{}\";\n",
             path_string(&hook_paths.notify_hook_path)
         ),
     );
@@ -448,10 +450,15 @@ fn output_within(
 pub(crate) fn omp_dialog_hook_sequence(answer: &str, shutdown: bool) -> Vec<Value> {
     let temp = tempfile::tempdir().expect("tempdir");
     let notify = temp.path().join("notify");
+    // The extension starts the hook through /bin/bash (CDXC:AgentHooks 2026-12-17), so the hook is
+    // a bash script that hands the payload to the Bun recorder beside it.
     write_test_file(
         &notify,
-        r#"#!/usr/bin/env bun
-import { appendFileSync, existsSync } from "node:fs";
+        "#!/bin/bash\nexec bun \"$(dirname \"$0\")/notify.ts\"\n",
+    );
+    write_test_file(
+        &temp.path().join("notify.ts"),
+        r#"import { appendFileSync, existsSync } from "node:fs";
 
 const payload = JSON.parse(await Bun.stdin.text());
 const event = payload.hook_event_name;
@@ -866,6 +873,62 @@ fn uninstall_agent_hooks_removes_notify_and_flat_json_without_autoupgrade() {
 }
 
 #[test]
+fn rovo_dev_hooks_go_into_the_rovo_cli_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    let rovo_config = temp.path().join(".rovo").join("config.yml");
+    assert_eq!(
+        provider_hook_paths("rovodev", &hook_paths),
+        vec![rovo_config.clone()]
+    );
+
+    // An existing Rovo Dev CLI config keeps its hooks for `acli rovodev` sessions.
+    let acli_config = temp.path().join(".rovodev").join("config.yml");
+    write_test_file(&acli_config, "agent:\n  modelId: auto\n");
+    assert_eq!(
+        provider_hook_paths("rovodev", &hook_paths),
+        vec![rovo_config, acli_config]
+    );
+}
+
+#[test]
+fn rovo_dev_cli_config_keeps_its_hooks_and_the_notify_script() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let hook_paths = HookPaths::from_paths(&paths);
+    // Install re-probes PATH, so the fake `rovo` must be executable to count as installed on Linux.
+    write_test_executable(&temp.path().join(".local").join("bin").join("rovo"));
+    let rovo_config = temp.path().join(".rovo/config.yml");
+    let acli_config = temp.path().join(".rovodev/config.yml");
+    write_test_file(&acli_config, "agent:\n  modelId: auto\n");
+    let params = |agent: &str| {
+        json!({ "agentIds": [agent] })
+            .as_object()
+            .cloned()
+            .expect("params")
+    };
+
+    install_agent_hooks(&paths, &params("rovodev")).expect("install");
+    let notify_path = path_string(&hook_paths.notify_hook_path);
+    for config in [&rovo_config, &acli_config] {
+        assert_eq!(
+            read_file_text(config).matches(&notify_path).count(),
+            3,
+            "{config:?}: one hook per event"
+        );
+    }
+
+    // Only `acli rovodev` still runs the notify script, so removing another agent's hooks keeps it.
+    fs::remove_file(&rovo_config).expect("remove rovo config");
+    uninstall_agent_hooks(&paths, &params("qoder")).expect("uninstall qoder");
+    assert!(hook_paths.notify_hook_path.is_file());
+
+    uninstall_agent_hooks(&paths, &params("rovodev")).expect("uninstall rovodev");
+    assert!(!read_file_text(&acli_config).contains(&notify_path));
+    assert!(read_file_text(&acli_config).contains("modelId: auto"));
+}
+
+#[test]
 fn uninstall_marked_yaml_matches_typescript_missing_end_marker_behavior() {
     let temp = tempfile::tempdir().expect("tempdir");
     let rovodev = HookDefinition {
@@ -883,6 +946,104 @@ fn uninstall_marked_yaml_matches_typescript_missing_end_marker_behavior() {
         fs::read_to_string(&yaml_path).expect("yaml text"),
         "user_before: true\n"
     );
+}
+
+#[test]
+fn rovo_dev_hooks_join_the_users_event_hooks_and_survive_rovo_dev_rewriting_the_config() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    let rovodev = HookDefinition {
+        agent_id: "rovodev",
+        cli_command: "rovo",
+    };
+    let config = provider_hook_paths("rovodev", &hook_paths)[0].clone();
+    let config_paths = vec![config.clone()];
+    let command = command_for_agent(&rovodev, &hook_paths.notify_hook_path);
+    let entry = format!("- command: {}", yaml_double_quote(&command));
+    let user = "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n    - name: on_complete\n      commands:\n        - command: afplay /System/Library/Sounds/Glass.aiff\n";
+    // What an earlier Ghostex wrote: a second `eventHooks:` after the user's, which YAML reads
+    // instead of theirs.
+    write_test_file(
+        &config,
+        &format!(
+            "{user}# ghostex hooks rovodev begin\neventHooks:\n  events:\n    - name: on_complete\n      commands:\n        {entry}\n# ghostex hooks rovodev end\n"
+        ),
+    );
+
+    install_agent_hook(&rovodev, &hook_paths).expect("install");
+    let text = read_file_text(&config);
+    assert_eq!(text.matches("eventHooks:").count(), 1, "{text}");
+    assert!(
+        text.contains("afplay /System/Library/Sounds/Glass.aiff"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches(&entry).count(),
+        3,
+        "one command per event: {text}"
+    );
+    assert!(
+        inspect_agent_hook_installation(&rovodev, &hook_paths, &config_paths)
+            .current_hook_installed
+    );
+
+    // Rovo Dev's rewrite on its next start: no comments, list items at their key's indent and
+    // the command folded onto a second line.
+    let (head, tail) = command.split_at(command.rfind(' ').expect("space"));
+    let folded = format!("{head}\n        {}", tail.trim_start());
+    let rewritten = format!(
+        "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n    - command: {folded}\n  - name: on_error\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: {folded}\n  - name: on_tool_permission\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: {folded}\n"
+    );
+    write_test_file(&config, &rewritten);
+    let inspection = inspect_agent_hook_installation(&rovodev, &hook_paths, &config_paths);
+    assert!(inspection.current_hook_installed && inspection.ghostex_hook_present);
+
+    uninstall_marked_yaml_hook(&rovodev, config_paths).expect("uninstall");
+    let text = read_file_text(&config);
+    assert!(!text_contains_ghostex_owned_hook_command(&text), "{text}");
+    assert_eq!(
+        text,
+        "eventHooks:\n  logFile: ~/.rovo/event_hooks.log\n  events:\n  - name: on_complete\n    handlesSessionTranscriptUpload: false\n    commands:\n    - command: afplay /System/Library/Sounds/Glass.aiff\n"
+    );
+}
+
+#[test]
+fn a_marked_yaml_config_ghostex_cannot_read_is_left_alone() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let hook_paths = HookPaths::new(temp.path().to_path_buf());
+    // Not UTF-8: a Latin-1 "é", as an editor set to the wrong encoding saves it.
+    let bytes = b"# caf\xe9\nsetting: true\n".to_vec();
+    for (agent_id, cli_command) in [
+        ("rovodev", "rovo"),
+        ("hermes-agent", "hermes"),
+        ("kimi", "kimi"),
+    ] {
+        let definition = HookDefinition {
+            agent_id,
+            cli_command,
+        };
+        let config = provider_hook_paths(agent_id, &hook_paths)[0].clone();
+        fs::create_dir_all(config.parent().expect("parent")).expect("config dir");
+        fs::write(&config, &bytes).expect("write config");
+        assert!(
+            install_agent_hook(&definition, &hook_paths).is_err(),
+            "{agent_id} install"
+        );
+        assert_eq!(
+            fs::read(&config).expect("read"),
+            bytes,
+            "{agent_id} install"
+        );
+        assert!(
+            uninstall_marked_yaml_hook(&definition, vec![config.clone()]).is_err(),
+            "{agent_id} uninstall"
+        );
+        assert_eq!(
+            fs::read(&config).expect("read"),
+            bytes,
+            "{agent_id} uninstall"
+        );
+    }
 }
 
 #[test]

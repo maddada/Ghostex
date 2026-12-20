@@ -64,7 +64,8 @@ env:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 150
+    # CDXC:Release 2026-12-18 WHY: main's Linux and Windows CI fill the repository's Actions cache, so the macOS caches (kache, cargo registry, CEF, Zig, GhosttyKit) are often evicted between releases. 13.7.0's macOS job then built everything cold (kache hit 6% against 80% for 13.6.0) and was killed at 150 minutes before the desktop crate finished; a cold build needs about 170.
+    timeout-minutes: 240
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
       GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}
@@ -185,8 +186,10 @@ jobs:
         with:
           path: .dependencies/ghostty/macos/GhosttyKit.xcframework
           key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
+      # x264, opus and pkg-config build the remote screen helper (tooling/build-screen-helper.sh links
+      # them statically into GhostexScreen.app, #1702).
       - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen x264 opus pkg-config
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
@@ -310,6 +313,8 @@ jobs:
           done
           # Record the Collab component (release-gpui-collab.yml, tooling/collab/seal-component.sh) before sealing.
           echo "GHOSTEX_COLLAB_SEAL=1" >> "$GITHUB_ENV"
+          # And the Storage extension's scanner (release-gpui-storage.yml, tooling/storage/seal-component.sh).
+          echo "GHOSTEX_STORAGE_SEAL=1" >> "$GITHUB_ENV"
           # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
           echo "GHOSTEX_LANGUAGES_SEAL=1" >> "$GITHUB_ENV"
           # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).

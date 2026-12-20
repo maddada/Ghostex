@@ -14,7 +14,7 @@ use portable_pty::{
     native_pty_system, Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize,
 };
 use serde_json::{json, Map, Value};
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     agents::read_agent_settings,
@@ -38,6 +38,8 @@ pub(crate) struct TerminalWsState {
     pub base_url: String,
     pub paths: GxserverPaths,
     pub server_id: String,
+    /// Typing into a terminal here counts as using its session (`ClientPresence::note_session_used`).
+    pub client_presence: std::sync::Arc<crate::client_presence::ClientPresence>,
 }
 
 struct AttachMetadata {
@@ -106,6 +108,9 @@ pub(crate) async fn handle_terminal_socket(
         .await;
         return;
     };
+    let client_presence = state.client_presence.clone();
+    let (used_project_id, used_session_id) = (project_id.clone(), session_id.clone());
+    let note_use = move || client_presence.note_session_used(&used_project_id, &used_session_id);
     let cols = query_dimension(&query, "cols", DEFAULT_COLS);
     let rows = query_dimension(&query, "rows", DEFAULT_ROWS);
     let metadata_state = state.clone();
@@ -172,6 +177,7 @@ pub(crate) async fn handle_terminal_socket(
         cols,
         rows,
         device_socket,
+        note_use,
     )
     .await;
 }
@@ -347,6 +353,7 @@ async fn run_terminal_socket(
     cols: u16,
     rows: u16,
     device_socket: Option<DeviceSocket>,
+    note_use: impl Fn(),
 ) {
     let SpawnedTerminal {
         child,
@@ -371,16 +378,37 @@ async fn run_terminal_socket(
         return;
     }
     let (output_tx, mut output_rx) = mpsc::channel::<Vec<u8>>(64);
-    let reader_task = tokio::task::spawn_blocking(move || read_pty(reader, output_tx));
+    let Ok(reader_task) = spawn_terminal_thread("gx-pty-read", move || read_pty(reader, output_tx))
+    else {
+        drop(socket_sender);
+        drop(socket_receiver);
+        cleanup_terminal(killer, child, None, None).await;
+        return;
+    };
     let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(64);
-    let writer_task = tokio::task::spawn_blocking(move || write_pty(writer, input_rx));
+    let Ok(writer_task) =
+        spawn_terminal_thread("gx-pty-write", move || write_pty(writer, input_rx))
+    else {
+        drop(input_tx);
+        drop(socket_sender);
+        drop(socket_receiver);
+        cleanup_terminal(killer, child, Some(reader_task), None).await;
+        return;
+    };
     let (exit_tx, mut exit_rx) = mpsc::channel(1);
-    let child_task = tokio::task::spawn_blocking(move || {
+    let Ok(child_task) = spawn_terminal_thread("gx-pty-wait", move || {
         let mut child = child;
         let status = child.wait();
         let _ = exit_tx.blocking_send(status);
         child
-    });
+    }) else {
+        drop(input_tx);
+        drop(socket_sender);
+        drop(socket_receiver);
+        let _ = tokio::task::spawn_blocking(move || killer.kill()).await;
+        cleanup_terminal_after_reap(None, reader_task, writer_task).await;
+        return;
+    };
     let mut child_exited = false;
     let child_exited_flag = &mut child_exited;
     let exchange = async move {
@@ -390,6 +418,7 @@ async fn run_terminal_socket(
                 message = socket_receiver.next() => {
                     match message {
                         Some(Ok(Message::Binary(bytes))) => {
+                            note_use();
                             if input_tx.send(bytes.to_vec()).await.is_err() {
                                 break;
                             }
@@ -548,11 +577,28 @@ fn exit_code(status: &ExitStatus) -> Option<u32> {
     status.signal().is_none().then(|| status.exit_code())
 }
 
+/// Runs one long-lived PTY blocking loop (`read_pty`, `write_pty`, `child.wait`) on a dedicated OS
+/// thread rather than Tokio's `spawn_blocking` pool so open terminal sockets can never exhaust the
+/// server's blocking pool or starve typed input and domain RPC work.
+fn spawn_terminal_thread<T: Send + 'static>(
+    name: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<oneshot::Receiver<T>> {
+    let (done_tx, done_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let value = work();
+            let _ = done_tx.send(value);
+        })?;
+    Ok(done_rx)
+}
+
 async fn cleanup_terminal(
     mut killer: Box<dyn ChildKiller + Send + Sync>,
     mut child: Box<dyn Child + Send + Sync>,
-    reader_task: Option<JoinHandle<()>>,
-    writer_task: Option<JoinHandle<()>>,
+    reader_task: Option<oneshot::Receiver<()>>,
+    writer_task: Option<oneshot::Receiver<()>>,
 ) {
     let _ = tokio::task::spawn_blocking(move || {
         let _ = killer.kill();
@@ -569,8 +615,8 @@ async fn cleanup_terminal(
 
 async fn cleanup_terminal_after_reap(
     _child: Option<Box<dyn Child + Send + Sync>>,
-    reader_task: JoinHandle<()>,
-    writer_task: JoinHandle<()>,
+    reader_task: oneshot::Receiver<()>,
+    writer_task: oneshot::Receiver<()>,
 ) {
     let _ = reader_task.await;
     let _ = writer_task.await;

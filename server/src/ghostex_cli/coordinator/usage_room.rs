@@ -720,10 +720,28 @@ fn reset_hint(agent: &Value) -> Option<String> {
             return None;
         }
         let account = agents::text(detail, "account");
-        let noun = if count == 1 {
-            "1 reset".to_string()
-        } else {
-            format!("{count} resets")
+        // GitHub #1656: a reset that only covers Fable ("scope") can't free an account at its
+        // all-usage limit, so the hint names it; an all-usage reset adds no word.
+        let mut scopes = std::collections::BTreeMap::<&str, u64>::new();
+        for scope in detail["limitResets"]["resets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|reset| reset["scope"].as_str())
+            .filter(|scope| !scope.is_empty())
+        {
+            *scopes.entry(scope).or_default() += 1;
+        }
+        let resets = if count == 1 { "reset" } else { "resets" };
+        let noun = match scopes.iter().next() {
+            Some((scope, n)) if scopes.len() == 1 && *n == count => {
+                format!("{count} {scope} {resets}")
+            }
+            Some(_) => {
+                let parts: Vec<String> = scopes.iter().map(|(s, n)| format!("{n} {s}")).collect();
+                format!("{count} {resets} ({})", parts.join(", "))
+            }
+            None => format!("{count} {resets}"),
         };
         let first_expiry = detail["limitResets"]["resets"]
             .as_array()

@@ -557,12 +557,119 @@ struct Delivery {
     limit_resume_threads: Vec<ResumedThreadNotice>,
 }
 
+/// One pending async wake or worker scope-update message enqueued synchronously from an HTTP
+/// handler (`item delivered`, `item drop`, non-worker `item done`, `item scope`) and dispatched
+/// on the supervisor loop's next tick.
+#[derive(Clone, Debug)]
+struct PendingActiveSend {
+    target: SessionKey,
+    remote_server_id: Option<String>,
+    message: String,
+    request_id: String,
+    /// Optional `(coord, item_number, thread_key, scope_version)` recorded once delivered.
+    scope_sync: Option<(SessionKey, i64, String, u32)>,
+}
+
+fn pending_active_sends() -> &'static Mutex<Vec<PendingActiveSend>> {
+    static QUEUE: std::sync::OnceLock<Mutex<Vec<PendingActiveSend>>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn enqueue_active_send(item: PendingActiveSend) {
+    if let Ok(mut q) = pending_active_sends().lock() {
+        if q.len() < 128
+            && !q
+                .iter()
+                .any(|existing| existing.request_id == item.request_id)
+        {
+            q.push(item);
+        }
+    }
+}
+
+/// Fires any confirmed `AfterApproval` standing rules for the v2 coordinator owning
+/// `(project_id, session_id)` (either directly or as a linked worker thread), used when the owner
+/// answers a Live page (`visual_pages/answers.rs`) or an Inbox/needs-you question
+/// (`session_needs_you/api.rs`, W218 review M1).
+pub(crate) fn notify_after_approval_for_session(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    subject_ref: &str,
+    subject_title: &str,
+) -> bool {
+    let coord_key = if coordinators::read_coordinator(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        (project_id.to_string(), session_id.to_string())
+    } else if let Ok(Some(thread)) = coordinators::read_thread(db, project_id, session_id) {
+        thread.coordinator_key()
+    } else {
+        return false;
+    };
+    if !coordinators::is_coordinator_v2(db, &coord_key) {
+        return false;
+    }
+    let Some(live_target) = resolve_live_report_target_with_db(state, db, &coord_key) else {
+        return false;
+    };
+    let clean_ref = subject_ref.trim();
+    let clean_title = subject_title.trim();
+    let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+        db,
+        &coord_key,
+        coordinators::RuleTrigger::AfterApproval,
+        (!clean_ref.is_empty()).then_some(clean_ref),
+        (!clean_title.is_empty()).then_some(clean_title),
+        None,
+    ) else {
+        return false;
+    };
+    let req_suffix = if clean_ref.is_empty() {
+        now_ms().to_string()
+    } else {
+        clean_ref.to_string()
+    };
+    enqueue_active_send(PendingActiveSend {
+        target: live_target,
+        remote_server_id: None,
+        message: block,
+        request_id: format!("rule-after-approval:{req_suffix}"),
+        scope_sync: None,
+    });
+    true
+}
+
+fn take_pending_active_sends() -> Vec<PendingActiveSend> {
+    pending_active_sends()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
+fn active_pipeline_sweep_due(now: i64) -> bool {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_SWEEP_MS: AtomicI64 = AtomicI64::new(0);
+    let interval_ms = (coordinators::unowned_pipeline_wake_ms() / 4).clamp(1_000, 30_000);
+    let prev = LAST_SWEEP_MS.load(Ordering::Relaxed);
+    if prev != 0 && now.saturating_sub(prev) < interval_ms {
+        return false;
+    }
+    LAST_SWEEP_MS
+        .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+}
+
 #[derive(Default)]
 struct TickOutput {
     deliveries: Vec<Delivery>,
     compactions: Vec<CompactionStart>,
     version_notes: Vec<coordinators::VersionNote>,
     conversion_followups: Vec<coordinators::ConversionFollowup>,
+    active_sends: Vec<PendingActiveSend>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
@@ -570,6 +677,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     let mut initial_memory = SupervisorMemory::default();
     initial_memory.held_reports = coordinators::load_held_reports(&state.paths);
     coordinators::load_thread_self_actions(&state.paths);
+    super::coordinator_compaction::init_compaction_note_persistence(&state.paths);
     init_report_retry(
         state.paths.clone(),
         state.metadata.server_id.as_str(),
@@ -608,8 +716,59 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                     deliver_conversion_followup(&followup_state, followup, None).await;
                 });
             }
+            for active in output.active_sends {
+                let send_state = state.clone();
+                tokio::spawn(async move {
+                    deliver_active_send(&send_state, active).await;
+                });
+            }
         }
     });
+}
+
+async fn deliver_active_send(state: &Arc<AppState>, active: PendingActiveSend) {
+    let ok = if let Some(ref server_id) = active.remote_server_id {
+        let server_id = server_id.clone();
+        let pid = active.target.0.clone();
+        let sid = active.target.1.clone();
+        let text = active.message.clone();
+        let req_id = active.request_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let Some(computer) = crate::connected_computers::find(&server_id)
+                .filter(|c| c.agent_access && c.waiting.is_none())
+            else {
+                return false;
+            };
+            crate::gbots::call_computer(
+                &computer,
+                "/api/sendSessionChatMessage",
+                json!({
+                    "projectId": pid,
+                    "sessionId": sid,
+                    "text": text,
+                    "sendRequestId": req_id,
+                }),
+            )
+            .is_ok()
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        send_to_coordinator(state, &active.target, &active.message, &active.request_id)
+            .await
+            .is_ok()
+    };
+    if ok {
+        if let Some((coord, item_num, thread_key, ver)) = active.scope_sync {
+            let sync_state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = open_gxserver_database(&sync_state.paths) {
+                    coordinators::mark_thread_scope_synced(&db, &coord, item_num, &thread_key, ver);
+                }
+            })
+            .await;
+        }
+    }
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -625,21 +784,28 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+fn agent_names_from_projects(projects: &[Value]) -> HashMap<String, String> {
+    crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .map(|agents| {
+            agents
+                .iter()
+                .filter_map(|agent| {
+                    let id = text(agent, "agentId");
+                    let name = text(agent, "name");
+                    (!id.is_empty() && !name.is_empty()).then_some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Launcher display names by agent id ("Claude" for a custom Claude launcher), as the sidebar and
 /// `ghostex agents types` show them.
 pub(super) fn agent_names(repository: &DomainRepository<'_>) -> HashMap<String, String> {
-    let projects = repository.list_projects().unwrap_or_default();
-    crate::sidebar_hud::sidebar_agent_buttons_from_projects(&projects)
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|agent| {
-            let id = text(agent, "agentId");
-            let name = text(agent, "name");
-            (!id.is_empty() && !name.is_empty()).then_some((id, name))
-        })
-        .collect()
+    repository
+        .with_projects(agent_names_from_projects)
+        .unwrap_or_else(|_| agent_names_from_projects(&[]))
 }
 
 fn sender_for(
@@ -826,6 +992,10 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         return TickOutput::default();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let mut sessions = coordinators::TickSessionCache::new(&db, &repository);
+    let Ok(mut coordinator_keys) = coordinators::list_coordinator_keys_with_lifecycle(&db) else {
+        return TickOutput::default();
+    };
     // CDXC:Coordinators 2026-11-10 WHY: supervision watches only open threads, so only those are
     // read (51 of 1,104 rows here, instead of 3.9 MB of text); the panels below read the resolved
     // ones from memory (coordinators/thread_reads.rs).
@@ -844,7 +1014,15 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             screen_keys.push(key);
         }
     }
-    refresh_thread_screen_waits(state, &repository, &screen_keys);
+    if let Ok(lead_links) = crate::agents::lead_links::list_lead_links(&db) {
+        for link in lead_links {
+            let key = link.key();
+            if !screen_keys.contains(&key) {
+                screen_keys.push(key);
+            }
+        }
+    }
+    refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
     // (accounts/store.rs `switchable`); a fresh gxserver reads it once before its first panels.
@@ -855,7 +1033,15 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
     };
-    let mut output = supervise(state, &db, &repository, &mut memory, threads);
+    let mut output = supervise(
+        state,
+        &db,
+        &repository,
+        &coordinator_keys,
+        &mut sessions,
+        &mut memory,
+        threads,
+    );
     drop(memory);
     // Execute any queued v1 -> v2 coordinator upgrades whose coordinator and active awake
     // helper threads have all gone idle, then deliver their stop-and-forward notes and peer syncs
@@ -865,13 +1051,44 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             .into_iter()
             .map(|(_, followup)| followup)
             .collect();
+    let mut coordinator_keys_valid = true;
+    if !output.conversion_followups.is_empty() {
+        sessions.invalidate_all();
+        match coordinators::list_coordinator_keys_with_lifecycle(&db) {
+            Ok(reloaded) => coordinator_keys = reloaded,
+            Err(_) => coordinator_keys_valid = false,
+        }
+    }
+    let coordinators_slice = coordinator_keys_valid.then_some(coordinator_keys.as_slice());
     // Coordinators on an older minor get its "What changed" note once idle (version_upgrades.rs).
-    output.version_notes = crate::coordinators::due_version_notes(&db, &repository);
+    output.version_notes = crate::coordinators::due_version_notes_with_sessions(
+        &db,
+        coordinators_slice,
+        &mut sessions,
+    );
+    // Active coordinator pipeline sweep (W181, Q1119 `unowned-pipeline-wake`): wake idle v2
+    // coordinators when an open Outcome Item sits unowned for >=2m or a `--until` date is due.
+    output.active_sends.extend(take_pending_active_sends());
+    let sweep_now = now_ms();
+    if coordinator_keys_valid && active_pipeline_sweep_due(sweep_now) {
+        output.active_sends.extend(collect_active_pipeline_wakes(
+            state,
+            &db,
+            &coordinator_keys,
+            &mut sessions,
+            sweep_now,
+        ));
+    }
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.
     for (project_id, session_id) in
-        crate::coordinators::refresh_coordinator_panels(&db, &repository)
+        crate::coordinators::refresh_coordinator_panels_tick_with_sessions(
+            &db,
+            &repository,
+            coordinators_slice,
+            &mut sessions,
+        )
     {
         republish_session_chat(state, &project_id, &session_id);
         let _ =
@@ -893,11 +1110,13 @@ fn supervise(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    coordinator_keys: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
 ) -> TickOutput {
-    repair_empryo_coordinator_roles(state, db, repository, memory);
-    probe_antigravity_coordinators(state, db, repository);
+    repair_empryo_coordinator_roles(state, db, repository, coordinator_keys, sessions, memory);
+    probe_antigravity_coordinators(state, coordinator_keys, sessions);
     let unresolved_keys: HashSet<SessionKey> = threads
         .iter()
         .filter(|thread| !thread.is_resolved())
@@ -960,6 +1179,8 @@ fn supervise(
         state,
         db,
         repository,
+        coordinator_keys,
+        sessions,
         &mut memory.coordinator_transcript_gates,
         &memory.in_flight,
         &memory.retry,
@@ -994,7 +1215,7 @@ fn supervise(
         for coordinator in memory.compactions.coordinators_with_ready_notes() {
             pending.entry(coordinator).or_default();
         }
-        let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
+        let deliveries = collect_deliveries(state, db, sessions, memory, pending, now);
         return TickOutput {
             deliveries,
             compactions,
@@ -1009,11 +1230,8 @@ fn supervise(
         let alive = *coordinator_alive
             .entry(coordinator_key.clone())
             .or_insert_with(|| {
-                repository
-                    .get_session(&coordinator_key.0, &coordinator_key.1)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|session| {
+                !coordinators::is_session_retired_owner(db, &coordinator_key)
+                    && sessions.get(&coordinator_key).is_some_and(|session| {
                         matches!(
                             effective_lifecycle_state(&session).as_str(),
                             "running" | "sleeping"
@@ -1025,10 +1243,7 @@ fn supervise(
             continue;
         }
         let key = thread.key();
-        let session = repository
-            .get_session(&thread.project_id, &thread.session_id)
-            .ok()
-            .flatten();
+        let session = sessions.get(&key);
         let Some(session) = session else {
             memory.not_working_since.remove(&key);
             pending
@@ -1075,7 +1290,7 @@ fn supervise(
                     ),
                     thread,
                     kind: ReportKind::Closed,
-                    session: Some(session),
+                    session: Some((*session).clone()),
                 });
             continue;
         }
@@ -1088,6 +1303,7 @@ fn supervise(
         if coordinators::held_by_restart(&session) {
             if coordinators::worked_since_restart(&session) {
                 coordinators::release_thread(repository, &session);
+                sessions.invalidate(&key);
             } else {
                 memory.not_working_since.remove(&key);
                 memory.stalls.remove(&key);
@@ -1122,7 +1338,7 @@ fn supervise(
                         ),
                         thread,
                         kind: ReportKind::SelfHeal { report },
-                        session: Some(session),
+                        session: Some((*session).clone()),
                     });
             }
             continue;
@@ -1264,17 +1480,58 @@ fn supervise(
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
                 let (prompt_key, mut summary) = waiting_report_prompt(&session);
-                // A card the coordinator's chat relays is the user's to answer there
-                // (coordinators/relay.rs), an approval or any other screen the thread waits on.
-                if coordinators::relay_card(&session).is_some() {
-                    summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
-                }
-                (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
-                    ReportKind::Waiting {
-                        key: prompt_key,
-                        summary,
-                    },
+                let pending_secret = crate::secret_requests::pending_for_session(
+                    &thread.project_id,
+                    &thread.session_id,
                 )
+                .into_iter()
+                .next();
+                if let Some(secret) = pending_secret {
+                    if thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
+                        None
+                    } else if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                        // A worker thread's secret card is forwarded straight above the user's
+                        // chat box on the coordinator chat (CDXC:Secrets 2026-12-16): record a
+                        // passive digest line instead of waking the v2 coordinator.
+                        let thread_title = coordinators::session_title_of(&session);
+                        let _ = coordinators::record_thread_report(
+                            db,
+                            &thread.project_id,
+                            &thread.session_id,
+                            None,
+                            Some(&prompt_key),
+                        );
+                        coordinators::record_coordinator_digest(
+                            db,
+                            &coordinator_key,
+                            &format!(
+                                "Thread \"{thread_title}\" opened a secret request card (\"{}\") directly in your chat (the user answers it here; never tell them to open the worker thread)",
+                                secret.label
+                            ),
+                        );
+                        None
+                    } else {
+                        summary = format!(
+                            "{summary}\n\nThis secret card is also open directly above the user's chat box here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
+                        );
+                        Some(ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        })
+                    }
+                } else {
+                    // A card the coordinator's chat relays is the user's to answer there
+                    // (coordinators/relay.rs), an approval or any other screen the thread waits on.
+                    if coordinators::relay_card(&session).is_some() {
+                        summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
+                    }
+                    (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
+                        ReportKind::Waiting {
+                            key: prompt_key,
+                            summary,
+                        },
+                    )
+                }
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
@@ -1368,7 +1625,7 @@ fn supervise(
                     ),
                     thread,
                     kind,
-                    session: Some(session),
+                    session: Some((*session).clone()),
                 });
         }
     }
@@ -1427,7 +1684,7 @@ fn supervise(
     for coordinator in memory.compactions.coordinators_with_ready_notes() {
         pending.entry(coordinator).or_default();
     }
-    let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
+    let deliveries = collect_deliveries(state, db, sessions, memory, pending, now);
     TickOutput {
         deliveries,
         compactions,
@@ -1484,7 +1741,7 @@ fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnRead
 fn collect_deliveries(
     state: &AppState,
     db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
     mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>>,
     now: i64,
@@ -1542,29 +1799,25 @@ fn collect_deliveries(
         // CDXC:Coordinators 2026-11-22 FIX (Q4470): also pause the 10-minute give-up clock here
         // and check the account-pool safety net so a CLI dialog change never fires a false
         // "Coordinator stopped getting reports" alarm.
-        if repository
-            .get_session(&coordinator.0, &coordinator.1)
-            .ok()
-            .flatten()
-            .is_some_and(|session| {
-                // Probe running Antigravity coordinators through the 5s detector cache so a quota
-                // wall is detected (and Grok Bot alerted) even when nobody has its chat open.
-                if effective_lifecycle_state(&session) == "running" {
-                    let agent =
-                        crate::session_chat_composer::session_chat_composer_agent_id(&session);
-                    if agent.as_deref() == Some("antigravity") {
-                        crate::session_chat_options::SessionChatOptionDetector::new(state)
-                            .detect_blocking(
-                                &coordinator.0,
-                                &coordinator.1,
-                                agent.as_deref(),
-                                false,
-                            );
+        if sessions.get(&coordinator).is_some_and(|session| {
+            // Probe running Antigravity coordinators through the 5s detector cache so a quota
+            // wall is detected (and Grok Bot alerted) even when nobody has its chat open.
+            if effective_lifecycle_state(&session) == "running" {
+                let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+                if agent.as_deref() == Some("antigravity") {
+                    let rev_before = crate::presentation::presentation_revision_write_generation();
+                    let write_before = crate::domain::sessions_write_generation();
+                    crate::session_chat_options::SessionChatOptionDetector::new(state)
+                        .detect_blocking(&coordinator.0, &coordinator.1, agent.as_deref(), false);
+                    if crate::presentation::presentation_revision_write_generation() != rev_before
+                        || crate::domain::sessions_write_generation() != write_before
+                    {
+                        sessions.invalidate(&coordinator);
                     }
                 }
-                crate::accounts::reset_used::waits_at_usage_limit(state, &session)
-            })
-        {
+            }
+            crate::accounts::reset_used::waits_at_usage_limit(state, &session)
+        }) {
             pause_for_usage_limit(&mut memory.retry, &coordinator, now);
             continue;
         }
@@ -1652,19 +1905,18 @@ const EMPRYO_ROLE_RETYPES: usize = 3;
 /// single Grok Bot alert even when idle with zero open threads.
 fn probe_antigravity_coordinators(
     state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
+    coordinators: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
 ) {
-    let Ok(coordinators) = coordinators::list_coordinators(db) else {
-        return;
-    };
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     for coordinator in coordinators {
-        let Some(session) = repository
-            .get_session(&coordinator.project_id, &coordinator.session_id)
-            .ok()
-            .flatten()
-        else {
+        if matches!(
+            coordinator.lifecycle_state.as_deref(),
+            None | Some("stopped")
+        ) {
+            continue;
+        }
+        let Some(session) = sessions.get(&coordinator.key) else {
             continue;
         };
         if effective_lifecycle_state(&session) != "running" {
@@ -1672,12 +1924,19 @@ fn probe_antigravity_coordinators(
         }
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
         if agent.as_deref() == Some("antigravity") {
+            let rev_before = crate::presentation::presentation_revision_write_generation();
+            let write_before = crate::domain::sessions_write_generation();
             detector.detect_blocking(
-                &coordinator.project_id,
-                &coordinator.session_id,
+                &coordinator.key.0,
+                &coordinator.key.1,
                 agent.as_deref(),
                 false,
             );
+            if crate::presentation::presentation_revision_write_generation() != rev_before
+                || crate::domain::sessions_write_generation() != write_before
+            {
+                sessions.invalidate(&coordinator.key);
+            }
         }
     }
 }
@@ -1688,27 +1947,33 @@ fn repair_empryo_coordinator_roles(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    coordinators: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
     memory: &mut SupervisorMemory,
 ) {
-    let Ok(coordinators) = coordinators::list_coordinators(db) else {
-        return;
-    };
     let now = now_ms();
     let keys: HashSet<SessionKey> = coordinators
-        .into_iter()
-        .map(|coordinator| (coordinator.project_id, coordinator.session_id))
+        .iter()
+        .map(|coordinator| coordinator.key.clone())
         .collect();
     memory.empryo_roles.retain(|key, _| keys.contains(key));
     let Some(command) = coordinators::coordinator_role_queued_command("empryo") else {
         return;
     };
-    for key in keys {
+    for coordinator in coordinators {
+        if matches!(
+            coordinator.lifecycle_state.as_deref(),
+            None | Some("stopped")
+        ) {
+            continue;
+        }
+        let key = &coordinator.key;
         let check = memory.empryo_roles.entry(key.clone()).or_default();
         if now - check.checked_at < EMPRYO_ROLE_CHECK_EVERY_MS {
             continue;
         }
         check.checked_at = now;
-        let Some(session) = repository.get_session(&key.0, &key.1).ok().flatten() else {
+        let Some(session) = sessions.get(key) else {
             continue;
         };
         if !is_running_empryo(&session) {
@@ -2042,9 +2307,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         continue;
                     }
                 }
+                // Re-check that coordinator is still open and not retired right before sending so
+                // a late note never wakes a closed/retired copy; reroute if a verified successor
+                // took over mid-round.
+                let live_target = {
+                    let check_state = state.clone();
+                    let cur = coordinator.clone();
+                    tokio::task::spawn_blocking(move || {
+                        resolve_live_report_target(&check_state, &cur)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                };
+                let Some(send_target) = live_target else {
+                    unattempted_notes.push(note);
+                    break;
+                };
                 match send_to_coordinator(
                     &state,
-                    &coordinator,
+                    &send_target,
                     &note.message,
                     &note.send_request_id,
                 )
@@ -2081,6 +2363,19 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         // round nudges the thread before the coordinator hears of it.
         let mut stall_last_row = None;
         let mut stall_nudge = None;
+        // Quiet reports can wait behind another delivery. Never mute a real result
+        // or cut-off turn. Those end the wait and take the usual recovery path.
+        if matches!(
+            &report.kind,
+            ReportKind::Stalled { .. } | ReportKind::IdleWaiting { .. }
+        ) && coordinators::task_wait::detail(
+            &report.thread.project_id,
+            &report.thread.session_id,
+        )
+        .is_some()
+        {
+            continue;
+        }
         if let ReportKind::Stalled { due } = &report.kind {
             if crate::session_self_heal::daemon_lost(
                 &report.thread.project_id,
@@ -2213,7 +2508,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 // never reported.
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let (reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
+                let (mut reply, mut unreported_earlier) = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
                         return (None, Vec::new());
                     };
@@ -2226,6 +2521,72 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 })
                 .await
                 .unwrap_or((None, Vec::new()));
+                // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `quieter-worker-wakes`):
+                // 5 of 46 wakes on Ghostex PM v2 were "final message could not be read" because
+                // `deliver()` read a stale session snapshot once right after `FINISH_STABILITY_MS`
+                // while Claude/Codex was still flushing its final text row (or starting its next
+                // turn). Retry up to twice with a fresh SQLite session read after short sleeps,
+                // aborting cleanly if the thread went back to Working.
+                if !*cut_off && matches!(reply, None | Some(FinishedTurnReply::Unreadable)) {
+                    let mut restarted_working = false;
+                    for delay_ms in [1_000_i64, 2_000_i64] {
+                        tokio::time::sleep(Duration::from_millis(
+                            coordinators::test_scaled(delay_ms).max(0) as u64,
+                        ))
+                        .await;
+                        let (retry_state, retry_thread) = (state.clone(), report.thread.clone());
+                        let (still_working, retried, retried_earlier) =
+                            tokio::task::spawn_blocking(move || {
+                                let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
+                                    return (false, None, Vec::new());
+                                };
+                                let now = coordinators::now_iso();
+                                let working = coordinators::classify_thread_live(
+                                    Some(&fresh),
+                                    coordinators::ThreadProgress::of(&retry_thread),
+                                    &now,
+                                ) == ThreadState::Working;
+                                if working {
+                                    return (true, None, Vec::new());
+                                }
+                                // Turns whose text was not flushed at the first read ride along
+                                // too, or settling this report would skip them for good.
+                                let earlier = since_ms
+                                    .map(|since| {
+                                        crate::notification_feed::body::unreported_earlier_turns(
+                                            &fresh, since,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                (
+                                    false,
+                                    Some(finished_turn_reply(&fresh, reported_ms)),
+                                    earlier,
+                                )
+                            })
+                            .await
+                            .unwrap_or((false, None, Vec::new()));
+                        if still_working {
+                            restarted_working = true;
+                            break;
+                        }
+                        if matches!(
+                            retried,
+                            Some(FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported)
+                        ) {
+                            reply = retried;
+                            for text in retried_earlier {
+                                if !unreported_earlier.contains(&text) {
+                                    unreported_earlier.push(text);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    if restarted_working {
+                        continue;
+                    }
+                }
                 // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): a turn that ended moments
                 // before this one rides along with this report instead of being lost.
                 for text in unreported_earlier {
@@ -2276,11 +2637,43 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     Some(FinishedTurnReply::New(text)) => Some(text),
                     _ => None,
                 };
+                let (v2_state, v2_coord) = (state.clone(), coordinator.clone());
+                let coordinator_is_v2 = tokio::task::spawn_blocking(move || {
+                    open_gxserver_database(&v2_state.paths)
+                        .map(|db| coordinators::is_coordinator_v2(&db, &v2_coord))
+                        .unwrap_or(false)
+                })
+                .await
+                .unwrap_or(false);
+                let hold_check = |text: &str| {
+                    if coordinator_is_v2 {
+                        coordinators::should_hold_finished_report_v2(text, &report.thread)
+                    } else {
+                        coordinators::should_hold_finished_report(text, &report.thread)
+                    }
+                };
+                // A page the thread published with `ghostex show` but has not reached the
+                // coordinator yet is forwarded below, and an `item done` (with or without --wake)
+                // reaches its wake and waiter checks below; a held reply would leave them behind
+                // until the thread's next real report.
+                let v2_must_deliver = coordinator_is_v2
+                    && (coordinators::peek_thread_turn_needs_delivery(&report.thread.key()) || {
+                        let (pages_state, pages_thread) = (state.clone(), report.thread.clone());
+                        tokio::task::spawn_blocking(move || {
+                            !unforwarded_published_page_ids(
+                                &pages_state,
+                                &pages_thread.project_id,
+                                &pages_thread.session_id,
+                            )
+                            .is_empty()
+                        })
+                        .await
+                        .unwrap_or(false)
+                    });
+                let hold_check = |text: &str| !v2_must_deliver && hold_check(text);
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
-                let has_real_earlier = earlier_for_hold
-                    .iter()
-                    .any(|text| !coordinators::should_hold_finished_report(text, &report.thread));
+                let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));
                 let slow_retry = report
                     .session
                     .as_ref()
@@ -2300,15 +2693,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 .flatten();
                 // GitHub #809 (CDXC in coordinators/held_reports.rs): hold in-between turns that
                 // carry no result so they ride along with the thread's next real report instead of
-                // waking the coordinator. Never hold when an earlier compaction-queued turn carried
-                // a real result.
+                // waking the coordinator. On v2 (Q1125 `quieter-worker-wakes`), also hold mid-work
+                // `In progress` / `Kicked off` worker replies into the passive digest & In progress
+                // row when they carry no blocker/error/Needs-you. Never hold when an earlier
+                // compaction-queued turn carried a real result.
                 if !*cut_off
                     && !has_real_earlier
                     && slow_retry.is_none()
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
-                        coordinators::should_hold_finished_report(text, &report.thread)
-                            && !crate::visual_pages::has_page_blocks(text)
+                        hold_check(text) && !crate::visual_pages::has_page_blocks(text)
                     })
                 {
                     let held_text = message.unwrap_or_default();
@@ -2358,6 +2752,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                         );
                         if let Ok(db) = open_gxserver_database(&save_state.paths) {
                             if coordinators::is_coordinator_v2(&db, &digest_coord) {
+                                let _ = coordinators::note_thread_progress(
+                                    &db,
+                                    &digest_coord,
+                                    &thread.key(),
+                                    &settled_text,
+                                );
                                 let excerpt = coordinators::report_headline(&settled_text, 140);
                                 if !excerpt.is_empty() {
                                     coordinators::record_coordinator_digest(
@@ -2410,35 +2810,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     tokio::task::spawn_blocking(move || {
                         let text = original.as_deref().unwrap_or_default();
                         let thread_key = format!("{thread_project}:{thread_session}");
-                        let extra_ids: Vec<String> =
-                            crate::storage::open_gxserver_database(&forward_state.paths)
-                                .ok()
-                                .map(|db| {
-                                    let already = crate::visual_pages::read_forwarded_thread_pages(
-                                        &db,
-                                        &thread_key,
-                                    );
-                                    crate::session_chat_open_questions::read_published_page_ids(
-                                        &db,
-                                        &thread_project,
-                                        &thread_session,
-                                    )
-                                    .into_iter()
-                                    .filter(|id| !already.contains(&id.to_ascii_lowercase()))
-                                    .filter(|id| {
-                                        crate::visual_pages::published_page_summary(
-                                            &forward_state.paths.root_dir,
-                                            id,
-                                            &thread_project,
-                                            &thread_session,
-                                        )
-                                        .is_some_and(
-                                            |summary| !summary.retired && !summary.answered,
-                                        )
-                                    })
-                                    .collect()
-                                })
-                                .unwrap_or_default();
+                        let extra_ids = unforwarded_published_page_ids(
+                            &forward_state,
+                            &thread_project,
+                            &thread_session,
+                        );
                         if !crate::visual_pages::has_page_blocks(text) && extra_ids.is_empty() {
                             return (original, None);
                         }
@@ -2674,6 +3050,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
         let coord_is_v2 = open_gxserver_database(&state.paths)
             .map(|db| coordinators::is_coordinator_v2(&db, &coordinator))
             .unwrap_or(false);
+        let mut extra_wake_notes: Vec<String> = Vec::new();
         let (suppress_wake, auto_resolve_thread, suppress_digest): (bool, bool, Option<String>) =
             if !coord_is_v2 {
                 (false, false, None)
@@ -2686,9 +3063,9 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             true,
                             false,
                             Some(format!(
-                            "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
-                            report.sender.title, thread_ref
-                        )),
+                                "Nudged quiet thread \"{}\" ({}); will alert if still quiet next round",
+                                report.sender.title, thread_ref
+                            )),
                         )
                     }
                     ReportKind::IdleWaiting { due }
@@ -2698,9 +3075,9 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                             true,
                             false,
                             Some(format!(
-                            "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
-                            report.sender.title, thread_ref
-                        )),
+                                "Nudged idle thread \"{}\" ({}); will alert if still idle next round",
+                                report.sender.title, thread_ref
+                            )),
                         )
                     }
                     ReportKind::Finished { cut_off: false } => {
@@ -2728,20 +3105,23 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     parts.push(format!("{item_ref} {tag} [{kind}]"));
                                 }
                                 (
-                                true,
-                                false,
-                                Some(format!(
-                                    "Thread \"{}\" asked the user directly ({}) and waits for their answer",
-                                    report.sender.title,
-                                    parts.join(", ")
-                                )),
-                            )
+                                    true,
+                                    false,
+                                    Some(format!(
+                                        "Thread \"{}\" asked the user directly ({}) and waits for their answer",
+                                        report.sender.title,
+                                        parts.join(", ")
+                                    )),
+                                )
                             } else if let Some(ref done_ref) = action.item_done_ref {
                                 let (
                                     unblocked_waiters,
                                     still_waiting,
                                     has_unshown_page,
                                     open_ask_tags,
+                                    unblocked_details,
+                                    parent_ready_note,
+                                    post_merge_note,
                                 ) = {
                                     let wait_state = state.clone();
                                     let coord_key = coordinator.clone();
@@ -2750,7 +3130,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     tokio::task::spawn_blocking(move || {
                                         let Ok(db) = open_gxserver_database(&wait_state.paths)
                                         else {
-                                            return (Vec::new(), Vec::new(), false, Vec::new());
+                                            return (
+                                                Vec::new(),
+                                                Vec::new(),
+                                                false,
+                                                Vec::new(),
+                                                Vec::new(),
+                                                None,
+                                                None,
+                                            );
                                         };
                                         let thread_rows =
                                             coordinators::cached_thread_rows(&coord_key);
@@ -2763,6 +3151,97 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                             );
                                         let items = coordinators::list_work_items(&db, &coord_key)
                                             .unwrap_or_default();
+                                        let unblocked_details: Vec<String> = unblocked
+                                            .iter()
+                                            .map(|wref| {
+                                                items
+                                                    .iter()
+                                                    .find(|it| {
+                                                        it.reference().eq_ignore_ascii_case(wref)
+                                                    })
+                                                    .map(|it| format!("{wref} (\"{}\")", it.title))
+                                                    .unwrap_or_else(|| wref.clone())
+                                            })
+                                            .collect();
+                                        // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119
+                                        // `unowned-pipeline-wake` + Q1120 `control-panel-workflows`):
+                                        // (1) If closing `done_ref` left an open parent with 0
+                                        //     remaining open children, wake the coordinator to
+                                        //     advance/close that parent.
+                                        // (2) If `done_ref` landed on `main` while its Outcome
+                                        //     Target requires an app/device rebuild OR an
+                                        //     owner-enabled Authorized Workflow enables post-merge
+                                        //     rebuilds, wake the coordinator immediately so there
+                                        //     is zero unowned gap after merge.
+                                        let done_item = items.iter().find(|it| {
+                                            it.reference().eq_ignore_ascii_case(&target_ref)
+                                        });
+                                        let parent_ready_note = done_item.and_then(|di| {
+                                            let pnum = di.parent_number?;
+                                            let parent = items.iter().find(|p| {
+                                                p.number == pnum
+                                                    && p.dropped_at.is_none()
+                                                    && p.finished_at.is_none()
+                                                    && p.status != "finished"
+                                            })?;
+                                            let open_sibs = items.iter().any(|s| {
+                                                s.parent_number == Some(pnum)
+                                                    && s.dropped_at.is_none()
+                                                    && s.finished_at.is_none()
+                                                    && s.status != "finished"
+                                            });
+                                            (!open_sibs).then(|| {
+                                                format!(
+                                                    "All sub-items of {} (\"{}\") are finished; advance or close {} to complete the task.",
+                                                    parent.reference(),
+                                                    parent.title,
+                                                    parent.reference()
+                                                )
+                                            })
+                                        });
+                                        let post_merge_note = done_item.and_then(|di| {
+                                            let mut blocks: Vec<String> = Vec::new();
+                                            if di.landed.eq_ignore_ascii_case("main") {
+                                                let meta = coordinators::read_item_outcome(
+                                                    &db, &coord_key, di.number,
+                                                );
+                                                let parent_target =
+                                                    di.parent_number.and_then(|pnum| {
+                                                        let pm = coordinators::read_item_outcome(
+                                                            &db, &coord_key, pnum,
+                                                        );
+                                                        (!pm.target.trim().is_empty())
+                                                            .then_some(pm.target)
+                                                    });
+                                                let requested_target =
+                                                    if !meta.target.trim().is_empty() {
+                                                        Some(meta.target.as_str())
+                                                    } else {
+                                                        parent_target.as_deref()
+                                                    };
+                                                if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                                                    &db,
+                                                    &coord_key,
+                                                    coordinators::RuleTrigger::AfterMerge,
+                                                    Some(&di.reference()),
+                                                    Some(&di.title),
+                                                    requested_target,
+                                                ) {
+                                                    blocks.push(block);
+                                                }
+                                            }
+                                            if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                                                &db,
+                                                &coord_key,
+                                                coordinators::RuleTrigger::AfterDone,
+                                                Some(&di.reference()),
+                                                Some(&di.title),
+                                                None,
+                                            ) {
+                                                blocks.push(block);
+                                            }
+                                            (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+                                        });
                                         // GitHub #1499 (Q1064): keep a worker thread open while an
                                         // ask it posted (`needs-you add`) is still unanswered,
                                         // including on the work item it just finished.
@@ -2784,7 +3263,15 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                             &db, &coord_key, &th_key,
                                         )
                                         .is_some();
-                                        (unblocked, waiting, unshown, open_asks)
+                                        (
+                                            unblocked,
+                                            waiting,
+                                            unshown,
+                                            open_asks,
+                                            unblocked_details,
+                                            parent_ready_note,
+                                            post_merge_note,
+                                        )
                                     })
                                     .await
                                     .unwrap_or((
@@ -2792,11 +3279,29 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                         Vec::new(),
                                         false,
                                         Vec::new(),
+                                        Vec::new(),
+                                        None,
+                                        None,
                                     ))
                                 };
+                                if !unblocked_details.is_empty() {
+                                    extra_wake_notes.push(format!(
+                                        "Unblocked items ready to start: {}.",
+                                        unblocked_details.join(", ")
+                                    ));
+                                }
+                                if let Some(ref pnote) = parent_ready_note {
+                                    extra_wake_notes.push(pnote.clone());
+                                }
+                                if let Some(ref mnote) = post_merge_note {
+                                    extra_wake_notes.push(mnote.clone());
+                                }
                                 let has_waiter = !unblocked_waiters.is_empty();
+                                let needs_pipeline_wake =
+                                    parent_ready_note.is_some() || post_merge_note.is_some();
                                 let quiet_done = !action.wake_requested
                                     && !has_waiter
+                                    && !needs_pipeline_wake
                                     && !has_unshown_page
                                     && !needs_coord
                                     && !had_page_failure;
@@ -2900,45 +3405,89 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     _ => (false, false, None),
                 }
             };
-        // Re-check ownership right before sending or suppressing: if the thread was adopted by
-        // another coordinator while this delivery was in flight, skip sending and leave it
-        // unsettled so the next tick delivers the report to its new coordinator.
-        let still_owned = {
+        // Re-check ownership AND coordinator liveness/handoff right before sending or suppressing:
+        // if the thread was adopted by another coordinator or this coordinator retired/closed
+        // while this delivery was in flight, never wake a closed/retired copy.
+        let (still_owned, live_target) = {
             let check_state = state.clone();
             let th_key = report.thread.key();
             let expected = coordinator.clone();
             tokio::task::spawn_blocking(move || {
-                open_gxserver_database(&check_state.paths)
+                let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                    return (true, Some(expected));
+                };
+                let owned = coordinators::read_thread(&db, &th_key.0, &th_key.1)
                     .ok()
-                    .and_then(|db| coordinators::read_thread(&db, &th_key.0, &th_key.1).ok())
                     .flatten()
-                    .is_some_and(|row| row.coordinator_key() == expected)
+                    .is_some_and(|row| row.coordinator_key() == expected);
+                let target = resolve_live_report_target_with_db(&check_state, &db, &expected);
+                (owned, target)
             })
             .await
-            .unwrap_or(true)
+            .unwrap_or((true, Some(coordinator.clone())))
         };
         if !still_owned {
             continue;
         }
+        let Some(send_target) = live_target else {
+            continue;
+        };
+        let final_message = if !suppress_wake && !extra_wake_notes.is_empty() {
+            let enriched_body = format!("{body}\n\n{}", extra_wake_notes.join("\n"));
+            agent_message(&report.sender, &enriched_body)
+        } else {
+            message
+        };
         let send_outcome = if suppress_wake {
+            let mut digest_lines: Vec<String> = Vec::new();
             if let Some(line) = suppress_digest {
+                digest_lines.push(line);
+            }
+            // Never silently discard buffered held/compaction turns when wake is suppressed
+            // (W181, Q1119 `remote-recovery-parity`): fold brief headlines into passive digest.
+            for queued in &earlier_turns {
+                let excerpt = coordinators::report_headline(queued, 140);
+                if !excerpt.is_empty() {
+                    digest_lines.push(format!(
+                        "Earlier turn from \"{}\": {excerpt}",
+                        report.sender.title
+                    ));
+                }
+            }
+            for held in &held_for_thread {
+                let excerpt = coordinators::report_headline(&held.text, 140);
+                if !excerpt.is_empty() {
+                    digest_lines.push(format!(
+                        "Earlier update from \"{}\": {excerpt}",
+                        report.sender.title
+                    ));
+                }
+            }
+            if !digest_lines.is_empty() {
                 let d_state = state.clone();
-                let d_coord = coordinator.clone();
+                let d_coord = send_target.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Ok(db) = open_gxserver_database(&d_state.paths) {
-                        coordinators::record_coordinator_digest(&db, &d_coord, &line);
+                        for line in digest_lines {
+                            coordinators::record_coordinator_digest(&db, &d_coord, &line);
+                        }
                     }
                 })
                 .await;
             }
             Ok(())
         } else {
-            send_to_coordinator(&state, &coordinator, &message, &send_request_id).await
+            send_to_coordinator(&state, &send_target, &final_message, &send_request_id).await
         };
         match send_outcome {
             Ok(()) => {
-                delivered_any = true;
-                failed_in_a_row = 0;
+                // Only real deliveries prove the coordinator is reachable; silent v2 digest
+                // completions must never reset broken-coordinator retry failure streaks
+                // (W181, Q1119 `remote-recovery-parity`).
+                if !suppress_wake {
+                    delivered_any = true;
+                    failed_in_a_row = 0;
+                }
                 let mut idle_progress = None;
                 let mut held_snapshot_to_save = None;
                 if let Ok(mut memory) = memory.lock() {
@@ -3165,16 +3714,24 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 delivered_any,
                 round_started,
             )
-        } else {
+        } else if delivered_any {
             clear_retry(&mut memory.retry, &coordinator);
             memory
                 .report_send_ids
                 .retain(|(owner, _), _| owner != &coordinator);
             None
+        } else {
+            None
         }
     });
-    // A round that reached an open coordinator with no failure ends what the row reports.
-    announce_round(&state, &coordinator, gave_up, !failed && coordinator_open).await;
+    // A round that actually reached an open coordinator with no failure ends what the row reports.
+    announce_round(
+        &state,
+        &coordinator,
+        gave_up,
+        !failed && delivered_any && coordinator_open,
+    )
+    .await;
 }
 
 /// The send ledger key of a quiet stretch's nudge, so a report retried after a failure does not
@@ -3506,6 +4063,9 @@ pub(super) fn coordinator_is_open(state: &AppState, coordinator: &SessionKey) ->
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
+    if coordinators::is_session_retired_owner(&db, coordinator) {
+        return false;
+    }
     DomainRepository::new(&db, state.metadata.server_id.as_str())
         .get_session(&coordinator.0, &coordinator.1)
         .ok()
@@ -3516,6 +4076,81 @@ pub(super) fn coordinator_is_open(state: &AppState, coordinator: &SessionKey) ->
                 "running" | "sleeping"
             )
         })
+}
+
+/// Resolves the live coordinator that should receive a report/note for `coordinator`: returns
+/// `Some(coordinator)` when open and unretired, `Some(successor)` when `coordinator` handed off
+/// to a verified open successor on this computer, or `None` when closed/retired with no local
+/// successor (never waking a closed copy).
+pub(super) fn resolve_live_report_target_with_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    coordinator: &SessionKey,
+) -> Option<SessionKey> {
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let server_id = state.metadata.server_id.as_str();
+    if coordinators::is_session_retired_owner(db, coordinator) {
+        return coordinators::resolve_verified_successor(db, &repository, server_id, coordinator)
+            .filter(|s| s.same_server)
+            .map(|s| (s.project_id, s.session_id));
+    }
+    let open = repository
+        .get_session(&coordinator.0, &coordinator.1)
+        .ok()
+        .flatten()
+        .is_some_and(|session| {
+            matches!(
+                effective_lifecycle_state(&session).as_str(),
+                "running" | "sleeping"
+            )
+        });
+    if open {
+        return Some(coordinator.clone());
+    }
+    coordinators::resolve_verified_successor(db, &repository, server_id, coordinator)
+        .filter(|s| s.same_server)
+        .map(|s| (s.project_id, s.session_id))
+}
+
+pub(super) fn resolve_live_report_target(
+    state: &AppState,
+    coordinator: &SessionKey,
+) -> Option<SessionKey> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    resolve_live_report_target_with_db(state, &db, coordinator)
+}
+
+/// Sends a final handover note to a running retired source coordinator without triggering
+/// retired-owner redirection (`allowWakeRetired: true`, only called when `source_running`).
+pub(crate) async fn send_handover_notice_to_running_source(
+    state: &AppState,
+    coordinator: &SessionKey,
+    message: &str,
+    send_request_id: &str,
+) -> std::result::Result<(), String> {
+    let body = json!({
+        "params": {
+            "projectId": coordinator.0,
+            "sessionId": coordinator.1,
+            "text": message,
+            "sendRequestId": send_request_id,
+            "allowWakeRetired": true,
+        }
+    });
+    let routed = crate::session_chat_send::handle_send_session_chat_message_http(
+        state,
+        "/api/sendSessionChatMessage".to_string(),
+        Uuid::new_v4().to_string(),
+        &body,
+    )
+    .await;
+    if routed.response.status().is_success() {
+        return Ok(());
+    }
+    let bytes = to_bytes(routed.response.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    Err(String::from_utf8_lossy(&bytes).to_string())
 }
 
 fn settle_undelivered(state: &AppState, thread: &ThreadRecord, sent_at: &str) {
@@ -3590,7 +4225,7 @@ pub(crate) fn republish_session_chat(state: &AppState, project_id: &str, session
 /// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before.
 fn refresh_thread_screen_waits(
     state: &AppState,
-    repository: &DomainRepository<'_>,
+    sessions: &mut coordinators::TickSessionCache<'_>,
     threads: &[(String, String)],
 ) {
     let generated_at = crate::presentation::now_iso();
@@ -3603,10 +4238,9 @@ fn refresh_thread_screen_waits(
     let waits = threads
         .iter()
         .filter(|(project_id, session_id)| {
-            let Some(session) = repository
-                .get_session(project_id, session_id)
-                .ok()
-                .flatten()
+            let key = (project_id.clone(), session_id.clone());
+            let Some(session) = sessions
+                .get(&key)
                 .filter(|session| effective_lifecycle_state(session) == "running")
             else {
                 return false;
@@ -3619,9 +4253,16 @@ fn refresh_thread_screen_waits(
             ) && crate::presentation::presentation_activity(&session, &generated_at)
                 == "working")
                 || agent.as_deref() == Some("antigravity")
-                || watched.contains(&(project_id.clone(), session_id.clone()))
+                || watched.contains(&key)
             {
+                let rev_before = crate::presentation::presentation_revision_write_generation();
+                let write_before = crate::domain::sessions_write_generation();
                 detector.detect_blocking(project_id, session_id, agent.as_deref(), false);
+                if crate::presentation::presentation_revision_write_generation() != rev_before
+                    || crate::domain::sessions_write_generation() != write_before
+                {
+                    sessions.invalidate(&key);
+                }
             }
             true
         })
@@ -3677,9 +4318,10 @@ pub(crate) fn prepare_coordinator_create_params(
 /// Hands a just-created orchestrator its role: installs the `ghostex-coordinator` skill for its
 /// agent and queues its first message (the skill line, then the create's first request) as a
 /// startup send, or, when the create asked to hold it (`coordinator.holdFirstMessage`), keeps it
-/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode or OpenCode orchestrator's chosen model goes first as a `/model` line
-/// (OpenCode's with the chosen variant after it), because neither has a launch model flag and the
-/// first message must run on the model the user picked.
+/// typed in the agent's box until the user starts it (session_chat_first_message.rs). A ZCode
+/// orchestrator's chosen model goes first as a `/model` line and an OpenCode one's as a deferred
+/// session-only model pick with its variant (GitHub #1845), because neither has a launch model flag
+/// and the first message must run on the model the user picked.
 pub(crate) fn start_orchestrator_role(
     state: &AppState,
     project_id: &str,
@@ -3687,7 +4329,13 @@ pub(crate) fn start_orchestrator_role(
     family: &str,
     params: &Map<String, Value>,
 ) -> std::result::Result<(), DomainStateError> {
-    if let Some(line) = coordinators::coordinator_model_line(family, params) {
+    if let Some(Value::Object(mut selection)) =
+        coordinators::coordinator_model_selection(family, params)
+    {
+        selection.insert("projectId".to_string(), json!(project_id));
+        selection.insert("sessionId".to_string(), json!(session_id));
+        crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
+    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
         queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
     }
     let first_request = coordinators::coordinator_create_request(params)?
@@ -3764,7 +4412,7 @@ pub(crate) async fn handle_promote_coordinator_http(
                         code: "internalError",
                         message: format!("SQLite gxserver state error: {error}"),
                     },
-                )
+                );
             }
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -3870,6 +4518,17 @@ pub(crate) fn handle_coordinator_http(
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, DomainStateError> {
+    handle_coordinator_http_with_caller(state, endpoint_path, db, repository, params, false)
+}
+
+pub(crate) fn handle_coordinator_http_with_caller(
+    state: &AppState,
+    endpoint_path: &str,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    owner_caller: bool,
+) -> std::result::Result<Value, DomainStateError> {
     // A GBot's chat keeps what it remembers in its bot's memory (server/src/gbots/memory/ops.rs).
     if let Some(answer) = crate::gbots::gbot_coordinator_remember(state, endpoint_path, db, params)?
     {
@@ -3877,9 +4536,14 @@ pub(crate) fn handle_coordinator_http(
     }
     // A Needs you to-do's Done, answer, Reply or Dismiss (session_needs_you/), which its dock row
     // sends as a coordinator ask's answer naming the to-do's tag.
-    if let Some(answer) =
-        crate::session_needs_you::route_board_answer(state, endpoint_path, db, repository, params)?
-    {
+    if let Some(answer) = crate::session_needs_you::route_board_answer(
+        state,
+        endpoint_path,
+        db,
+        repository,
+        params,
+        owner_caller,
+    )? {
         return Ok(answer);
     }
     // An ask a thread made with `ghostex needs-you add`: once the user answers it here, the
@@ -4220,9 +4884,30 @@ pub(crate) fn handle_coordinator_http(
                             );
                             let thread_label =
                                 output.result["threadTitle"].as_str().unwrap_or_default();
+                            // CDXC:Coordinators 2026-12-13 DECISION: after a thread posted four videos to Slack for the user and closed with `--landed none`, the finish was filed quietly in Recent and the user had to ask whether it was posted. The user approved: an outward action done for the user (a Slack or Teams post, an email sent, a file uploaded or shared, a ticket comment) finishes with `--landed posted`, which counts as a real result and posts an unread Finished card labelled "Posted" with the post's link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in Recent.
                             let is_landed_none = effective_landed.is_empty()
                                 || effective_landed.eq_ignore_ascii_case("none");
+                            let explicit_status = params.get("postStatus").and_then(Value::as_bool)
+                                == Some(true)
+                                || params.get("status").and_then(Value::as_bool) == Some(true);
+                            let has_external_link = links.iter().any(|u| {
+                                let t = u.trim();
+                                (t.starts_with("http://") || t.starts_with("https://"))
+                                    && !t.contains("/visual/")
+                            });
+                            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `non-code-finished`):
+                            // User: "i want to be able to see please when work finishes even if not
+                            // code related. i ask for something. i want to see it in finished
+                            // please."
+                            // Preserve W25 (`--landed posted` always posts unread with Posted pill
+                            // and URL priority, while routine `--landed none` triage/handoff/wrap-up
+                            // closures with no external link stay quiet in Recent right after the
+                            // user answered the item's ask/page). Any outward link or explicit
+                            // `--status` always reaches unread Finished even if `--landed none` was
+                            // passed.
                             let recently_answered = is_landed_none
+                                && !explicit_status
+                                && !has_external_link
                                 && item_recently_answered_by_user(
                                     state,
                                     db,
@@ -4233,9 +4918,6 @@ pub(crate) fn handle_coordinator_http(
                                     summary,
                                     &output.result,
                                 );
-                            // Open question page in Pings -> side fix logs quietly in Recent
-                            // (`Q1112`). No Live page -> unread in Finished by default, except
-                            // post-answer wrap-ups (`recently_answered`, `Q1093`/`Q1113`).
                             let pre_seen =
                                 has_open_question_page || (recently_answered && !checkpoint);
                             if let Some(status_id) =
@@ -4255,6 +4937,7 @@ pub(crate) fn handle_coordinator_http(
                                         details: card.details,
                                         action: card.action,
                                         pre_seen,
+                                        allow_same_title: false,
                                     },
                                 )
                             {
@@ -4337,8 +5020,281 @@ pub(crate) fn handle_coordinator_http(
                         details: String::new(),
                         action: None,
                         pre_seen: true,
+                        allow_same_title: false,
                     },
                 );
+            }
+        }
+    }
+    // Active coordinator hooks after `/api/coordinatorWork` (`W181`, Q1119):
+    // 1. Scope-version update push + stale review Live page retirement (`scope-version-guard`).
+    // 2. Wake coordinator when `delivered`, `drop`, or non-worker `done` unblocks waiting items
+    //    (`unowned-pipeline-wake`).
+    if endpoint_path == "/api/coordinatorWork" {
+        let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+        let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+        let (coord_pid, coord_sid) = if worker_scoped {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            (
+                params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        };
+        let coord_key = (coord_pid.clone(), coord_sid.clone());
+        let coord_is_v2 = !coord_pid.is_empty()
+            && !coord_sid.is_empty()
+            && crate::coordinators::is_coordinator_v2(db, &coord_key);
+        if coord_is_v2 && output.result.get("scopeBumped") == Some(&Value::Bool(true)) {
+            let item_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_num = output.result["number"].as_i64().unwrap_or(0);
+            let title = output.result["title"]
+                .as_str()
+                .unwrap_or(&item_ref)
+                .to_string();
+            let scope_ver = output.result["scopeVersion"].as_u64().unwrap_or(2) as u32;
+            let scope_note = output.result["scopeNote"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let retire_reviews = output.result["retireReviews"].as_bool().unwrap_or(true);
+            let updated_ms = output.result["scopeUpdatedAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|d| d.timestamp_millis())
+                .unwrap_or_else(now_ms);
+            let mut item_threads: Vec<(Option<String>, String, String)> = Vec::new();
+            for t in output.result["threads"].as_array().into_iter().flatten() {
+                let pid = t["projectId"].as_str().unwrap_or_default().to_string();
+                let sid = t["sessionId"].as_str().unwrap_or_default().to_string();
+                let srv = t["serverId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if !pid.is_empty() && !sid.is_empty() {
+                    item_threads.push((srv, pid, sid));
+                }
+            }
+            if retire_reviews && !item_threads.is_empty() {
+                let published = crate::session_chat_open_questions::read_published_page_ids(
+                    db, &coord_pid, &coord_sid,
+                );
+                let mut stale_ids: Vec<String> = Vec::new();
+                for id in published.into_iter().rev().take(40) {
+                    let Some(page) = crate::visual_pages::published_page_metadata(
+                        &state.paths.root_dir,
+                        &id,
+                        &coord_pid,
+                        &coord_sid,
+                    ) else {
+                        continue;
+                    };
+                    if page.retired || page.answered {
+                        continue;
+                    }
+                    let before_scope = page.created_ms.is_none_or(|ms| ms <= updated_ms);
+                    let from_item_thread = item_threads.iter().any(|(_, pid, sid)| {
+                        coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
+                    });
+                    if before_scope && from_item_thread {
+                        stale_ids.push(id);
+                    }
+                }
+                if !stale_ids.is_empty() {
+                    let _ = crate::visual_pages::retire_pages(state, &stale_ids);
+                    if let Some(obj) = output.result.as_object_mut() {
+                        obj.insert("retiredPages".to_string(), json!(stale_ids));
+                    }
+                }
+            }
+            let pushed_msg = format!(
+                "<ghostex-system>\nScope updated (v{scope_ver}) for {item_ref} (\"{title}\"):\n{scope_note}\n\nStop work on superseded parts immediately, follow the updated criteria, and replace any outdated review before asking the user for approval.\n</ghostex-system>"
+            );
+            let mut pushed_refs: Vec<String> = Vec::new();
+            for (srv, pid, sid) in item_threads {
+                let tkey = match &srv {
+                    Some(s) => format!("{s}:{pid}:{sid}"),
+                    None => format!("{pid}:{sid}"),
+                };
+                pushed_refs.push(tkey.clone());
+                enqueue_active_send(PendingActiveSend {
+                    target: (pid, sid),
+                    remote_server_id: srv,
+                    message: pushed_msg.clone(),
+                    request_id: format!("scope-update:{item_ref}:v{scope_ver}:{tkey}"),
+                    scope_sync: (item_num > 0).then_some((
+                        coord_key.clone(),
+                        item_num,
+                        tkey,
+                        scope_ver,
+                    )),
+                });
+            }
+            if !pushed_refs.is_empty() {
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("scopePushedTo".to_string(), json!(pushed_refs));
+                }
+            }
+        }
+        if coord_is_v2 && op == "delivered" {
+            let kind = output.result["event"].as_str().unwrap_or_default();
+            let event_name = output.result["name"].as_str().unwrap_or_default();
+            let thread_rows = coordinators::cached_thread_rows(&coord_key);
+            let unblocked =
+                coordinators::waiters_after_delivered(db, &coord_key, &thread_rows, kind);
+            if !unblocked.is_empty() {
+                let labels: Vec<String> = unblocked
+                    .iter()
+                    .map(|(r, t)| format!("{r} (\"{t}\")"))
+                    .collect();
+                let label = if event_name.is_empty() {
+                    kind.to_string()
+                } else {
+                    format!("{kind} ({event_name})")
+                };
+                enqueue_active_send(PendingActiveSend {
+                    target: coord_key.clone(),
+                    remote_server_id: None,
+                    message: format!(
+                        "Ghostex active trigger: {label} delivered. Unblocked items ready to start: {}.",
+                        labels.join(", ")
+                    ),
+                    request_id: format!("delivered-wake:{kind}:{}", now_ms()),
+                    scope_sync: None,
+                });
+            }
+        } else if coord_is_v2 && op == "answer" && owner_caller {
+            let item_ref = output.result["ref"].as_str().unwrap_or_default();
+            let title = output.result["title"].as_str().unwrap_or(item_ref);
+            let live_target = resolve_live_report_target_with_db(state, db, &coord_key)
+                .unwrap_or_else(|| coord_key.clone());
+            if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                db,
+                &coord_key,
+                coordinators::RuleTrigger::AfterApproval,
+                (!item_ref.is_empty()).then_some(item_ref),
+                (!title.is_empty()).then_some(title),
+                None,
+            ) {
+                enqueue_active_send(PendingActiveSend {
+                    target: live_target,
+                    remote_server_id: None,
+                    message: block,
+                    request_id: format!("rule-after-approval:{item_ref}:{}", now_ms()),
+                    scope_sync: None,
+                });
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("afterApprovalTriggered".to_string(), json!(true));
+                }
+            }
+        } else if coord_is_v2
+            && (op == "drop" || (op == "done" && !worker_scoped))
+            && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        {
+            let item_ref = output.result["ref"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_title = output.result["title"]
+                .as_str()
+                .unwrap_or(&item_ref)
+                .to_string();
+            let item_landed = output.result["landed"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let item_target = output.result["target"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if !item_ref.is_empty() {
+                let thread_rows = coordinators::cached_thread_rows(&coord_key);
+                let (unblocked, _) =
+                    coordinators::waiters_after_item_done(db, &coord_key, &thread_rows, &item_ref);
+                if !unblocked.is_empty() {
+                    let all_items =
+                        coordinators::list_work_items(db, &coord_key).unwrap_or_default();
+                    let labels: Vec<String> = unblocked
+                        .iter()
+                        .map(|wref| {
+                            all_items
+                                .iter()
+                                .find(|it| it.reference().eq_ignore_ascii_case(wref))
+                                .map(|it| format!("{wref} (\"{}\")", it.title))
+                                .unwrap_or_else(|| wref.clone())
+                        })
+                        .collect();
+                    enqueue_active_send(PendingActiveSend {
+                        target: coord_key.clone(),
+                        remote_server_id: None,
+                        message: format!(
+                            "Ghostex active trigger: {item_ref} settled ({op}). Unblocked items ready to start: {}.",
+                            labels.join(", ")
+                        ),
+                        request_id: format!("item-wake:{op}:{item_ref}:{}", now_ms()),
+                        scope_sync: None,
+                    });
+                }
+                if op == "done" {
+                    let mut triggered: Vec<String> = Vec::new();
+                    if item_landed.eq_ignore_ascii_case("main") {
+                        if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                            db,
+                            &coord_key,
+                            coordinators::RuleTrigger::AfterMerge,
+                            Some(&item_ref),
+                            Some(&item_title),
+                            item_target.as_deref(),
+                        ) {
+                            triggered.push(block);
+                        }
+                    }
+                    if let Some(block) = coordinators::standing_rules::matching_wakeup_block(
+                        db,
+                        &coord_key,
+                        coordinators::RuleTrigger::AfterDone,
+                        Some(&item_ref),
+                        Some(&item_title),
+                        None,
+                    ) {
+                        triggered.push(block);
+                    }
+                    if !triggered.is_empty() {
+                        if let Some(obj) = output.result.as_object_mut() {
+                            obj.insert("triggeredRules".to_string(), json!(triggered));
+                        }
+                    }
+                }
+            }
+        }
+        if coord_is_v2 && op == "done" {
+            let checklist = coordinators::standing_rules::before_done_checklist(db, &coord_key);
+            if !checklist.is_empty() {
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("beforeDoneRules".to_string(), json!(checklist));
+                }
             }
         }
     }
@@ -4895,7 +5851,35 @@ pub(crate) async fn handle_import_coordinator_work_http(
         skip_sleeping: params.get("skipSleeping").and_then(Value::as_bool) == Some(true),
         no_page: params.get("noPage").and_then(Value::as_bool) == Some(true),
         no_note: params.get("noNote").and_then(Value::as_bool) == Some(true),
+        include_parked: params.get("includeParked").and_then(Value::as_bool) == Some(true),
+        carry_notes: params
+            .get("carryNotes")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_u64)
+                    .filter(|v| *v > 0)
+                    .map(|v| v as usize)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        carry_notes_ref: params.get("carryNotesRef").and_then(Value::as_bool) == Some(true),
+        // Only the phase handler may bind an import to a durable receipt.
+        handoff_id: None,
+        transfer_pending: caller.is_users_own_caller()
+            || matches!(caller, crate::security::Principal::Peer { .. })
+                && (params.contains_key("carryNotes")
+                    || params.get("carryNotesRef") == Some(&Value::Bool(true))),
     };
+    if (options.carry_notes_ref || !options.carry_notes.is_empty())
+        && !caller.is_users_own_caller()
+        && !matches!(caller, crate::security::Principal::Peer { .. })
+    {
+        return fail(DomainStateError {
+            code: "forbidden",
+            message: "Select handoff notes on the owner's device.".into(),
+        });
+    }
     if options.include_sleeping && options.skip_sleeping {
         return fail(DomainStateError::bad_request(
             "Pass either includeSleeping or skipSleeping, not both.",
@@ -4940,7 +5924,7 @@ pub(crate) async fn handle_import_coordinator_work_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator import task failed: {error}"),
-            })
+            });
         }
     };
     if !moved_remote_threads.is_empty() {
@@ -5178,7 +6162,7 @@ pub(crate) async fn handle_convert_coordinator_to_v2_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator upgrade task failed: {error}"),
-            })
+            });
         }
     };
     if let Some(followup) = followup {
@@ -5246,7 +6230,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             _ => {
                 return fail(DomainStateError::bad_request(
                     "Sending a coordinator note needs projectId and sessionId.",
-                ))
+                ));
             }
         },
     };
@@ -5272,11 +6256,13 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         _ => None,
     };
     if peer_server.is_none() {
+        let forward_wake = params.get("wake").and_then(Value::as_bool) == Some(true);
         if let Some(outcome) = super::coordinator_remote_note::forward_to_remote_coordinator(
             state,
             &project_id,
             &session_id,
             &note,
+            forward_wake,
         )
         .await
         {
@@ -5330,14 +6316,32 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         let session = repository
             .get_session(&thread.project_id, &thread.session_id)?
             .ok_or_else(|| DomainStateError::not_found("The thread's session no longer exists."))?;
-        let coordinator_key = thread.coordinator_key();
-        if repository
-            .get_session(&coordinator_key.0, &coordinator_key.1)?
-            .is_none()
-        {
-            return Err(DomainStateError::not_found(
-                "The coordinator session no longer exists.",
-            ));
+        let mut coordinator_key = thread.coordinator_key();
+        let coord_session = repository.get_session(&coordinator_key.0, &coordinator_key.1)?;
+        let coord_retired_or_closed = coordinators::is_session_retired_owner(&db, &coordinator_key)
+            || coord_session.as_ref().is_none_or(|s| {
+                !matches!(effective_lifecycle_state(s).as_str(), "running" | "sleeping")
+            });
+        if coord_retired_or_closed {
+            if let Some(succ) = coordinators::resolve_verified_successor(
+                &db,
+                &repository,
+                db_state.metadata.server_id.as_str(),
+                &coordinator_key,
+            )
+            .filter(|s| s.same_server)
+            {
+                coordinator_key = (succ.project_id, succ.session_id);
+            } else if coord_session.is_none() {
+                return Err(DomainStateError::not_found(
+                    "The coordinator session no longer exists.",
+                ));
+            } else {
+                return Err(DomainStateError {
+                    code: "targetRetired",
+                    message: "This thread's coordinator is closed or retired with no active successor, so its note did not wake the closed copy.".to_string(),
+                });
+            }
         }
         let project = repository.get_project(&thread.project_id).ok().flatten();
         let names = agent_names(&repository);
@@ -5364,7 +6368,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             return fail(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator note task failed: {error}"),
-            })
+            });
         }
     };
 
@@ -5486,6 +6490,44 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 
 /// Returns true when a worker thread's final reply signals an unhandled blocker or failure
 /// that should still wake the coordinator even if the thread marked its item done.
+///
+/// CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
+/// v2 workers are instructed to write plain headings (`Blocked`, `## Blocked`) without decorative
+/// emojis (`brief.rs`). Recognize plain `Blocked` / `## Blocked` headings alongside bold/emoji
+/// forms so real blockers always wake the coordinator.
+/// Pages `thread` published with `ghostex show` that are not yet forwarded to its coordinator and
+/// still wait on the user (not retired or answered).
+fn unforwarded_published_page_ids(
+    state: &AppState,
+    thread_project: &str,
+    thread_session: &str,
+) -> Vec<String> {
+    let thread_key = format!("{thread_project}:{thread_session}");
+    crate::storage::open_gxserver_database(&state.paths)
+        .ok()
+        .map(|db| {
+            let already = crate::visual_pages::read_forwarded_thread_pages(&db, &thread_key);
+            crate::session_chat_open_questions::read_published_page_ids(
+                &db,
+                thread_project,
+                thread_session,
+            )
+            .into_iter()
+            .filter(|id| !already.contains(&id.to_ascii_lowercase()))
+            .filter(|id| {
+                crate::visual_pages::published_page_summary(
+                    &state.paths.root_dir,
+                    id,
+                    thread_project,
+                    thread_session,
+                )
+                .is_some_and(|summary| !summary.retired && !summary.answered)
+            })
+            .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn reply_needs_coordinator_attention(
     reply: &str,
     already_opened_holding_ask: bool,
@@ -5493,8 +6535,14 @@ pub(super) fn reply_needs_coordinator_attention(
     let lower = reply.to_ascii_lowercase();
     for line in lower.lines() {
         let trimmed = line.trim();
+        let heading_body = trimmed.trim_start_matches('#').trim();
+        let is_plain_blocked_heading = heading_body == "blocked"
+            || heading_body.starts_with("blocked:")
+            || heading_body.starts_with("blocked -");
         if !already_opened_holding_ask
-            && (trimmed.starts_with("🛑") || trimmed.contains("**blocked"))
+            && (trimmed.starts_with("🛑")
+                || trimmed.contains("**blocked")
+                || is_plain_blocked_heading)
         {
             return true;
         }
@@ -5503,6 +6551,169 @@ pub(super) fn reply_needs_coordinator_attention(
         }
     }
     false
+}
+
+/// Scans idle running v2 coordinators for open Outcome Items with zero active owner (`>= 2m`) or
+/// due `--until` waits, returning one-shot wake messages (deduplicated in SQLite metadata).
+fn collect_active_pipeline_wakes(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    coords: &[coordinators::CoordinatorKeyLifecycle],
+    sessions: &mut coordinators::TickSessionCache<'_>,
+    now: i64,
+) -> Vec<PendingActiveSend> {
+    let v2_keys = coordinators::v2_coordinator_keys(db);
+    if v2_keys.is_empty() {
+        return Vec::new();
+    }
+    let now_utc = chrono::Utc::now();
+    let now_iso_str = crate::presentation::now_iso();
+    let mut sends = Vec::new();
+    for coord in coords {
+        if matches!(coord.lifecycle_state.as_deref(), None | Some("stopped")) {
+            continue;
+        }
+        let coord_key = &coord.key;
+        if !v2_keys.contains(coord_key) {
+            continue;
+        }
+        if super::coordinator_compaction::is_holding_reports(coord_key) {
+            continue;
+        }
+        let Some(session) = sessions.get(coord_key) else {
+            continue;
+        };
+        if effective_lifecycle_state(&session) != "running" {
+            continue;
+        }
+        if crate::accounts::reset_used::waits_at_usage_limit(state, &session) {
+            continue;
+        }
+        // Only sweep idle coordinators (skip while actively working on a turn).
+        let activity = session
+            .pointer("/runtimeSettings/agentActivity/activity")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if activity == "working" {
+            continue;
+        }
+        let Ok(items) = coordinators::list_work_items(db, coord_key) else {
+            continue;
+        };
+        if items.is_empty() {
+            continue;
+        }
+        let mut active_local: HashSet<SessionKey> = HashSet::new();
+        if let Ok(threads) = coordinators::list_threads_for(db, &coord_key.0, &coord_key.1) {
+            for th in threads {
+                let th_key = th.key();
+                if th.is_resolved() || &th_key == coord_key {
+                    continue;
+                }
+                let th_sess = sessions.get(&th_key);
+                let st = coordinators::classify_thread_live(
+                    th_sess.as_deref(),
+                    coordinators::ThreadProgress::of(&th),
+                    &now_iso_str,
+                );
+                if matches!(
+                    st,
+                    coordinators::ThreadState::Working | coordinators::ThreadState::Waiting
+                ) {
+                    active_local.insert(th_key);
+                }
+            }
+        }
+        let mut active_remote: HashSet<(String, String, String)> = HashSet::new();
+        if let Ok(rthreads) = coordinators::list_remote_threads_for(db, coord_key) {
+            for rt in rthreads {
+                if rt.resolved_at.is_none()
+                    && rt.last_state.as_deref().is_some_and(|s| {
+                        s == coordinators::ThreadState::Working.as_str()
+                            || s == coordinators::ThreadState::Waiting.as_str()
+                    })
+                {
+                    active_remote.insert(rt.key());
+                }
+            }
+        }
+        let alerts = coordinators::find_unowned_pipeline_alerts(
+            &state.paths.root_dir,
+            db,
+            coord_key,
+            &items,
+            &active_local,
+            &active_remote,
+            now,
+        );
+        if !alerts.is_empty() {
+            let lines: Vec<String> = alerts
+                .iter()
+                .map(|a| {
+                    let target_part = if a.target.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [target: {}]", a.target)
+                    };
+                    format!(
+                        "- {} (\"{}\"){} : {}",
+                        a.item_ref, a.title, target_part, a.reason
+                    )
+                })
+                .collect();
+            let sig = alerts
+                .iter()
+                .map(|a| a.signature.as_str())
+                .collect::<Vec<_>>()
+                .join("|");
+            let unowned_rules = coordinators::standing_rules::matching_wakeup_block(
+                db,
+                coord_key,
+                coordinators::RuleTrigger::WhenUnowned,
+                None,
+                None,
+                None,
+            );
+            let mut msg = format!(
+                "Ghostex active pipeline check: open item(s) have no active owner:\n{}\nAssign the next thread (prioritizing any requested target first), close the item, or park/wait it explicitly.",
+                lines.join("\n")
+            );
+            if let Some(block) = unowned_rules {
+                msg.push_str("\n\n");
+                msg.push_str(&block);
+            }
+            sends.push(PendingActiveSend {
+                target: coord_key.clone(),
+                remote_server_id: None,
+                message: msg,
+                request_id: format!("pipeline-unowned:{}:{}", coord_key.1, sig),
+                scope_sync: None,
+            });
+        }
+        let due = coordinators::find_due_date_wait_alerts(db, coord_key, &items, now_utc);
+        if !due.is_empty() {
+            let lines: Vec<String> = due
+                .iter()
+                .map(|(r, t, until)| format!("- {r} (\"{t}\") due {until}"))
+                .collect();
+            let sig = due
+                .iter()
+                .map(|(r, _, u)| format!("{r}:{u}"))
+                .collect::<Vec<_>>()
+                .join("|");
+            sends.push(PendingActiveSend {
+                target: coord_key.clone(),
+                remote_server_id: None,
+                message: format!(
+                    "Ghostex active pipeline check: scheduled wait(s) are now due:\n{}\nResume, finish, or reschedule each item.",
+                    lines.join("\n")
+                ),
+                request_id: format!("pipeline-due:{}:{}", coord_key.1, sig),
+                scope_sync: None,
+            });
+        }
+    }
+    sends
 }
 
 #[cfg(test)]

@@ -74,7 +74,7 @@ fn kept() -> &'static Mutex<HashMap<Key, Kept>> {
     KEPT.get_or_init(Default::default)
 }
 
-/// `read`'s page of `path`, or the page the same read gave while the file is unchanged since.
+/// `read`'s page of `path`, or the shared cached page while the file is unchanged since.
 /// A file that cannot be stat'ed, and a read that fails, are never kept.
 pub(crate) fn tail_page(
     agent: SessionChatTranscriptAgent,
@@ -83,11 +83,11 @@ pub(crate) fn tail_page(
     before_offset: Option<u64>,
     caller: &'static Location<'static>,
     read: impl FnOnce() -> std::io::Result<SessionChatTailPage>,
-) -> std::io::Result<SessionChatTailPage> {
+) -> std::io::Result<std::sync::Arc<SessionChatTailPage>> {
     let tail = before_offset.is_none();
     let Ok(version) = crate::session_chat::read_transcript_file_version(path) else {
         note_read(path, caller, true, tail);
-        return read();
+        return read().map(std::sync::Arc::new);
     };
     let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
     let omp_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
@@ -111,11 +111,11 @@ pub(crate) fn tail_page(
             let page = entry.page.clone();
             drop(kept);
             note_read(path, caller, false, tail);
-            return Ok((*page).clone());
+            return Ok(page);
         }
     }
     note_read(path, caller, true, tail);
-    let page = read()?;
+    let shared = std::sync::Arc::new(read()?);
     // Still the file (and the rewinds) that was read: a change during the read keeps nothing.
     let current_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
         crate::session_chat_omp_local::sidecar_len_for_transcript(path)
@@ -130,7 +130,7 @@ pub(crate) fn tail_page(
         && current_sidecar_len == omp_sidecar_len
     {
         // A cursor past the end (a stitched one encodes its hop) counts as the file's end.
-        let bytes = match &page {
+        let bytes = match &*shared {
             SessionChatTailPage::Page {
                 before_offset: from,
                 ..
@@ -142,7 +142,6 @@ pub(crate) fn tail_page(
         };
         // A page larger than the whole cache is never kept.
         if bytes <= KEPT_BYTES {
-            let shared = std::sync::Arc::new(page.clone());
             if let Ok(mut kept) = kept().lock() {
                 // Earlier versions of a growing transcript can never hit again; drop them right
                 // away so dead pages do not linger in memory until `KEPT_BYTES` fills.
@@ -157,7 +156,7 @@ pub(crate) fn tail_page(
                         version,
                         rewinds,
                         omp_sidecar_len,
-                        page: shared,
+                        page: shared.clone(),
                         bytes,
                         used: Instant::now(),
                     },
@@ -166,7 +165,7 @@ pub(crate) fn tail_page(
             }
         }
     }
-    Ok(page)
+    Ok(shared)
 }
 
 /// Drops answers past the budgets, never `inserted` (the page just kept): the oldest large page

@@ -687,7 +687,7 @@ impl NativeChatView {
                 .border_color(amber.opacity(0.45))
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(aria.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(aria.clone()).build(window, cx)
                 })
                 .on_click(cx.listener(|chat, _, _, cx| {
                     cx.stop_propagation();
@@ -719,7 +719,7 @@ impl NativeChatView {
                 .text_color(amber)
                 .when(!meta.is_empty(), |pill| {
                     pill.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(meta.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(meta.clone()).build(window, cx)
                     })
                 })
                 .child(
@@ -746,7 +746,7 @@ impl NativeChatView {
                         .focus_visible(|style| style.bg(p.foreground.opacity(0.1)))
                         .hover(|style| style.bg(p.foreground.opacity(0.08)))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Fold the warning")
+                            crate::app::screenshot_mode::tooltip("Fold the warning")
                                 .build(window, cx)
                         })
                         .child(

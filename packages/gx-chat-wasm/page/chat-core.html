@@ -66,6 +66,17 @@
                                        packages/gx-chat-wasm `math::typeset` (args is a JSON text)
     sessionMenuLayout               -> the one session menu's layout (rows' names and icons, each
                                        spot's order), packages/gx-core `session_menu_layout::layout_json`
+    screenMask     [args]           -> Broadcast mode's mask for the phone's own screens
+                                       ({"ok": {texts, spans}}, offsets in UTF-16 code units),
+                                       src/screen_mask.rs `mask` (args: {"texts": [..], "style"?})
+    setKnownValues [args]           -> {"ok": {generation}}: the private values the mask hides,
+                                       the chat included, src/screen_mask.rs `known`
+                                       (args: {"values": [{"text", "kind"?}]})
+    realSelection  [args]           -> {"ok": {text, mapped}}: the real text behind a selection in
+                                       one masked chat field, or the selection as shown when it
+                                       does not map exactly, src/screen_mask.rs `real`
+                                       (args: {"scope", "selected"} with the message or card,
+                                       or {"shown", "real", "selected"} for one field)
   A core answer of {"error":{...}} (bad event, panicked core...) arrives as ok:false with that
   error, as the native module's `checked` throws it. Any op on a handle that was disposed or never
   created answers {"code":"disposed"}, as the native module's calls throw after dispose(). A success
@@ -199,6 +210,12 @@
         return { raw: callText('gx_typeset_math', [], [str(args[0])]) };
       case 'sessionMenuLayout':
         return { raw: callText('gx_session_menu_layout', [], []) };
+      case 'screenMask':
+        return { raw: callText('gx_screen_mask', [], [str(args[0])]) };
+      case 'setKnownValues':
+        return { raw: callText('gx_set_known_values', [], [str(args[0])]) };
+      case 'realSelection':
+        return { raw: callText('gx_real_selection', [], [str(args[0])]) };
       default:
         return { error: { code: 'unknownOp', message: 'No op named ' + JSON.stringify(op) + '.' } };
     }

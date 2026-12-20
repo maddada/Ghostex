@@ -129,7 +129,7 @@ impl ChangesView {
                 .when(on, |this| this.bg(hsla(s.selected)))
                 .hover(|this| this.bg(hsla(s.hover)))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip).build(window, cx)
                 })
                 .child(modal_icon(
                     icon,
@@ -190,8 +190,7 @@ impl ChangesView {
                         .when(self.jump_open, |this| this.bg(hsla(s.selected)))
                         .hover(|this| this.bg(hsla(s.hover)))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Jump to a file")
-                                .build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Jump to a file").build(window, cx)
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _, cx| {

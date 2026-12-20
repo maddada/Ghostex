@@ -24,7 +24,7 @@ pub(super) async fn route_grokbot_http(
     let worker_request_id = request_id.clone();
     let server_id = state.metadata.server_id.clone();
     let response = tokio::task::spawn_blocking(move || {
-        handle_domain_http(
+        handle_domain_http_blocking(
             &worker_state,
             worker_endpoint,
             worker_request_id,

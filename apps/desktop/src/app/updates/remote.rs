@@ -1,6 +1,6 @@
 //! Every connected computer's own Updates: its agent CLIs, tools, account switchers and extensions,
 //! read from that computer's gxserver (`/api/updates`, server/src/updates/) through the machine's
-//! tunnel, the way Settings > Remote reads and installs its Ghostex (remote_conn/app_update.rs).
+//! tunnel, the way Settings > Devices reads and installs its Ghostex (remote_conn/app_update.rs).
 //! Its items carry ids `remote:<machineId>:<id>`, so Update, Retry, Dismiss and the switch go back
 //! to the computer that listed them and run there.
 //!

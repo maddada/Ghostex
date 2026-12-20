@@ -49,7 +49,8 @@ pub(crate) fn drag_ghost_styled<E: Styled>(element: E, scale: f32) -> E {
 }
 
 /// A dragged item drawn as a sidebar session row: an optional leading icon and its title on one
-/// truncated line, `width` wide (or as wide as its title, up to a default-width sidebar).
+/// truncated line, `width` wide (or as wide as its title, up to a default-width sidebar). The
+/// title is masked while Broadcast mode is on.
 pub(crate) fn drag_ghost(
     title: impl Into<gpui::SharedString>,
     leading: Option<AnyElement>,
@@ -80,10 +81,11 @@ pub(crate) fn drag_ghost(
         None => row.pl(px(10.0 * scale)),
     };
     row.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .child(title.into().into_any_element()),
+        div().flex_1().min_w_0().truncate().child(
+            gpui::SharedString::from(crate::app::screenshot_mode::masked_string(
+                title.into().to_string(),
+            ))
+            .into_any_element(),
+        ),
     )
 }

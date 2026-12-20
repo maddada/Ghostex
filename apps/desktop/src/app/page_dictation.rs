@@ -67,8 +67,7 @@ impl PageDictation {
         let mut bridge = CefSurface::install_page_bridge(surface, &script, cx)?;
         let page = surface.downgrade();
         let mut dictation = Self::without_bridge(surface, shown, cx)?;
-        let dictate = dictation.dictate.downgrade();
-        let shown = dictation.shown.clone();
+        let handle_dictation = dictation.message_handler();
         dictation._bridge = Some(cx.spawn(async move |cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
@@ -89,9 +88,7 @@ impl PageDictation {
                         }
                         return;
                     }
-                    if let Some(dictate) = dictate.upgrade() {
-                        take_message(&dictate, &shown, &message, cx);
-                    }
+                    handle_dictation(&message, cx);
                 });
             }
         }));
@@ -184,9 +181,15 @@ impl PageDictation {
         })
     }
 
-    /// One message from the page's bridge; only Dictate's (`{"type":"dictate"}`) are taken.
-    pub(crate) fn take_message(&self, message: &Value, cx: &mut App) {
-        take_message(&self.dictate, &self.shown, message, cx);
+    /// The bridge can dispatch a message without borrowing the page that owns Dictate.
+    pub(crate) fn message_handler(&self) -> impl Fn(&Value, &mut App) + use<> {
+        let dictate = self.dictate.downgrade();
+        let shown = self.shown.clone();
+        move |message, cx| {
+            if let Some(dictate) = dictate.upgrade() {
+                take_message(&dictate, &shown, message, cx);
+            }
+        }
     }
 
     /// Stops a recording without typing it (kept as dismissed); a transcription in flight types

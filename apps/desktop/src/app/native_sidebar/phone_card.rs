@@ -8,7 +8,7 @@
 //!    no phone is paired. Connect a Phone opens the Connect a Phone window; Not now hides it. After
 //!    two answers it never comes back on this computer.
 //! 3. **Connect a Phone**: a slim entry while no phone is paired, so pairing is never only a ☰
-//!    menu row or Settings > Remote. Its × hides it for good (the ☰ menu keeps its row).
+//!    menu row or Settings > Devices. Its × hides it for good (the ☰ menu keeps its row).
 //!
 //! CDXC:RemotePairing 2026-12-06 DECISION:
 //! User (approved Q5 `phone_pairing_push`): bring Connect a Phone back somewhere visible while no
@@ -424,68 +424,44 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let insets = self.native_sidebar_side_insets(scale);
-        h_flex()
-            .id("native-sidebar-connect-phone")
-            .flex_shrink_0()
-            .ml(px(insets.left))
-            .mr(px(insets.right))
-            .mt(px(4.0 * scale))
-            .mb(px(4.0 * scale))
-            .h(px(28.0 * scale))
-            .pl(px(8.0 * scale))
-            .pr(px(4.0 * scale))
-            .gap(px(7.0 * scale))
-            .items_center()
-            .rounded(px(7.0 * scale))
-            .text_size(px(12.0 * scale))
-            .text_color(appearance.muted)
-            .cursor_pointer()
-            .hover(|row| row.bg(appearance.hover))
-            .occlude()
-            .on_click(cx.listener(|app, _, _, cx| {
-                cx.stop_propagation();
-                app.open_connect_phone(cx);
-            }))
-            .child(titlebar_svg_icon(
-                "modals/settings/device-mobile.svg",
-                13.0 * scale,
-                appearance.muted,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Connect a Phone"),
-            )
-            .child(
-                div()
-                    .id("native-sidebar-connect-phone-hide")
-                    .size(px(20.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(appearance.hover))
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Hide (still in the ☰ menu)")
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                        change_answers(|answers| answers.connect_hidden = true);
-                        cx.notify();
-                    }))
-                    .child(titlebar_svg_icon(
-                        "titlebar/x.svg",
-                        11.0 * scale,
-                        appearance.muted,
-                    )),
-            )
-            .into_any_element()
+        self.native_sidebar_bottom_bar_row(
+            "native-sidebar-connect-phone",
+            "modals/settings/device-mobile.svg",
+            "Connect a Phone",
+            4.0,
+            true,
+            appearance,
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            cx.stop_propagation();
+            app.open_connect_phone(cx);
+        }))
+        .child(
+            div()
+                .id("native-sidebar-connect-phone-hide")
+                .size(px(20.0 * scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                .cursor_pointer()
+                .hover(|button| button.bg(appearance.hover))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    change_answers(|answers| answers.connect_hidden = true);
+                    cx.notify();
+                }))
+                .child(titlebar_svg_icon(
+                    "titlebar/x.svg",
+                    11.0 * scale,
+                    appearance.muted,
+                )),
+        )
+        .into_any_element()
     }
 }
 

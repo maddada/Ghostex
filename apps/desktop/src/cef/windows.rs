@@ -37,8 +37,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LWA_ALPHA, MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, USER_DEFAULT_SCREEN_DPI,
-    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_RBUTTONDOWN,
-    WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    WH_KEYBOARD, WH_MOUSE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_RBUTTONDOWN, WM_SIZE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 const PUMP_WINDOW_CLASS_NAME: &str = "GhostexGpuiCefMessagePump";
@@ -195,12 +196,27 @@ unsafe extern "system" fn real_mouse_press_hook(
     if code == HC_ACTION as i32
         && matches!(
             wparam as u32,
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_MOUSEWHEEL
+                | WM_MOUSEHWHEEL
         )
         && lparam != 0
     {
         let hwnd = unsafe { (*(lparam as *const MOUSEHOOKSTRUCT)).hwnd };
-        note_real_press_in(hwnd);
+        // A scroll is no press: it closes the page's menus (receive_scroll in
+        // linux_x11_pointer_focus.rs) but answers no file chooser.
+        if !matches!(wparam as u32, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+            note_real_press_in(hwnd);
+        }
+        if matches!(
+            wparam as u32,
+            WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        ) {
+            note_page_press_in(hwnd);
+        }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
@@ -221,6 +237,19 @@ unsafe extern "system" fn real_key_press_hook(
 fn note_real_press_in(mut hwnd: HWND) {
     while !hwnd.is_null() {
         super::shell::note_real_user_press(hwnd.cast());
+        hwnd = unsafe { GetParent(hwnd) };
+    }
+}
+
+/// Reports a left press or a scroll in `hwnd` to the page whose host is it or one of its parents.
+///
+/// CDXC:ContextMenus 2026-12-15 WHY:
+/// User: right-click in a Live page, then a click on the page, and "the right click menu from before doesn't go away". The page taking focus was the only page press Windows reported (popup_dismissal::PagePointerPress), and a page keeps its focus while its own right-click menu is up (the menu window never activates), so the next click on it reported nothing. Linux reports the press itself (cef/linux_x11_pointer_focus.rs) and macOS its AppKit mouse-down; Windows now does too, from this hook. Left button and scrolls only, like Linux: the right-click that opens a menu must not count as a click away from it.
+fn note_page_press_in(mut hwnd: HWND) {
+    while !hwnd.is_null() {
+        if super::shell::receive_native_page_press(hwnd.cast()) {
+            return;
+        }
         hwnd = unsafe { GetParent(hwnd) };
     }
 }
@@ -396,6 +425,12 @@ pub(super) fn child_window_info(
         cef::WindowInfo::default().set_as_child(cef::sys::HWND(parent_native_view.cast()), bounds);
     window_info.runtime_style = cef::RuntimeStyle::ALLOY;
     window_info
+}
+
+/// A browser made in the background (`create_without_activating_window`): CEF creates its window
+/// without activating it, so the window it lives in never comes forward.
+pub(super) fn never_activate_on_creation(window_info: &mut cef::WindowInfo) {
+    window_info.ex_style |= WS_EX_NOACTIVATE;
 }
 
 /// The handle a windowless page names as its parent (CEF's own menus and dialogs).
@@ -848,10 +883,22 @@ pub(super) fn focus_gpui_root_view(native_view: *mut c_void) {
         return;
     }
     /*
-    CDXC:FocusRouting 2026-10-09 WHY:
-    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) moved the keyboard across windows. With an app modal open, the chat composer the closing sidebar menu had refocused reported its focus a moment later and this call activated the main window: Rename Session's selected title lost the caret to the chat box, and History (Quick Access), which closes when it loses focus, vanished after a split second. Like macOS's `makeFirstResponder`, it now only moves focus inside a window that is already active and foreground; when another app is foreground, `GetActiveWindow()` is null, so checking both foreground and active ensures we never pull Ghostex forward.
+    CDXC:FocusRouting 2026-12-16 WHY:
+    `SetFocus` on a window that is not active activates it, so this in-window handoff (meant to pull the keys out of a Chromium child) once moved the keyboard across windows: with an app modal open, the chat composer a closing sidebar menu had refocused activated the main window, so Rename Session lost its caret and History (Quick Access) vanished (2026-10-09). It therefore only moves focus inside the window that is already this thread's active window, like macOS's `makeFirstResponder`; while another app or another Ghostex window is active, `GetActiveWindow()` names that window or nothing, and the call does nothing. It no longer also requires `GetForegroundWindow()` to be this window (2026-10-09 to 2026-12-16): whenever the two disagreed while the main window was active, a click on the chat box or a terminal after a Browser or other page had the keys left them in Chromium, so the caret blinked in the chat box but typing went nowhere until a right-click menu re-activated the window.`SetFocus` inside the active window never activates or raises anything, so the foreground check added no protection.
     */
-    if !window_root_is_foreground_and_active(hwnd) {
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    let active = unsafe { GetActiveWindow() };
+    if root.is_null() || active != root {
+        crate::support_logs::append(
+            crate::support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalFocus.windowsRootFocusSkipped",
+            serde_json::json!({
+                "root": root as usize,
+                "active": active as usize,
+                "foreground": unsafe { GetForegroundWindow() } as usize,
+                "focus": unsafe { GetFocus() } as usize,
+            }),
+        );
         return;
     }
     super::shell::clear_active_native_view();

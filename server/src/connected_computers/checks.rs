@@ -268,7 +268,7 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
     for mut r in peers.into_values() {
         if r["state"] == "unknown" && r["serverId"].is_null() {
             r["detail"] =
-                json!("Saved here, with no active registration. Check the connection in Remote.");
+                json!("Saved here, with no active registration. Check the connection in Devices.");
         }
         devices.push(r);
     }
@@ -299,7 +299,7 @@ fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
                 r["agents"] = json!(if phone { "N/A" } else { "Unknown" });
                 if d.status == remote::PairedDeviceStatus::Legacy {
                     r["state"] = json!("legacy");
-                    r["fix"] = json!("Pair this device again in Remote.");
+                    r["fix"] = json!("Pair this device again in Devices.");
                 } else if let Some(t) = d
                     .last_seen_at
                     .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
@@ -454,7 +454,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                                         r["routeResult"] = json!("No response");
                                         r["state"] = json!("failed");
                                         r["agents"] = json!("Route failed");
-                                        r["fix"]=json!("Reconnect this saved route in Remote and check it again.");
+                                        r["fix"]=json!("Reconnect this saved route in Devices and check it again.");
                                     }
                                     None => {}
                                 }
@@ -496,7 +496,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                     }
                     if local["easyConnect"] == "Stopped" {
                         local["state"] = json!("failed");
-                        local["fix"]=json!("Easy Connect is enabled but stopped. Check the helper in Settings › Remote.");
+                        local["fix"]=json!("Easy Connect is enabled but stopped. Check the helper in Settings › Devices.");
                     }
                 }
                 Ok(Some(Ok((i, r)))) => devices[i] = r,

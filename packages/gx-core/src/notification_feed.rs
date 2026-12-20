@@ -24,8 +24,10 @@ pub const NOTIFICATION_FEED_STATE_MESSAGE_TYPE: &str = "notificationFeedState";
 /// `accountId`, and their `sessionId` names no session. `failed` is a session row for a run
 /// that ended on an error (server/src/notification_feed/failure.rs). `security` is a security log
 /// entry (server/src/audit/notify.rs): it carries `securityEntry`, and its `sessionId` names no
-/// session either.
-const KINDS: [&str; 9] = [
+/// session either. `computerLoad` is this computer running low on disk or memory
+/// (server/src/computer_load/notice.rs): its `sessionId` is `computer:load` and it carries
+/// `computerLoad: true`.
+const KINDS: [&str; 11] = [
     "finished",
     "needsInput",
     "bell",
@@ -35,6 +37,9 @@ const KINDS: [&str; 9] = [
     "resetExpiring",
     "resetRedeemed",
     "security",
+    // A Storage cleanup's "Freed 12 GB" row (server/src/notification_feed/store.rs); phones skip it.
+    "storage",
+    "computerLoad",
 ];
 
 /// What the panel and the jump keys ask for.
@@ -116,6 +121,10 @@ fn normalize_item(value: &Value) -> Option<Value> {
     if let Some(agent_name) = non_empty("agentName") {
         item.insert("agentName".into(), Value::from(agent_name));
     }
+    // A row a click answers with a view, not a session: `storage` opens Storage.
+    if let Some(open_view) = non_empty("openView") {
+        item.insert("openView".into(), Value::from(open_view));
+    }
     item.insert("body".into(), Value::from(text(raw, "body").unwrap_or("")));
     item.insert("createdAt".into(), Value::from(created_at));
     item.insert("id".into(), Value::from(id));
@@ -126,6 +135,9 @@ fn normalize_item(value: &Value) -> Option<Value> {
     item.insert("projectId".into(), Value::from(project_id));
     if let Some(entry) = raw.get("securityEntry").and_then(Value::as_u64) {
         item.insert("securityEntry".into(), Value::from(entry));
+    }
+    if raw.get("computerLoad") == Some(&Value::Bool(true)) {
+        item.insert("computerLoad".into(), Value::Bool(true));
     }
     let read = raw.get("read") == Some(&Value::Bool(true));
     let seen = raw.get("seen").and_then(Value::as_bool).unwrap_or(read);

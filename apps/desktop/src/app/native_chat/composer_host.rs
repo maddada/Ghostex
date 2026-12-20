@@ -177,9 +177,10 @@ impl Render for ComposerHost {
                                 .flex_shrink_0()
                                 .overflow_hidden()
                                 // CDXC:Clipboard 2026-12-12 WHY:
-                                // This band occludes the chat's hitbox along with the rows behind it. GPUI only delivers file drops to hovered hitboxes, so the band needs the same handler as the chat.
+                                // This band occludes the chat's hitbox along with the rows behind it. GPUI only delivers drops to hovered hitboxes, so the band needs the same handlers as the chat: files, and session rows dragged from the sidebar (the pane's own handler never saw those, so the ring stayed and nothing was typed).
                                 .occlude()
                                 .on_drop(cx.listener(NativeChatView::drop_composer_files))
+                                .on_drop(cx.listener(NativeChatView::drop_composer_session_rows))
                                 .when(!glass, |band| band.bg(p.background))
                                 .children(composer_backdrop)
                                 .children(composer_art_panel)

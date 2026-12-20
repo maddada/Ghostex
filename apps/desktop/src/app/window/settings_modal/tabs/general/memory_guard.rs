@@ -17,7 +17,7 @@ pub(super) fn memory_guard_section(
     g: &GeneralCx,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return None;
     }
     let enabled = g.values.bool(ENABLED);

@@ -113,6 +113,13 @@ pub(crate) struct NativeSidebarGroup {
     /// opens (gx-core `FolderProblemView`, native_sidebar/folder_mark.rs).
     #[serde(skip)]
     pub(crate) folder_problem: Option<ghostex_gx_core::FolderProblemView>,
+    /// The project's folders while it has extra folders: the header's folder count chip and the
+    /// rows it unfolds (native_sidebar/project_folders.rs).
+    #[serde(skip)]
+    pub(crate) folders: Option<std::sync::Arc<super::project_folders::NativeProjectFolders>>,
+    /// The folder rows are unfolded (gx-core `GroupCore::folders_expanded`).
+    #[serde(default)]
+    pub(crate) folders_expanded: bool,
     pub(crate) project_context: Option<Value>,
     pub(crate) remote_machine_context: Option<Value>,
     #[serde(deserialize_with = "deserialize_sessions")]

@@ -7,18 +7,13 @@
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
     PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key, select_field,
-    setting_row, settings_section, settings_select, static_note, text_field, toggle_field,
-    toggle_field_with,
+    setting_row, settings_section, settings_select, static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
 use super::AgentsTab;
-use super::model::{
-    agents_from_hud, resolve_title_generation_command, title_generation_options,
-    title_generation_preview,
-};
+use super::model::agents_from_hud;
 use super::select::DropdownOption;
-use super::title_picker::{QUICK_TASKS_OFF, TITLE_AGENT, TITLE_EFFORT, TITLE_MODEL, TitleRow};
 
 /// The Agent roles card's section (packages/settings-catalog/src/pages/agents.rs).
 pub(super) const AGENT_ROLES: &str = "agentRoles";
@@ -45,9 +40,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 const DEFAULT_PROMPT_AGENT: &str = "defaultPromptAgentId";
-const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
-const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
 /// Whether Chief of Staff adds GBots without asking (server/src/server/security_gates.rs).
 const CHIEF_ADDS_GBOTS: &str = "gbotsChiefAddsOnItsOwn";
 const HOME_SECRET_FOLDERS: &str = "homeSecretFolders";
@@ -127,7 +120,7 @@ impl AgentsTab {
             ));
         }
         if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
-            let description = "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.";
+            let description = "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.";
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
                 .filter(|agent| {
@@ -231,123 +224,6 @@ impl AgentsTab {
                 ));
             }
         }
-        let options = title_generation_options();
-        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-        let title_agent = values.choice(TITLE_AGENT, &allowed);
-        // CDXC:Settings 2026-11-27: Custom Title Command is a Power User Flag that stays under this
-        // row, so Custom is offered only while the page's Power User Flags show (or is picked).
-        let flags_shown = self
-            .store
-            .read(cx)
-            .power_user_flags_shown(super::super::super::model::SettingsTabId::Agents);
-        // CDXC:SessionTitles 2026-12-08 DECISION: a saved title agent that is switched off reads
-        // "Unavailable (<name>)" with a hint under the row, as the Default Prompt Agent does,
-        // instead of showing as a working choice. No hint before the agent list has loaded. The
-        // row opens the new session's model picker (title_picker.rs; see CDXC:SessionTitles
-        // 2026-12-08 DECISION on `TitleModelPick` in server/src/server/title_generation/title_command.rs).
-        let agent_on = |value: &str| agents.iter().any(|agent| agent.agent_id == value);
-        let title_agent_name = options
-            .iter()
-            .find(|option| option.value == title_agent)
-            .map(|option| option.label.clone())
-            .unwrap_or_else(|| title_agent.clone());
-        let quick_tasks_off = title_agent == QUICK_TASKS_OFF;
-        let title_off = title_agent != "custom"
-            && !quick_tasks_off
-            && !agents.is_empty()
-            && !agent_on(&title_agent);
-        if should_show_setting(&section, "titleGenerationAgent", self.row_tier) {
-            let custom = values.string(CUSTOM_TITLE_COMMAND);
-            // A retired agent's saved model and effort do not apply to the default agent.
-            let (title_model, title_effort) = if values.string(TITLE_AGENT) == title_agent {
-                (values.string(TITLE_MODEL), values.string(TITLE_EFFORT))
-            } else {
-                (String::new(), String::new())
-            };
-            let command = resolve_title_generation_command(&title_agent, &agents, &custom);
-            let preview = title_generation_preview(
-                &title_agent,
-                command.as_deref(),
-                &title_model,
-                &title_effort,
-            );
-            // CDXC:SessionTitles 2026-09-09 DECISION (agents.tsx): the exact command lives in this row's info tooltip; there is no preview area.
-            let summary = "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items.";
-            let description = if quick_tasks_off {
-                format!(
-                    "{summary}\n\nOff: sessions keep the names their agents give them, and Generate name, Catch me up and untitled board items ask you to turn it back on."
-                )
-            } else {
-                format!("{summary}\n\nCommand Ghostex sends:\n{preview}")
-            };
-            // See CDXC:SessionTitles 2026-12-09 DECISION in packages/settings-catalog/src/pages/agents.rs (the name).
-            let mut spec = RowSpec::new("Quick tasks model")
-                .description(description)
-                .modified(
-                    title_agent != default_text(TITLE_AGENT)
-                        || !title_model.is_empty()
-                        || !title_effort.is_empty(),
-                );
-            if title_off {
-                spec = spec.hint(format!(
-                    "{title_agent_name} is switched off. Switch it on in Agents, or pick another agent."
-                ));
-            }
-            let reset: PageAction<Self> = Rc::new(|page: &mut AgentsTab, _window, cx| {
-                for key in [TITLE_AGENT, TITLE_MODEL, TITLE_EFFORT] {
-                    let default = settings_catalog()
-                        .default_value(key)
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    page.save(key, default, cx);
-                }
-            });
-            rows.push(self.title_agent_row(
-                p,
-                TitleRow {
-                    agent: title_agent.clone(),
-                    model: title_model,
-                    effort: title_effort,
-                    agent_name: title_agent_name,
-                    unavailable: title_off,
-                    off: quick_tasks_off,
-                    show_custom: flags_shown || title_agent == "custom",
-                },
-                spec,
-                reset,
-                cx,
-            ));
-        }
-        if title_agent == "custom"
-            && should_show_setting(&section, "customTitleCommand", self.row_tier)
-        {
-            let value = values.string(CUSTOM_TITLE_COMMAND);
-            let description = if ghostex_gx_core::title_command_runs_agy(&value) {
-                format!(
-                    "Run this command with the title prompt on stdin. It should print only the title.\n\n{}",
-                    ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL
-                )
-            } else {
-                "Run this command with the title prompt on stdin. It should print only the title."
-                    .to_string()
-            };
-            rows.push(text_field(
-                self,
-                p,
-                CUSTOM_TITLE_COMMAND,
-                RowSpec::new("Custom Title Command")
-                    .description(description)
-                    .dependent()
-                    .modified(value != default_text(CUSTOM_TITLE_COMMAND)),
-                Some(reset_to(CUSTOM_TITLE_COMMAND)),
-                &value,
-                Some("title-generator"),
-                None,
-                None,
-                window,
-                cx,
-            ));
-        }
         rows.extend(scope_row);
         if rows.is_empty() {
             return None;
@@ -438,18 +314,6 @@ impl AgentsTab {
                     "Show Ghostex AI at the top of every Space. Off, it stays at the top of the Space you moved it to.",
                 ),
                 values.bool(SHOW_ON_ALL_SPACES),
-                cx,
-            ));
-        }
-        if should_show_setting(&section, CONFIRM_NEW_CHAT, self.row_tier) {
-            rows.push(toggle_field(
-                self,
-                p,
-                CONFIRM_NEW_CHAT,
-                RowSpec::new("Ask before New Chat").description(
-                    "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-                ),
-                values.bool(CONFIRM_NEW_CHAT),
                 cx,
             ));
         }

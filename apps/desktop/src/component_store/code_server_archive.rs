@@ -500,20 +500,48 @@ pub(crate) fn verify_installed_windows_code_server(
     Ok(())
 }
 
+/// `verify_installed_windows_code_server` without reading the WSL editor's archive: it and its
+/// checksum sidecar only have to exist. For status reads, which can run on the UI thread.
+pub(crate) fn check_installed_windows_code_server_files(
+    component_path: &Path,
+    component_version: &str,
+    windows_platform: &str,
+) -> Result<(), String> {
+    if windows_platform.starts_with("windows-native-") {
+        return verify_installed_windows_code_server(
+            component_path,
+            component_version,
+            windows_platform,
+        );
+    }
+    let linux_platform = installed_windows_code_server_linux_platform(windows_platform)?;
+    let archive_name = code_server_archive_name(component_version, linux_platform)?;
+    for file in [format!("{archive_name}.sha256"), archive_name] {
+        if !component_path.join(&file).is_file() {
+            return Err(format!("The installed WSL editor is missing {file}"));
+        }
+    }
+    Ok(())
+}
+
+fn installed_windows_code_server_linux_platform(
+    windows_platform: &str,
+) -> Result<&'static str, String> {
+    match windows_platform {
+        "windows-x64" => Ok("linux-x64"),
+        "windows-arm64" => Ok("linux-arm64"),
+        _ => Err(format!(
+            "Unsupported installed Windows code-server platform: {windows_platform}"
+        )),
+    }
+}
+
 pub(crate) fn verify_installed_windows_code_server_component(
     component_path: &Path,
     component_version: &str,
     windows_platform: &str,
 ) -> Result<VerifiedCodeServerArchive, String> {
-    let linux_platform = match windows_platform {
-        "windows-x64" => "linux-x64",
-        "windows-arm64" => "linux-arm64",
-        _ => {
-            return Err(format!(
-                "Unsupported installed Windows code-server platform: {windows_platform}"
-            ));
-        }
-    };
+    let linux_platform = installed_windows_code_server_linux_platform(windows_platform)?;
     let archive_name = code_server_archive_name(component_version, linux_platform)?;
     verify_code_server_archive(
         &component_path.join(archive_name),

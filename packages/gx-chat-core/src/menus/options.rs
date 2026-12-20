@@ -281,7 +281,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         agent_chip: None,
         fast: pill_values.fast,
         plan: pill_values.plan,
-        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-11-20 in
+        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
         // apps/desktop/src/app/screenshot_mode.rs).
         account_indicator: account_indicator(accounts.as_ref())
             .filter(|_| !state.core.screenshot_mode),

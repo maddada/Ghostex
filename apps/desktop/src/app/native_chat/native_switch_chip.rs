@@ -109,8 +109,7 @@ impl NativeChatView {
                 // extras/native_switch.rs).
                 .when(queued, |chip| {
                     chip.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip_text.clone())
-                            .build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip_text.clone()).build(window, cx)
                     })
                 })
                 .child(

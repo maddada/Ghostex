@@ -4,6 +4,7 @@
 //! translate-c package.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const apple_sdk = @import("apple_sdk");
 pub const Translator = @import("translate_c").Translator;
 
@@ -177,11 +178,22 @@ pub fn initTranslator(b: *std.Build, options: Options) !Translator {
                 switch (try apple_sdk.pathsForTarget(this_dep.builder, options.target.result)) {
                     inline else => |paths| break :libc_file paths.libc,
                 }
-            } else null,
+            } else windowsCrossLibcFile(b, options.target.result),
             .direct => |libc_file| libc_file,
         },
         .extra_args = options.extra_args,
     });
+}
+
+/// Cross-compiling for Windows MSVC from another OS, Zig cannot find the
+/// MSVC and Windows SDK headers, and `zig build --libc` does not reach the
+/// translate-c run step. Use the libc file `GHOSTTY_WINDOWS_LIBC` names (the
+/// same one passed to `--libc`) so translations see the Windows headers.
+fn windowsCrossLibcFile(b: *std.Build, target: std.Target) ?std.Build.LazyPath {
+    if (builtin.os.tag == .windows) return null;
+    if (target.os.tag != .windows or target.abi != .msvc) return null;
+    const path = b.graph.environ_map.get("GHOSTTY_WINDOWS_LIBC") orelse return null;
+    return .{ .cwd_relative = path };
 }
 
 /// Marshals linked system libraries into the `Translator.LinkSystemLib`

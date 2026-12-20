@@ -67,6 +67,13 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/openCoordinatorsV2NumbersPage",
     "/api/convertCoordinatorToV2",
     "/api/importCoordinatorWork",
+    // GitHub #1604: stable role addresses, verified resumable handoffs, explicit title-only
+    // remote session rename (authorized via relay headers/thread scope), and safe cleanup preview
+    // (cleanupGrants stays strictly local-only so remote peers never mint owner grants).
+    "/api/roleAddresses",
+    "/api/roleHandoff",
+    "/api/renameRemoteSession",
+    "/api/cleanup",
     // `ghostex agent-hooks status|install|uninstall --computer <name>`: Ghostex's own session
     // resume hooks on that computer, which a headless one has no other way to get (issue #431,
     // CDXC:AgentHooks 2026-11-07 FIX in agent_hooks/peer_start.rs).
@@ -105,6 +112,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
+    // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
+    "/api/mediaRemote",
     // Settings sync: one exchange trades both computers' synced settings (server/src/settings_sync/).
     "/api/settingsSyncExchange",
     // CDXC:ProjectStatus 2026-11-15: `ghostex project status` reads a project's checkout there
@@ -125,6 +135,21 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // CDXC:Extensions 2026-12-04 DECISION:
     // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
     crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
+    // `ghostex accounts hub setup --computer <name>`: sets up or takes over a CLIProxyAPI hub
+    // there, under the same owner check as the switches above (accounts/hub/setup/).
+    crate::accounts::hub::setup::ENDPOINT,
+    // CDXC:RemoteScreen 2026-12-14: `ghostex screen enable|disable --computer <name>` flips Remote
+    // screen here under the same owner check as the built-in extension switches above
+    // (remote_screen/switch.rs); anyone the relay lets through only reads it.
+    crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT,
+    // CDXC:Storage 2026-12-16: the Storage page shows each of the user's computers, through its
+    // relay (storage_extension/http.rs). Reads and scans are open; a removal, a real cleanup or a
+    // scanner install from here needs the owner's signed approval (`storageFromAnotherComputer`).
+    ghostex_gx_protocol::storage_component::STORAGE_STATE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_SCAN_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_GHOSTEX_SPACE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_REMOVE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_CLEAN_UP_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {

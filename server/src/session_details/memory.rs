@@ -174,9 +174,86 @@ fn fetch_process_table() -> Vec<Process> {
     parse_processes(&String::from_utf8_lossy(&bytes))
 }
 
+#[cfg(target_os = "linux")]
+fn linux_pss_bytes(pid: u32) -> Option<u64> {
+    if let Ok(rollup) = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) {
+        for line in rollup.lines() {
+            if let Some(rest) = line.strip_prefix("Pss:") {
+                if let Some(kb) = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|value| value.parse::<u64>().ok())
+                {
+                    return Some(kb.saturating_mul(1024));
+                }
+            }
+        }
+    }
+    if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        let mut anon = 0_u64;
+        let mut shmem = 0_u64;
+        let mut saw = false;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("RssAnon:") {
+                if let Some(kb) = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                {
+                    anon = kb;
+                    saw = true;
+                }
+            } else if let Some(rest) = line.strip_prefix("RssShmem:") {
+                if let Some(kb) = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                {
+                    shmem = kb;
+                    saw = true;
+                }
+            }
+        }
+        if saw {
+            return Some(anon.saturating_add(shmem).saturating_mul(1024));
+        }
+    }
+    None
+}
+
 #[cfg(unix)]
 fn memory_bytes_from_table(processes: &[Process], zmx_name: &str) -> Option<u64> {
-    let tree = session_tree(processes, zmx_name);
+    let mut tree = session_tree(processes, zmx_name);
+    #[cfg(target_os = "linux")]
+    {
+        // Include detached `ppid == 1` processes tagged with `ZMX_SESSION=<zmx_name>` and their trees.
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for process in processes {
+            children.entry(process.ppid).or_default().push(process.pid);
+        }
+        let mut seen: HashSet<u32> = tree.iter().copied().collect();
+        let prefix = format!("ZMX_SESSION={zmx_name}");
+        let mut queue = Vec::new();
+        for process in processes {
+            if process.ppid != 1 || seen.contains(&process.pid) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(format!("/proc/{}/environ", process.pid)) {
+                if bytes
+                    .split(|b| *b == 0)
+                    .any(|entry| entry == prefix.as_bytes())
+                {
+                    queue.push(process.pid);
+                }
+            }
+        }
+        while let Some(pid) = queue.pop() {
+            if seen.insert(pid) {
+                tree.push(pid);
+                queue.extend(children.get(&pid).into_iter().flatten().copied());
+            }
+        }
+    }
     if tree.is_empty() {
         return None;
     }
@@ -189,6 +266,10 @@ fn memory_bytes_from_table(processes: &[Process], zmx_name: &str) -> Option<u64>
             .map(|pid| {
                 #[cfg(target_os = "macos")]
                 if let Some(bytes) = phys_footprint_bytes(*pid) {
+                    return bytes;
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(bytes) = linux_pss_bytes(*pid) {
                     return bytes;
                 }
                 rss.get(pid).copied().unwrap_or_default()

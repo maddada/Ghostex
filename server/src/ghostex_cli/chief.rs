@@ -2,8 +2,8 @@
 //!
 //! - `status [--computer <name>] [--json]`: whether Chief is on, its session and its agent.
 //! - `guide`: the playbook Chief follows.
-//! - `open [--agent <id>]`, `new-chat`, `set-agent <id>`: the user's own terminal only; a session's
-//!   token is refused (gxserver checks it).
+//! - `open [--agent <id>]`, `new-chat`, `handoff`, `set-agent <id> [--model <m>] [--effort <e>]`:
+//!   the user's own terminal only; a session's token is refused (gxserver checks it).
 //! - `send [--computer <name>] "<text>"`: a message to this computer's Chief, or another
 //!   computer's, the way `ghostex agents send` delivers it.
 //! - `design-theme [--json]`: opens Chief with the theme-design request (Settings > Themes' AI
@@ -18,14 +18,15 @@ use super::{
 };
 
 const HELP: &str =
-    "Ghostex AI: the Ghostex-wide coordinator, pinned at the top of Main Hub in the sidebar.
+    "Ghostex AI: the Ghostex-wide coordinator, pinned at the top of the sidebar.
 
 USAGE
   ghostex chief status [--computer <name>] [--json]
   ghostex chief guide
   ghostex chief open [--agent <agent-id>] [--json]
   ghostex chief new-chat [--json]
-  ghostex chief set-agent <agent-id> [--json]
+  ghostex chief handoff [--agent <agent-id>] [--dry-run] [--json]
+  ghostex chief set-agent <agent-id> [--model <model>] [--effort <level>] [--json]
   ghostex chief send [--computer <name>] \"<text>\"
   ghostex chief design-theme [--json]
   ghostex chief theme-artist [--json]
@@ -34,8 +35,10 @@ status shows which session Ghostex AI is and which agent runs it.
 guide prints the playbook Ghostex AI follows. open starts Ghostex AI (the first time
 only) on --agent, or on your default agent (Settings > Agents) when you name none, with the
 model picked for it; its first message waits for Start in its chat; new-chat starts it fresh, keeping its memory and
-threads; set-agent moves it to another agent the same way. Only you can run
-those three, from your own terminal or Ghostex AI's menu in the sidebar. send
+threads; set-agent moves it to another agent the same way, and handoff does it
+once nothing is waiting to be sent in its chat. Only you can run those four: in
+a terminal outside Ghostex (a terminal tab inside Ghostex counts as an agent's),
+or from Ghostex AI's menu in the sidebar. send
 messages Ghostex AI (another computer's with --computer), which is how Ghostex AI on one
 computer hands work to Ghostex AI on another. design-theme opens Ghostex AI to
 design a theme with you, as the card at the top of Settings > Themes does: it
@@ -77,6 +80,42 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             json_output,
         ),
         "new-chat" => change("newChat", json!({}), &flags, json_output),
+        "handoff" => {
+            let dry_run = parsed.flags.truthy("dryRun");
+            let result = call_chief(
+                "handoff",
+                json!({
+                    "agentId": parsed.flags.text("agent"),
+                    "dryRun": dry_run,
+                }),
+                &flags,
+            )?;
+            if json_out_flag(json_output, &result) {
+                return Ok(());
+            }
+            if dry_run {
+                println!(
+                    "Pinned Chief handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
+                    result.pointer("/current/globalRef").and_then(Value::as_str).unwrap_or("-"),
+                    result["targetAgentId"].as_str().unwrap_or("-"),
+                    result.pointer("/counts/openWorkItems").and_then(Value::as_u64).unwrap_or(0),
+                    result.pointer("/counts/localThreads").and_then(Value::as_u64).unwrap_or(0),
+                );
+            } else {
+                println!(
+                    "Pinned Chief handed off: {} -> {} (role:chief)",
+                    result
+                        .pointer("/previous/globalRef")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-"),
+                    result
+                        .pointer("/chief/globalRef")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-"),
+                );
+            }
+            Ok(())
+        }
         "design-theme" => {
             // Its first open creates Chief's session, which can take longer than the usual 15 s
             // wait; gxserver drops a request whose caller stopped waiting, so the prompt was lost.
@@ -110,12 +149,30 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                         "Name the agent: ghostex chief set-agent <agent-id> (ghostex chief status lists them).".into(),
                     )
                 })?;
-            change("setAgent", json!({ "agentId": agent }), &flags, json_output)
+            change(
+                "setAgent",
+                json!({
+                    "agentId": agent,
+                    "agentModel": parsed.flags.text("model"),
+                    "agentEffort": parsed.flags.text("effort"),
+                }),
+                &flags,
+                json_output,
+            )
         }
         "send" => send(&parsed.rest, &parsed.flags, &flags),
         other => Err(CliError::Other(format!(
             "Unknown chief command: {other}. See ghostex chief --help."
         ))),
+    }
+}
+
+fn json_out_flag(json_output: bool, value: &Value) -> bool {
+    if json_output {
+        print_json(value);
+        true
+    } else {
+        false
     }
 }
 

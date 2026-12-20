@@ -38,7 +38,7 @@ use serde_json::{json, Value};
 use crate::ghostex_cli::tailcat_tunnel::{start_tailcat_tunnel, TailcatForwardPlan, TailcatTunnel};
 use crate::paths::GxserverPaths;
 
-use super::pair_device::match_words;
+use super::pair_device::{match_pin, match_words};
 
 const DEVICE_KEY_FILE: &str = "computer-device-key.pkcs8";
 /// tailcat's own name for the client key every client mode loads.
@@ -118,7 +118,7 @@ pub fn parse_computer_pairing_code(params: &Value) -> Result<ComputerPairingCode
         bail!("The Easy Connect code has no address or port.");
     }
     if code.secret.is_empty() {
-        bail!("This code can't pair a computer by itself. On the other computer, open Settings > Remote, click Connect a Computer, then Copy the code, and paste that code here. If it has no screen, run ghostex computer-code on it and paste the code it prints.");
+        bail!("This code can't pair a computer by itself. On the other computer, open Settings > Devices, click Connect a Computer, then Copy the code, and paste that code here. If it has no screen, run ghostex computer-code on it and paste the code it prints.");
     }
     Ok(code)
 }
@@ -255,6 +255,31 @@ pub fn device_sign(pkcs8: &[u8], payload: &[u8]) -> Result<String> {
     Ok(STANDARD.encode(signature.as_ref()))
 }
 
+/// Signs a trusted-manager enrollment proof (`ghostex-manager-enroll-v1`) with this computer's
+/// pairing device key so another computer that already paired with this one can enroll this app's
+/// door-only owner key headlessly (CDXC:Security 2026-12-17, W593 Q1836).
+pub fn sign_manager_enroll(
+    paths: &GxserverPaths,
+    target_server_id: &str,
+    new_key_id: &str,
+) -> Result<Value> {
+    let key = load_or_create_device_key(paths)?;
+    let public_key = device_public_key(&key)?;
+    let timestamp_ms = crate::security::now_ms();
+    let payload = ghostex_gx_protocol::approval::manager_enroll_signing_payload(
+        target_server_id,
+        new_key_id,
+        timestamp_ms,
+    )
+    .map_err(|error| anyhow!("{error}"))?;
+    let signature = device_sign(&key, &payload)?;
+    Ok(json!({
+        "devicePublicKey": public_key,
+        "timestampMs": timestamp_ms,
+        "signature": signature,
+    }))
+}
+
 fn platform_name() -> &'static str {
     match std::env::consts::OS {
         "macos" => "macos",
@@ -351,7 +376,7 @@ pub fn start_computer_pairing_with(
     link: Option<LinkPairing>,
 ) -> Result<Value> {
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
-        anyhow!("Install the Easy Connect helper first (Settings > Remote > Easy Connect).")
+        anyhow!("Install the Easy Connect helper first (Settings > Devices > Easy Connect).")
     })?;
     let tailcat_client_key = match &link {
         Some(link) => super::computer_link_keys::make_client_key(&binary, &link.key_file)?,
@@ -378,6 +403,7 @@ pub fn start_computer_pairing_with(
         "platform": platform_name(),
         "tailcatClientKey": tailcat_client_key,
         "deviceKey": { "algorithm": DEVICE_KEY_ALGORITHM, "publicKey": public_key },
+        "supportsPin": true,
     });
     // This computer's own sign-in key (CDXC:RemotePairing 2026-11-14 in computer_ssh_key.rs). Without
     // one the pairing still works and this computer signs in with the saved password there.
@@ -412,10 +438,24 @@ pub fn start_computer_pairing_with(
         .iter()
         .filter_map(|word| word.as_str().map(str::to_string))
         .collect();
-    // The words are worked out here too: a computer that names others isn't the one in the code.
+    let expected_pin = match_pin(&code.secret, &public_key);
+    let remote_pin = started
+        .get("pin")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|pin| !pin.is_empty())
+        .map(str::to_string);
+    // Verify the PIN when the remote computer supports PINs (Q1837), and always verify the
+    // matching digest against what we derived locally from the code's secret and our key.
+    if let Some(pin) = &remote_pin {
+        if pin != &expected_pin {
+            tunnel.stop();
+            bail!("The other computer showed a different PIN from this one, so pairing stopped. Show a new code there and try again.");
+        }
+    }
     if words != match_words(&code.secret, &public_key) {
         tunnel.stop();
-        bail!("The other computer showed different words from this one, so pairing stopped. Show a new code there and try again.");
+        bail!("The other computer showed a different verification code from this one, so pairing stopped. Show a new code there and try again.");
     }
     let computer_name = started
         .get("computerName")
@@ -440,8 +480,12 @@ pub fn start_computer_pairing_with(
                 unanswered_since: None,
             },
         );
-    let mut answer =
-        json!({ "pendingId": pending_id, "words": words, "computerName": computer_name });
+    let mut answer = json!({
+        "pendingId": pending_id,
+        "pin": remote_pin,
+        "words": words,
+        "computerName": computer_name,
+    });
     if link.is_some() {
         // What the other computer pinned and tells back (server_links.rs `door_link_offer`); an
         // older computer says nothing, and the caller stops.

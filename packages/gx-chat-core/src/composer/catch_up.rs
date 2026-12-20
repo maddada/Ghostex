@@ -62,6 +62,10 @@ pub struct CatchUp {
     pub error: Option<String>,
     /// Who wrote it from how much, under the summary.
     pub caption: Option<String>,
+    /// The real text of the words Broadcast mode masks (`realMarkdown`, `realCaption`), for the
+    /// summary's code block and table copies (`transcript::screen_mask::real_twin_key`).
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub real: serde_json::Map<String, Value>,
 }
 
 /// The button: closes an open card, or opens it and asks for a fresh summary.
@@ -202,5 +206,6 @@ pub fn document(state: &ChatState) -> CatchUp {
         copy_text,
         error: catch_up.error.clone().filter(|_| open),
         caption,
+        real: Default::default(),
     }
 }

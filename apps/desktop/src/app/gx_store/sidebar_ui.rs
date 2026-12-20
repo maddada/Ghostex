@@ -318,6 +318,18 @@ impl GhostexGpuiApp {
             .sidebar_mode
             .clone()
     }
+
+    /// The sidebar extensions moved below the Projects list, and that panel's height and fold.
+    /// The web build has the same accessor over its own store (apps/gpui-web/src/app/gx_store/host.rs).
+    pub(crate) fn gx_store_extension_dock(&self) -> &ghostex_gx_core::ExtensionDock {
+        &self
+            .gx_store
+            .sidebar_ui
+            .store
+            .state()
+            .collapse
+            .extension_dock
+    }
 }
 
 impl GhostexGpuiApp {

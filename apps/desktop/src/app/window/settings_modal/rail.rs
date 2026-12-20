@@ -133,7 +133,6 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let searching = store.is_searching();
     let active_tab = store.active_tab();
     let general = store.general_search();
-    let power_visible = store.keep_awake_on();
     let hotkey_sections = store.cached_hotkey_searches();
     let active_hotkey = store
         .active_section(SettingsTabId::Hotkeys)
@@ -154,12 +153,10 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
         }
         match tab {
             // The Interface pages: one catalog section each (CDXC:Settings 2026-11-18 in model.rs).
-            SettingsTabId::Theme => general.subsection_visible("theming", power_visible),
-            SettingsTabId::TextFonts => general.subsection_visible("textFonts", power_visible),
-            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom", power_visible),
-            SettingsTabId::WindowLayout => {
-                general.subsection_visible("windowLayout", power_visible)
-            }
+            SettingsTabId::Theme => general.subsection_visible("theming"),
+            SettingsTabId::TextFonts => general.subsection_visible("textFonts"),
+            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom"),
+            SettingsTabId::WindowLayout => general.subsection_visible("windowLayout"),
             SettingsTabId::Hotkeys => !sections.is_empty(),
             other => match other.general_group() {
                 Some(group) => general.group_visible(group),
@@ -855,14 +852,12 @@ pub(crate) fn rail_columns(
         .into_any_element()
 }
 
-/// Horizontal padding inside the narrow icon rail.
-const ICON_RAIL_PADDING_X: f32 = 3.0;
-/// Vertical padding inside the narrow icon rail.
-const ICON_RAIL_PADDING_Y: f32 = 8.0;
-/// Horizontal padding inside the sub-page list panel.
-const SUB_RAIL_PADDING_X: f32 = 4.0;
-/// Vertical padding inside the sub-page list panel.
-const SUB_RAIL_PADDING_Y: f32 = 10.0;
+/// CDXC:Settings 2026-12-17 DECISION: the user asked for the rail buttons' corners to match the panel border around them and for the same margin on every side ("make top smaller so it matches left/right"). One inset on all four sides of both rail panels; with the panel's 10px outer radius and 1px border, a 3px inset leaves the 6px button corners concentric (10 - 1 - 3 = 6).
+const RAIL_PANEL_INSET: f32 = 3.0;
+const ICON_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
+const ICON_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+const SUB_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
+const SUB_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
 /// Horizontal padding inside each sub-page row.
 const SUB_RAIL_ROW_PADDING_X: f32 = 5.0;
 

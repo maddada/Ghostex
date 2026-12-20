@@ -50,8 +50,148 @@ fn byte_offset(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
         .map(|index| boundaries[index].1)
 }
 
-/// Parse the draft's references directly from the shared core parser without a JSON round-trip.
+/// The kind of a Broadcast mode mask over a key, email or other private value in a chat box.
+pub(super) const BROADCAST_MASK_KIND: &str = "broadcastMask";
+
+/// `Some` while Broadcast mode masks the chat boxes, with the private values' generation, so the
+/// draft's masks are found again when either changes.
+pub(super) fn mask_key() -> Option<u64> {
+    crate::app::screenshot_mode::screenshot_mode_on()
+        .then(ghostex_gx_chat_core::screen_mask::known_values_generation)
+}
+
+/// Tells the chat host when Broadcast mode or its private values changed since a chat view last
+/// looked, so every open chat masks (or shows again) at once rather than on the host's next
+/// two-second settings pass. Cheap: one settings read and a compare per chat view paint.
+pub(super) fn nudge_chats_on_mask_change() {
+    static LAST: std::sync::Mutex<Option<Option<u64>>> = std::sync::Mutex::new(None);
+    let now = mask_key();
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *last != Some(now) {
+        let first = last.is_none();
+        *last = Some(now);
+        if !first {
+            crate::app::gx_chat::nudge_settings();
+        }
+    }
+}
+
+/// Parse the draft's references directly from the shared core parser without a JSON round-trip,
+/// with Broadcast mode's masks over what must not show (`broadcast_masks`).
 pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
+    if mask_key().is_none() {
+        return parse_draft_references(draft, None);
+    }
+    // Read as the Markdown it is sent as and as it is drawn: a pill's label joins the text around
+    // it (`API_KEY=[abc123](…)`, `[alice](…)@example.com`), also when its address is no link.
+    let mut pills: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> =
+        parse_draft_references(draft, None)
+            .into_iter()
+            .map(|reference| {
+                let label = written_label(draft, &reference.range);
+                (reference.range, label)
+            })
+            .collect();
+    pills.sort_by_key(|(pill, _)| pill.start);
+    let spans = ghostex_gx_chat_core::screen_mask::draft_spans(draft, &pills);
+    let mut references = parse_draft_references(draft, Some(&spans));
+    broadcast_masks(draft, &spans, &mut references);
+    references
+}
+
+/// A Broadcast mode mask over each key, email, IP or private value in the draft, cut around the
+/// pills it runs into.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY:
+/// A key pasted into the chat box on stream must not show, but it is still sent as typed (Broadcast mode is display only). The mask is an inline replacement like a pill: the buffer keeps the text, the caret steps over the mask as one piece and Delete removes it whole, and unlike a pill a double click never opens it (OrcDev: "Seeing a hidden value: Turn Broadcast mode off. No hover or click reveal."). It has no tooltip, so a hover shows nothing either.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a mask that ran into a pill used to be dropped whole, so `password=abc123[1](https://a.b)` showed `abc123` once the link was a pill (phone review). The mask is cut around each pill instead, as the phone's chat box does; a piece cut from its value is drawn as a plain mask, so no part of the value's kind or prefix reads.
+fn broadcast_masks(
+    draft: &str,
+    spans: &[ghostex_gx_chat_core::screen_mask::MaskSpan],
+    references: &mut Vec<ComposerReference>,
+) {
+    use ghostex_gx_chat_core::screen_mask::{MaskKind, MaskSpan, MaskStyle, apply_spans};
+    if spans.is_empty() {
+        return;
+    }
+    let mut pills: Vec<std::ops::Range<usize>> = references
+        .iter()
+        .map(|reference| reference.range.clone())
+        .collect();
+    pills.sort_by_key(|range| range.start);
+    // Both are in order and the pills do not overlap: each span looks only at the pills from the
+    // first one not before it.
+    let mut first = 0;
+    for &span in spans {
+        while pills.get(first).is_some_and(|pill| pill.end <= span.start) {
+            first += 1;
+        }
+        let mut from = span.start;
+        let mut pieces = Vec::new();
+        for pill in pills[first..]
+            .iter()
+            .take_while(|pill| pill.start < span.end)
+        {
+            if pill.end <= from {
+                continue;
+            }
+            if pill.start > from {
+                pieces.push(from..pill.start);
+            }
+            from = from.max(pill.end);
+        }
+        if from < span.end {
+            pieces.push(from..span.end);
+        }
+        for piece in pieces {
+            let whole = piece == (span.start..span.end);
+            let local = MaskSpan {
+                start: 0,
+                end: piece.end - piece.start,
+                ..if whole {
+                    span
+                } else {
+                    MaskSpan {
+                        keep: 0,
+                        kind: MaskKind::Value,
+                        ..span
+                    }
+                }
+            };
+            let pill = apply_spans(&draft[piece.clone()], &[local], MaskStyle::Fixed);
+            references.push(ComposerReference {
+                range: piece,
+                kind: BROADCAST_MASK_KIND.to_owned(),
+                label: String::new(),
+                path: String::new(),
+                pill,
+                revealed: false,
+            });
+        }
+    }
+    references.sort_by_key(|reference| reference.range.start);
+}
+
+/// Where a pill's label is written in the draft (`[label](…)`), or the whole pill.
+fn written_label(draft: &str, pill: &std::ops::Range<usize>) -> std::ops::Range<usize> {
+    match draft[pill.clone()].find("](") {
+        Some(close) if draft[pill.start..].starts_with('[') => pill.start + 1..pill.start + close,
+        _ => pill.clone(),
+    }
+}
+
+/// The draft's references; with Broadcast mode's `spans` over the draft, a pill whose label holds
+/// a key, email, IP or private value is drawn from the masked label, and a pill inside a masked
+/// value (`API_KEY="[abc123](https://a.org)"`) is drawn as a mask.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a pill draws its label, not the text under it, so the draft's masks never reached it: `[alice@example.com](https://a.org)`, `API_KEY=[abc123](…)` and a pill inside a quoted key drew their values, also in a session pill's title and a page pill's tooltip (desktop reviews). The detector reads the whole label, before the pill shortens it, so a value the shortening would cut is still found. The pill keeps its address, so it still opens what it points at.
+fn parse_draft_references(
+    draft: &str,
+    spans: Option<&[ghostex_gx_chat_core::screen_mask::MaskSpan]>,
+) -> Vec<ComposerReference> {
+    use ghostex_gx_chat_core::composer::reference_pills::reference_pill_text;
+    use ghostex_gx_chat_core::screen_mask::mask_text;
     let rows = ghostex_gx_chat_core::composer::queries::composer_references(draft);
     if rows.is_empty() {
         return Vec::new();
@@ -61,12 +201,38 @@ pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
         .filter_map(|reference| {
             let start = byte_offset(&boundaries, reference.start)?;
             let end = byte_offset(&boundaries, reference.end)?;
+            let mut label = reference.label;
+            let pill = match spans {
+                None => reference.pill,
+                Some(spans) => {
+                    // A mask inside the pill's address (a link's secret parameter) leaves the
+                    // label as it is.
+                    let written = written_label(draft, &(start..end));
+                    // The spans are in order: the first one ending after the label starts.
+                    let first = spans.partition_point(|span| span.end <= written.start);
+                    let covered = spans
+                        .get(first)
+                        .is_some_and(|span| span.start < written.end);
+                    match mask_text(&label) {
+                        _ if covered => {
+                            // The label is drawn in the pill, a session pill's title and the
+                            // tooltips (`Live page: …`): all of them show the mask.
+                            label = "••••••••".to_string();
+                            reference_pill_text(&label, &reference.path, reference.kind)
+                        }
+                        std::borrow::Cow::Owned(label) => {
+                            reference_pill_text(&label, &reference.path, reference.kind)
+                        }
+                        std::borrow::Cow::Borrowed(_) => reference.pill,
+                    }
+                }
+            };
             (start < end).then_some(ComposerReference {
                 range: start..end,
                 kind: reference.kind.as_str().to_owned(),
-                label: reference.label,
+                label,
                 path: reference.path,
-                pill: reference.pill,
+                pill,
                 revealed: false,
             })
         })
@@ -145,6 +311,13 @@ pub(super) fn replacements(
             if is_stand_in_kind(&reference.kind) {
                 return Some(stand_in_replacement(reference, appearance, font_px));
             }
+            if reference.kind == BROADCAST_MASK_KIND {
+                return Some(
+                    InlineReplacement::new(reference.range.clone(), reference.pill.clone())
+                        .color(appearance.muted)
+                        .pointer(false),
+                );
+            }
             let color = markdown_links::composer_color(&reference.kind, appearance)?;
             // A mention of another session (gx-chat-core `session_mentions.rs`) leads with that
             // session's agent logo, as its pill does in the transcript.
@@ -204,7 +377,9 @@ pub(super) fn replacements(
                     // User: hovering a composer pill shows the path, URL, or whatever else it
                     // points at, because the pill hides the markdown destination. React shows the
                     // same thing from `session-chat-lexical-input.tsx`.
-                    .tooltip(if reference.kind == "sideChat" {
+                    // CDXC:ScreenshotMode 2026-12-16 WHY: while broadcasting the hover shows them
+                    // masked (the Broadcast mode plan's decisions on record).
+                    .tooltip(crate::app::screenshot_mode::masked_string(if reference.kind == "sideChat" {
                         "Side chat: sent to the agent as a side question (/btw). Click to remove."
                             .to_string()
                     } else if reference.kind == "comment" {
@@ -279,7 +454,7 @@ pub(super) fn replacements(
                         )
                     } else {
                         reference.path.clone()
-                    }),
+                    })),
             )
         })
         .collect()
@@ -328,7 +503,10 @@ fn session_replacement(
     let lead = spaces(icon_inset + SESSION_ICON_PX + gap);
     let text = format!(
         "{lead}{}{}",
-        session_title(&reference.label),
+        // Drawn from the label, not the pill: masked the same way (`parse_draft_references`).
+        session_title(&crate::app::screenshot_mode::masked_string(
+            reference.label.as_str()
+        )),
         spaces(padding + margin)
     );
     InlineReplacement::new(reference.range.clone(), text)
@@ -412,10 +590,13 @@ impl NativeChatView {
         appearance: &ChatAppearance,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_reference_draft.as_deref() != Some(self.draft.as_str()) {
+        if self.composer_reference_draft.as_deref() != Some(self.draft.as_str())
+            || self.composer_reference_mask != mask_key()
+        {
             let draft = self.draft.clone();
             self.composer_references = parse_draft(&draft);
             self.composer_reference_draft = Some(draft);
+            self.composer_reference_mask = mask_key();
             self.composer_stand_ins_state = None;
             // Editing the draft moves every reference, so a click that has not opened yet no
             // longer refers to what the user pressed.
@@ -522,8 +703,9 @@ impl NativeChatView {
         else {
             return false;
         };
-        // An upload's stand-in has nothing to open yet, and is never expanded into its source.
-        if is_stand_in_kind(&reference.kind) {
+        // An upload's stand-in has nothing to open yet, and is never expanded into its source; a
+        // Broadcast mode mask never opens either (`broadcast_masks`).
+        if is_stand_in_kind(&reference.kind) || reference.kind == BROADCAST_MASK_KIND {
             return true;
         }
         // The Side Chat pill has nothing to open; a click takes it off, as the tooltip says.

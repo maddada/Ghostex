@@ -150,6 +150,8 @@ pub(super) fn handle_link_press(
     cx: &mut gpui::App,
 ) -> bool {
     // Decoded through command_from_href, so a press address carries what a run link may: one line.
+    // The address is never masked (gx-chat-core `transcript/screen_mask.rs` `chat_spans`): it is
+    // the real command even while Broadcast mode masks the span drawn for it.
     if let Some(encoded) = href.strip_prefix(COPY_PRESS_PREFIX) {
         if let Some(command) = command_from_href(&format!("{RUN_COMMAND_HREF_PREFIX}{encoded}")) {
             crate::app::helpers::gpui_copy_to_clipboard(ClipboardItem::new_string(command), cx);

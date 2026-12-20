@@ -274,7 +274,15 @@ fn start(state: &mut ChatState, config: &StartConfig, context: &ChatContext) -> 
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
+    // Overlap `Effect::Subscribe` with `ReadComposerBoot` and `ReadRetainedSnapshot` so the
+    // WebSocket subscription frame leaves immediately instead of waiting on local storage.
+    let limit = state.messages.limit;
+    state.session.boot_subscribed_limit = Some(limit);
     vec![
+        Effect::Subscribe {
+            limit,
+            catalog: true,
+        },
         Effect::ReadComposerBoot { request_id },
         crate::session::persistence::read_at_boot(),
     ]
@@ -288,7 +296,17 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
-    vec![Effect::ReadComposerBoot { request_id }]
+    let mut effects = Vec::with_capacity(2);
+    if state.session.boot_subscribed_limit.is_none() {
+        let limit = state.messages.limit;
+        state.session.boot_subscribed_limit = Some(limit);
+        effects.push(Effect::Subscribe {
+            limit,
+            catalog: true,
+        });
+    }
+    effects.push(Effect::ReadComposerBoot { request_id });
+    effects
 }
 
 /// `start`'s own `.catch`: the transcript is emptied and the document becomes the error state.
@@ -300,7 +318,11 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
 fn boot_failed(state: &mut ChatState, error: &str) -> Vec<Effect> {
     state.session.boot_read_request = None;
     state.core.boot_error = Some(error.to_string());
-    Vec::new()
+    if state.session.boot_subscribed_limit.take().is_some() {
+        vec![Effect::Unsubscribe]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The boot read answered: adopt the client id and the cached transcript, then subscribe and seed.
@@ -457,18 +479,26 @@ pub fn boot_read(
         .timers
         .arm_interval(TIMER_STALL, context.now_ms, STALL_CHECK_INTERVAL_MS as f64);
 
+    let already_subscribed = state.session.boot_subscribed_limit.take();
     let seed = if config.light_seed {
         crate::session::reads::issue_light_seed(state, context)
     } else {
         issue_read(state, context, ReadKind::Seed, None)
     };
-    vec![
-        Effect::Subscribe {
+    let mut effects = Vec::with_capacity(2);
+    match already_subscribed {
+        Some(subscribed_limit) if state.messages.limit <= subscribed_limit => {}
+        Some(_) => effects.push(Effect::Subscribe {
+            limit: state.messages.limit,
+            catalog: false,
+        }),
+        None => effects.push(Effect::Subscribe {
             limit: state.messages.limit,
             catalog: true,
-        },
-        seed,
-    ]
+        }),
+    }
+    effects.push(seed);
+    effects
 }
 
 /// One accepted frame.
@@ -534,7 +564,12 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             let folded = fold_state(carried, StateCarrier::Snapshot(snapshot));
             // The view takes the frame's own fields (`applyAuthoritative(event, …)`); the fold
             // below is what is retained.
-            let own = crate::session::fold::snapshot_frame_result(snapshot);
+            let mut own = crate::session::fold::snapshot_frame_result(snapshot);
+            if own.state.resource_index.is_some() {
+                if let Some(folded_index) = folded.result.state.resource_index.as_ref() {
+                    own.state.resource_index = Some(folded_index.clone());
+                }
+            }
             accept_authoritative_frame(
                 &mut state.messages.position,
                 &snapshot.base.server_id,
@@ -546,8 +581,13 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             // a frame that carries any of them carries all three (`controller.ts`, the
             // `'sessionAgentId' in event` test).
             let before = FrameIdentity::capture(state);
-            let mut moved =
-                side_state_moves(state, snapshot.lifecycle.as_ref(), true, &snapshot.state);
+            let mut moved = crate::session::frame_publish::side_state_moves_with_folded(
+                state,
+                snapshot.lifecycle.as_ref(),
+                true,
+                &snapshot.state,
+                folded.result.state.resource_index.as_ref(),
+            );
             if crate::session::fold::snapshot_owns_draft_agents(snapshot) {
                 // The read path's `carries_new_agents`, plus the clear an owned `null` makes: the
                 // switcher leaving is a change the document must publish too.
@@ -649,8 +689,18 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                     };
                     state.messages.snapshot = Some(folded);
                     let before = FrameIdentity::capture(state);
-                    let moved =
-                        side_state_moves(state, frame.lifecycle.as_ref(), false, &frame.state);
+                    let folded_resource_index = state
+                        .messages
+                        .snapshot
+                        .as_ref()
+                        .and_then(|f| f.result.state.resource_index.as_ref());
+                    let moved = crate::session::frame_publish::side_state_moves_with_folded(
+                        state,
+                        frame.lifecycle.as_ref(),
+                        false,
+                        &frame.state,
+                        folded_resource_index,
+                    );
                     crate::session::apply::apply_state_frame(state, frame, context);
                     crate::session::apply::share_side_with_fold(state);
                     if moved || before != FrameIdentity::capture(state) {

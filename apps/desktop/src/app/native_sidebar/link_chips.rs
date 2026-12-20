@@ -53,7 +53,11 @@ pub(crate) fn ui_text_width(text_system: &WindowTextSystem, text: &str, size: f3
 /// How wide `session_link_chip_body` draws, unscaled: glyph, gap, label, and a PR's checks mark.
 fn link_chip_width(text_system: &WindowTextSystem, link: &SessionLink, text_size: f32) -> f32 {
     12.0 + 3.0
-        + ui_text_width(text_system, &link.label, text_size)
+        + ui_text_width(
+            text_system,
+            &crate::app::screenshot_mode::masked_string(link.label.clone()),
+            text_size,
+        )
         + if link.checks.is_some() {
             3.0 + 12.0
         } else {
@@ -160,7 +164,9 @@ pub(crate) fn session_link_chip_body(
             12.0 * scale,
             session_link_badge_color(tone),
         ))
-        .child(link.label.clone())
+        .child(crate::app::screenshot_mode::masked_string(
+            link.label.clone(),
+        ))
         .when_some(link.checks_mark(), |chip, (glyph, tone)| {
             chip.child(titlebar_svg_icon(
                 session_link_glyph_icon(glyph),
@@ -185,21 +191,29 @@ fn session_links_badge_body(
     more: usize,
     color: Hsla,
     dashed: bool,
+    watched: bool,
     scale: f32,
 ) -> gpui::Div {
-    let text = if more > 0 {
-        format!("{label}+")
-    } else {
-        label.to_string()
-    };
+    let label = crate::app::screenshot_mode::masked_string(label);
+    let text = if more > 0 { format!("{label}+") } else { label };
     if !dashed {
         return div()
             .flex()
             .flex_shrink_0()
             .items_center()
+            .gap(px(2.0 * scale))
             .text_size(px(super::threads::BADGE_TEXT_SIZE * scale))
             .text_color(color)
             .whitespace_nowrap()
+            // A watched link here: the links list's small eye (issue #1736), before the number so
+            // the right-aligned number stays where it was.
+            .when(watched, |badge| {
+                badge.child(titlebar_svg_icon(
+                    "titlebar/eye-filled.svg",
+                    10.0 * scale,
+                    color.opacity(0.8),
+                ))
+            })
             .child(text);
     }
     div()
@@ -361,7 +375,8 @@ impl GhostexGpuiApp {
     /// (threads.rs `worktree_branch_line`) and its links line. A row waiting on a merged PR's
     /// Clean up / Keep draws no links line (`render_native_session_link_line`).
     pub(crate) fn native_session_extra_lines(&self, session: &NativeSidebarSession) -> u8 {
-        let branch = super::threads::worktree_branch_label(session).is_some();
+        let branch = super::threads::worktree_branch_label(session).is_some()
+            || super::threads::thread_project_label(session).is_some();
         let links =
             !offer_on_row(session) && !self.native_session_links_row(session).line.is_empty();
         u8::from(branch) + u8::from(links)
@@ -390,6 +405,7 @@ impl GhostexGpuiApp {
             badge.more,
             color,
             badge.suggested,
+            badge.watched,
             appearance.scale,
         );
         Some(if badge.suggested {

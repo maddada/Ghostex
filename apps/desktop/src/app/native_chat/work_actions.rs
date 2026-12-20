@@ -235,7 +235,7 @@ fn answer_info_icon(
         )
         .tooltip_stays_on_press()
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(description.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(description.clone()).build(window, cx)
         })
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
@@ -352,7 +352,7 @@ impl NativeChatView {
                     button
                         .aria_label(format!("{label}, Recommended"))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                         })
                         .child(
                             svg()
@@ -625,7 +625,7 @@ impl NativeChatView {
         )
         .tooltip(|window, cx| {
             with_next_waiting(
-                gpui_component::tooltip::Tooltip::new("Details")
+                crate::app::screenshot_mode::tooltip("Details")
                     .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
             )
             .build(window, cx)
@@ -671,7 +671,7 @@ impl NativeChatView {
                 )
                 .tooltip(move |window, cx| {
                     with_next_waiting(
-                        gpui_component::tooltip::Tooltip::new(label)
+                        crate::app::screenshot_mode::tooltip(label)
                             .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
                     )
                     .build(window, cx)
@@ -1039,7 +1039,7 @@ impl NativeChatView {
                     .when(picked, |this| {
                         let tip = picked_tooltip(answer);
                         this.justify_center().tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                         })
                     })
                     .when(!picked, |this| {
@@ -1054,7 +1054,7 @@ impl NativeChatView {
                                 .text_color(super::ask_card::ask_color(p).opacity(0.75)),
                         )
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                         })
                     })
                     .when_some(answer_description(answer), |this, description| {
@@ -1122,7 +1122,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.08)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 svg()

@@ -353,7 +353,11 @@ pub const EVENT_EXTENSION_INSTALLED: &str = "extension.installed";
 pub const EVENT_EXTENSION_UNINSTALLED: &str = "extension.uninstalled";
 pub const EVENT_EXTENSION_ENABLED: &str = "extension.enabled";
 pub const EVENT_EXTENSION_DISABLED: &str = "extension.disabled";
+pub const EVENT_BOOST_USED: &str = "boost.used";
 pub const EVENT_BOOSTS_USED: &str = "boosts.used";
+/// Closed set of built-in Boost tabs (`gx-chat-core` `"do"` maps to the UI label `"actions"`).
+/// User-created Boosts are never tracked at all.
+pub const BOOST_CATEGORIES: &[&str] = &["actions", "show", "work"];
 pub const EVENT_SETTINGS_SNAPSHOT: &str = "settings.snapshot";
 pub const EVENT_SIDEBAR_LAYOUT_CHANGED: &str = "sidebar_layout.changed";
 pub const EVENT_ONBOARDING_STEP: &str = "onboarding.step";
@@ -591,8 +595,11 @@ pub(super) enum PropertySpec {
     /// One of the choices Settings itself lists for this settings key
     /// (`telemetry::settings_snapshot::setting_choices`).
     SettingChoice(&'static str),
-    /// Ghostex's own Boost ids (gx-chat-core `extras::boosts::BOOSTS`); a user's own Boost is
-    /// only ever counted, never named.
+    /// One built-in Ghostex Boost id from `gx-chat-core::extras::boosts::BOOSTS`. User-created
+    /// Boosts are never sent at all.
+    Boost,
+    /// Built-in Ghostex Boost ids only (`gx-chat-core::extras::boosts::BOOSTS`). User-created
+    /// Boosts are never sent or counted on usage events.
     BoostList,
     /// Official Store extension ids with their installed version.
     StoreExtensionVersionList,
@@ -622,6 +629,7 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_EXTENSION_UNINSTALLED
             | EVENT_EXTENSION_ENABLED
             | EVENT_EXTENSION_DISABLED
+            | EVENT_BOOST_USED
             | EVENT_BOOSTS_USED
             | EVENT_SETTINGS_SNAPSHOT
             | EVENT_SIDEBAR_LAYOUT_CHANGED
@@ -807,10 +815,13 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_EXTENSION_ENABLED, "kind") | (EVENT_EXTENSION_DISABLED, "kind") => {
             Some(PropertySpec::Enum(EXTENSION_TOGGLE_KINDS))
         }
+        (EVENT_BOOST_USED, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
+        (EVENT_BOOST_USED, "source") => Some(PropertySpec::Enum(PROMPT_SOURCES)),
+        (EVENT_BOOST_USED, "boost") => Some(PropertySpec::Boost),
+        (EVENT_BOOST_USED, "category") => Some(PropertySpec::Enum(BOOST_CATEGORIES)),
         (EVENT_BOOSTS_USED, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
         (EVENT_BOOSTS_USED, "source") => Some(PropertySpec::Enum(PROMPT_SOURCES)),
         (EVENT_BOOSTS_USED, "boosts") => Some(PropertySpec::BoostList),
-        (EVENT_BOOSTS_USED, "custom_boost_count") => Some(PropertySpec::Enum(COUNT_BUCKETS)),
         (EVENT_SIDEBAR_LAYOUT_CHANGED, "layout") => Some(PropertySpec::Enum(SIDEBAR_LAYOUTS)),
         (EVENT_SIDEBAR_LAYOUT_CHANGED, "source") => {
             Some(PropertySpec::Enum(SIDEBAR_LAYOUT_SOURCES))
@@ -985,6 +996,11 @@ fn encode_property(spec: PropertySpec, value: &PropertyValue) -> Option<Value> {
         (PropertySpec::SettingChoice(key), PropertyValue::Enum(member)) => {
             super::settings_snapshot::setting_choices(key)
                 .contains(member)
+                .then(|| Value::String((*member).to_string()))
+        }
+        (PropertySpec::Boost, PropertyValue::Enum(member)) => {
+            ghostex_gx_chat_core::extras::boosts::boost(member)
+                .is_some_and(|boost| boost.id == *member)
                 .then(|| Value::String((*member).to_string()))
         }
         (PropertySpec::BoostList, PropertyValue::EnumList(members)) => members

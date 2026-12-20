@@ -308,7 +308,7 @@ impl GpuiConnectDeviceWindow {
         )
     }
 
-    /// Under the list and the way, over a hairline: the Remote button (Settings > Remote, where
+    /// Under the list and the way, over a hairline: the Remote button (Settings > Devices, where
     /// the paired devices are) at the left; at the right "Need the app? Android · iPhone", or for a
     /// computer how long its code works.
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -354,7 +354,7 @@ impl GpuiConnectDeviceWindow {
                     .child(modal_action_button(
                         &p,
                         "connect-device-remote",
-                        "Remote",
+                        "Devices",
                         Some(modal_icon(ICON_SETTINGS, 14.0, p.foreground).into_any_element()),
                         ModalButtonTone::Neutral,
                         false,

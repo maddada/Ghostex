@@ -430,7 +430,7 @@ impl GpuiGbotSettingsModalWindow {
             )
             .child(row(&p, label, modal_switch(&kit, on, busy)));
         let note = if on {
-            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Quick tasks model (Settings > Agents)."
+            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Background model (Settings > Background model)."
         } else {
             "It keeps only the notes it, you or Ghostex AI save."
         };
@@ -546,7 +546,7 @@ impl GpuiGbotSettingsModalWindow {
                 .text_size(px(13.0))
                 .line_height(px(19.0))
                 .text_color(hsla(p.foreground))
-                .child(text)
+                .child(crate::app::screenshot_mode::masked_string(text))
                 .into_any_element()
         };
         let head = h_flex()
@@ -619,21 +619,25 @@ impl GpuiGbotSettingsModalWindow {
                                     div()
                                         .text_size(px(14.0))
                                         .text_color(hsla(p.foreground))
-                                        .child(topic.title.clone()),
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            topic.title.clone(),
+                                        )),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.5))
                                         .line_height(px(17.5))
                                         .text_color(hsla(p.muted))
-                                        .child(if topic.description.is_empty() {
-                                            format!("memory/{}.md", topic.name)
-                                        } else {
-                                            format!(
-                                                "{} · memory/{}.md",
-                                                topic.description, topic.name
-                                            )
-                                        }),
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            if topic.description.is_empty() {
+                                                format!("memory/{}.md", topic.name)
+                                            } else {
+                                                format!(
+                                                    "{} · memory/{}.md",
+                                                    topic.description, topic.name
+                                                )
+                                            },
+                                        )),
                                 ),
                         )
                         .child(
@@ -694,7 +698,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(13.0))
                                 .line_height(px(18.5))
                                 .text_color(hsla(p.muted))
-                                .child(line.clone())
+                                .child(crate::app::screenshot_mode::masked_string(line.clone()))
                         }))
                         .into_any_element()
                 })
@@ -739,11 +743,13 @@ impl GpuiGbotSettingsModalWindow {
                                 .min_w_0()
                                 .text_size(px(13.5))
                                 .text_color(hsla(p.foreground))
-                                .child(if change.undone {
-                                    format!("{} · {} (undone)", change.by, change.what)
-                                } else {
-                                    format!("{} · {}", change.by, change.what)
-                                }),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    if change.undone {
+                                        format!("{} · {} (undone)", change.by, change.what)
+                                    } else {
+                                        format!("{} · {}", change.by, change.what)
+                                    },
+                                )),
                         )
                         .when(change.undoable, |this| {
                             this.child(small_button(

@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use super::{
-    acknowledge_threads, board, import, item, playbook, setup, sleep_threads,
+    acknowledge_threads, board, handoff, import, item, playbook, setup, sleep_threads,
     status as status_parts, threads, upgrade, usage_room,
 };
 use crate::coordinators::{
@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | handoff | make-main | options | list | status | inbox | answer | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | rule | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -78,6 +78,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "list" => list(&parsed),
         "status" => status(&parsed),
         "inbox" => inbox(&parsed),
+        "answer" => answer(&parsed),
         "suggest" => suggest(&parsed),
         "thread" => status_parts::thread_brief(&parsed, parsed.rest.first().map(String::as_str)),
         "next-tag" => next_tag(&parsed),
@@ -89,6 +90,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "note" => threads::send_note(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
         "import" => import::run(&parsed),
+        "handoff" => handoff::run(&parsed),
         "upgrade" => upgrade::run(&parsed),
         "withdraw" => withdraw(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),
@@ -101,6 +103,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "playbook" => playbook::show(&parsed),
         "set-playbook" => playbook::set(&parsed),
         "panel" => super::control::panel(&parsed),
+        "rule" | "rules" => super::control::rule(&parsed),
         "setup" => setup::setup(&args[1..]),
         other => Err(CliError::Other(format!(
             "Unknown coordinator command: {other}. See ghostex coordinator --help."
@@ -187,10 +190,11 @@ pub(crate) fn target_coordinator(parsed: &ParsedArgs) -> CliResult<(Value, Flags
     {
         Some(reference) => resolve_session(&reference, &base),
         None => {
-            let caller = agents::caller().map_err(|error| {
-                CliError::Other(format!(
+            let caller = agents::caller().map_err(|error| match error {
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
                     "{error} Outside an agent session, pass --session <ref> (or --coordinator <ref>)."
-                ))
+                )),
             })?;
             let flags = agents::inventory_flags(&base, agents::text(&caller, "globalRef"))?;
             Ok((caller, flags))
@@ -1135,6 +1139,67 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
         "forget" => println!("Note removed."),
         "set-goal" => println!("Goal updated."),
         _ => println!("Standing instructions updated. They reach new threads in their brief, and running threads with your next message to each."),
+    }
+    Ok(())
+}
+
+/// `ghostex coordinator answer "<headline>" --detail "<markdown>" [--link <url|label=url>]
+/// [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]`:
+/// posts an unread direct answer card in Inbox > Finished without needing a work item
+/// (CDXC:Coordinators 2026-12-18, Q1125 `direct-answer-card`).
+fn answer(parsed: &ParsedArgs) -> CliResult<()> {
+    let raw_title = parsed.rest.join(" ").trim().to_string();
+    let title = if raw_title.is_empty() {
+        flag_text(&parsed.flags, "title").ok_or_else(|| {
+            CliError::Other(
+                "Usage: ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]"
+                    .into(),
+            )
+        })?
+    } else {
+        raw_title
+    };
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let mut params = serde_json::Map::new();
+    params.insert("projectId".into(), coordinator["projectId"].clone());
+    params.insert("sessionId".into(), coordinator["sessionId"].clone());
+    params.insert("op".into(), json!("status"));
+    params.insert("title".into(), json!(title));
+    for key in ["detail", "details", "link", "availability"] {
+        if let Some(value) = flag_text(&parsed.flags, key) {
+            params.insert(key.into(), json!(value));
+        }
+    }
+    if parsed.flags.truthy("checkpoint") {
+        params.insert("checkpoint".into(), json!(true));
+    }
+    let picture_warning = ["title", "detail", "details"]
+        .iter()
+        .filter_map(|key| params.get(*key).and_then(Value::as_str))
+        .find_map(crate::coordinators::image_path_warning);
+    let reply = call_gxserver_rpc(
+        crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
+        &Value::Object(params),
+        &flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&reply);
+    } else if reply["heldMidstep"] == true {
+        // Same wording as `needs-you status` (needs_you.rs `print_answer`): no card was made.
+        println!(
+            "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
+            agents::text(&reply, "title"),
+            agents::text(&reply, "reason"),
+        );
+    } else {
+        println!(
+            "{} posted to Inbox > Finished: \"{}\".",
+            agents::text(&reply, "id"),
+            agents::text(&reply, "title"),
+        );
+    }
+    if let Some(warning) = picture_warning {
+        eprintln!("{warning}");
     }
     Ok(())
 }

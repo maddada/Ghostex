@@ -18,7 +18,7 @@ fn popup_open_offset(delta: f32) -> f32 {
     POPUP_OPEN_RISE * (1.0 - delta)
 }
 
-fn popup_open_animation(reduce_motion: bool) -> Option<Animation> {
+pub(crate) fn popup_open_animation(reduce_motion: bool) -> Option<Animation> {
     popup_open_duration(
         reduce_motion,
         crate::app::panel_motion::panel_motion_duration(),
@@ -222,16 +222,36 @@ pub(crate) type PopupHoldState = std::rc::Rc<std::cell::Cell<PopupHold>>;
 ///
 /// CDXC:AppModal 2026-11-13 DECISION:
 /// User: the Share popover appeared "with tiny height then stretching weirdly until it gets to full height after 1 s ... make it appear like the Claude Usage modals ... make showing like this Claude usage thingy always (with fade and a static height that doesn't grow)". Every popover panel (the header's Share, Jobs and usage popovers, Resources, Notifications, Remote Sites, the Links list, and the chat box's pill, context ring and Accounts & limits panels) opens at its final size and fades in once. One that measures itself opens transparent, without glass, and shows only once it has its content and its window has that height; it may still resize afterwards when what it shows changes. Supersedes nothing: the usage popup's 2026-11-11 decision was the first case of this rule.
+/// Drawn inside the main window (titlebar/in_window_popup.rs) the popover takes `height` there
+/// instead, through `main_app`: resizing `window` would resize the main window.
 pub(crate) fn fit_popup_window_to_content(
     height: f32,
     ready: bool,
     hold: &PopupHoldState,
+    main_app: &gpui::WeakEntity<crate::GhostexGpuiApp>,
     window: &mut Window,
     cx: &mut gpui::App,
     reveal: impl FnOnce(&mut gpui::App) + 'static,
 ) {
-    let current = window.bounds().size;
+    // The web build has no web pages to draw over, so its dropdowns never draw in the window.
+    #[cfg(not(ghostex_web))]
+    let in_window = crate::app::titlebar::in_window_popup::in_window_place(window);
+    #[cfg(ghostex_web)]
+    let in_window: Option<gpui::Size<gpui::Pixels>> = None;
+    let current = in_window.unwrap_or(window.bounds().size);
     if (current.height.as_f32() - height).abs() > 0.5 {
+        #[cfg(not(ghostex_web))]
+        if in_window.is_some() {
+            let main_app = main_app.clone();
+            cx.defer(move |cx| {
+                let _ = main_app.update(cx, |app, cx| {
+                    app.set_titlebar_popup_in_window_height(height, cx)
+                });
+            });
+            return;
+        }
+        #[cfg(ghostex_web)]
+        let _ = main_app;
         let width = current.width;
         window.on_next_frame(move |window, _| {
             window.resize(gpui::size(width, px(height)));
@@ -285,6 +305,36 @@ pub(crate) fn fade_out_popup_window(_window: &Window, _reduce_motion: bool) -> O
     None
 }
 
+thread_local! {
+    /// The dialog windows attached over a workspace window, closed ones included until the next
+    /// `dialog_windows`.
+    static DIALOG_WINDOWS: std::cell::RefCell<Vec<gpui::AnyWindowHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records `window` as a dialog drawn over a workspace window, from where each one is attached to
+/// it (`attach_gpui_app_modal_window_to_main_window`).
+pub(crate) fn note_dialog_window(window: &Window) {
+    let dialog = gpui::Window::window_handle(window);
+    DIALOG_WINDOWS.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        if !windows.contains(&dialog) {
+            windows.push(dialog);
+        }
+    });
+}
+
+/// The dialog windows that are still open.
+#[cfg(not(ghostex_web))]
+pub(crate) fn dialog_windows(cx: &gpui::App) -> Vec<gpui::AnyWindowHandle> {
+    let open = cx.windows();
+    DIALOG_WINDOWS.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        windows.retain(|dialog| open.contains(dialog));
+        windows.clone()
+    })
+}
+
 /// CDXC:PlatformSupport 2026-09-23 WHY:
 /// Windows menus and borderless child dialogs must be tool popups. Normal app windows are eligible for FancyZones' last-zone placement, which moved both the chat model menu and Add Worktree dialog to the main window's top-left despite correct requested bounds.
 /// CDXC:PlatformSupport 2026-09-24 WHY:
@@ -336,7 +386,10 @@ pub(crate) fn child_window_decorations() -> Option<gpui::WindowDecorations> {
 /// frame reaches. On Windows and X11 frames are global and displays report their real origin, but
 /// Windows replaces bounds whose centre is not on the named display with that display's default
 /// spot (the chat menus opened "behind" the main window, 2026-09-23), so there the display is the
-/// one under the frame's centre, else the owner's. Windows placed from the OS pointer use
+/// owner's when the frame's centre is on it, else the one under the centre, else the owner's. The
+/// owner's comes first because a Windows display's frame is its own pixels over its own scale: with
+/// displays at different scales the frames overlap, and the first display "under" a menu was often
+/// the main display, which placed it at the wrong scale and spot (#1739, 2026-12-17). Windows placed from the OS pointer use
 /// `place_global` instead. Supersedes the 2026-09-23 and 2026-10-01 notes on `display_at`, which
 /// let a caller pick a display without naming the window its frame was measured from.
 /// SEE-ALSO: GhostexGpuiPointerScreenLocation and GhostexGpuiCaptureWindowFrame (native/macos), which
@@ -374,10 +427,23 @@ impl PopupOwner {
         if cfg!(all(target_os = "macos", not(ghostex_web))) {
             return self.display_id;
         }
-        cx.displays()
-            .into_iter()
-            .find(|display| display.bounds().contains(&frame.center()))
-            .map(|display| display.id())
+        let center = frame.center();
+        let displays = cx.displays();
+        // The owner's display first: on Windows each display's frame is its own pixels over its
+        // own scale, so with mixed scales the frames overlap and another display can claim a
+        // centre that lies on the owner's (#1739).
+        let on_owner = self.display_id.filter(|id| {
+            displays
+                .iter()
+                .any(|display| display.id() == *id && display.bounds().contains(&center))
+        });
+        on_owner
+            .or_else(|| {
+                displays
+                    .iter()
+                    .find(|display| display.bounds().contains(&center))
+                    .map(|display| display.id())
+            })
             .or(self.display_id)
     }
 

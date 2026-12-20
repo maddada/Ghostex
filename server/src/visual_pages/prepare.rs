@@ -1,6 +1,8 @@
-use std::{collections::BTreeMap, fs, ops::Range, path::Path};
+use std::{collections::BTreeMap, fs, io::Read, ops::Range, path::Path};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+
+use crate::agents::KeptOut;
 
 use super::{
     builtin::current_block,
@@ -120,11 +122,12 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
     if references.is_empty() {
         return Ok(html.to_string());
     }
-    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), &'static str>> = BTreeMap::new();
+    let kept_out = KeptOut::for_page_in(base_dir);
+    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), String>> = BTreeMap::new();
     for reference in &references {
         images
             .entry(reference.path.as_str())
-            .or_insert_with(|| load_image(&reference.path));
+            .or_insert_with(|| load_image(&reference.path, &kept_out));
     }
     let mut unreadable: Vec<String> = Vec::new();
     for reference in &references {
@@ -181,6 +184,49 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
 
 /// Absolute image paths that are a whole quoted string (`"…"`, `'…'`, `` `…` ``) or an unquoted
 /// CSS `url(…)`, in document order.
+/// What each local image adds to the finished page, by the path the page writes, for the size
+/// report (size_report.rs): its data URI's length times the places that name it. Images that
+/// cannot be read are left out (publishing names them).
+pub(super) fn embedded_image_sizes(html: &str, base_dir: &Path) -> Vec<(String, usize)> {
+    let mut references = find_local_image_references(html);
+    references.extend(find_page_image_references(html, base_dir));
+    // Both scans can find the same reference; keep one per place, as `inline_local_images` does.
+    references.sort_by_key(|reference| reference.start);
+    let mut last_end = 0;
+    references.retain(|reference| {
+        let keep = reference.start >= last_end;
+        if keep {
+            last_end = reference.end;
+        }
+        keep
+    });
+    if references.is_empty() {
+        return Vec::new();
+    }
+    let kept_out = KeptOut::for_page_in(base_dir);
+    let mut sizes: Vec<(String, usize)> = Vec::new();
+    let mut loaded: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    for reference in &references {
+        let size = *loaded.entry(reference.path.clone()).or_insert_with(|| {
+            load_image(&reference.path, &kept_out)
+                .ok()
+                .map(|(mime, bytes)| {
+                    "data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4
+                })
+        });
+        let Some(size) = size else { continue };
+        let grows = size.saturating_sub(reference.end - reference.start);
+        match sizes
+            .iter_mut()
+            .find(|(written, _)| *written == reference.written)
+        {
+            Some((_, total)) => *total += grows,
+            None => sizes.push((reference.written.clone(), grows)),
+        }
+    }
+    sizes
+}
+
 fn find_local_image_references(html: &str) -> Vec<ImageReference> {
     let bytes = html.as_bytes();
     let mut references = Vec::new();
@@ -489,15 +535,19 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str) -> Result<(&'static str, Vec<u8>), &'static str> {
+fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
-        return Err("not a file");
+        return Err("not a file".to_string());
     }
     if metadata.len() > IMAGE_MAX_BYTES {
-        return Err("larger than 10 MiB");
+        return Err("larger than 10 MiB".to_string());
     }
-    let bytes = fs::read(path).map_err(|_| "unreadable")?;
+    let mut bytes = Vec::new();
+    kept_out
+        .open(Path::new(path))
+        .and_then(|file| file.take(IMAGE_MAX_BYTES).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
     let mime = sniff_image_mime(&bytes).ok_or("not an image")?;
     Ok((mime, bytes))
 }

@@ -623,6 +623,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         &job.event,
         session_names,
         hide_project_names,
+        crate::session_chat_notice::screenshot_mode_on(),
         sound.as_deref(),
         effective_kind,
         ttl_secs,

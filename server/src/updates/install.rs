@@ -163,16 +163,23 @@ async fn update_agent(state: &AppState, id: &str, agent: &str) -> Result<(), Out
     Ok(())
 }
 
-/// Every running session of `agent` restarts into the same chat once idle (Q1363).
+/// Every session of `agent` whose agent is running now restarts into the same chat once idle
+/// (Q1363), a few at a time (`restart_when_idle`'s slots); see `Usage::live_sessions`.
 async fn restart_sessions(state: &AppState, agent: &str, name: &str) {
-    for (project_id, session_id) in usage(state).await.running_sessions(agent) {
+    let reader = state.clone();
+    let agent = agent.to_string();
+    let live =
+        tokio::task::spawn_blocking(move || Usage::read(&reader).live_sessions(&reader, &agent))
+            .await
+            .unwrap_or_default();
+    for session in live {
         let state = state.clone();
         let name = name.to_string();
         tokio::spawn(async move {
             if let Err(reason) = crate::session_chat_agent_restart::restart_when_idle(
                 &state,
-                &project_id,
-                &session_id,
+                &session.project_id,
+                &session.session_id,
                 &name,
                 "updatesRestart",
             )
@@ -395,11 +402,34 @@ async fn update_component(component: &str) -> Result<(), Outcome> {
                 }
             }
         }
+        "storage" => {
+            use crate::storage_extension::install;
+            install::start_update().map_err(failed)?;
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let item = install::item();
+                match item["phase"].as_str() {
+                    Some("failed") => {
+                        return Err(failed(
+                            item["error"]
+                                .as_str()
+                                .unwrap_or("The Storage update failed."),
+                        ))
+                    }
+                    Some("downloading" | "installing") => {}
+                    _ if install::update_available().is_none() => return Ok(()),
+                    _ => {}
+                }
+                if started.elapsed() > COMPONENT_WAIT {
+                    return Err(failed("The Storage update took too long."));
+                }
+            }
+        }
         _ => Err(failed("Ghostex doesn't know how to update this.")),
     }
 }
 
-/// Settings > Remote's Install of the Easy Connect helper when it is missing, else its Update
+/// Settings > Devices's Install of the Easy Connect helper when it is missing, else its Update
 /// (server/src/tailcat/install.rs), followed until it ends.
 async fn update_easy_connect(state: &AppState) -> Result<(), Outcome> {
     use crate::tailcat::install;
@@ -413,7 +443,7 @@ async fn update_easy_connect(state: &AppState) -> Result<(), Outcome> {
         .await
         .unwrap_or(true)
     };
-    // An install or update that already runs (started in Settings > Remote) is followed below.
+    // An install or update that already runs (started in Settings > Devices) is followed below.
     if missing {
         install::start_installation(paths, runtime);
     } else {

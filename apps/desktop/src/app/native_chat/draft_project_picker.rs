@@ -140,6 +140,12 @@ enum Pick {
     Command(Value),
 }
 
+/// The name a typed search matches: the row's real label while Broadcast mode masks the drawn one
+/// (`realLabel`, gx-chat-core `transcript/screen_mask.rs`), so a branch is found by its own name.
+fn matched_label(row: &Value) -> Option<&str> {
+    row["realLabel"].as_str().or_else(|| row["label"].as_str())
+}
+
 /// The rows of `rows` whose label holds `query` anywhere, ignoring case. A `createFrom` row (This
 /// folder's branch list) is not a row of its own: while something is typed that no row is called
 /// exactly, it becomes "Create <typed> from <branch>" at the end.
@@ -151,17 +157,14 @@ fn matching_rows(rows: &[Value], query: &str) -> Vec<Value> {
         .filter(|row| row.get("createFrom").is_none())
         .filter(|row| {
             query.is_empty()
-                || row["label"]
-                    .as_str()
+                || matched_label(row)
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&query)
         })
         .cloned()
         .collect();
-    let exact = matching
-        .iter()
-        .any(|row| row["label"].as_str() == Some(typed));
+    let exact = matching.iter().any(|row| matched_label(row) == Some(typed));
     if let Some(create) = rows.iter().find(|row| row.get("createFrom").is_some()) {
         // Only a create row whose `command` is an object: `value["key"] = ..` panics on a
         // string or a list.
@@ -359,7 +362,10 @@ impl NativeChatView {
     /// Quietly fetches `/api/draftWorktree` for a pending target project on the same computer so
     /// the setup bar shows that project's real branches and worktrees before Send.
     fn prewarm_pending_target_tray(&mut self, target_project_id: String, cx: &mut Context<Self>) {
-        if self.config.session_id.is_empty() {
+        if self.config.session_id.is_empty()
+            || (self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none())
+        {
             return;
         }
         let generation = self.pending_target_tray_generation;
@@ -439,6 +445,11 @@ impl NativeChatView {
                 "targetProjectId": target.project_id,
                 "folderBranch": request,
             });
+            if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none()
+            {
+                return true;
+            }
             let remote = self.config.remote.clone();
             let target_project_id = target.project_id.clone();
             cx.spawn(async move |chat, cx| {
@@ -487,12 +498,17 @@ impl NativeChatView {
                     "targetProjectId": target.project_id,
                     "remember": Value::Object(remember),
                 });
-                let remote = self.config.remote.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = super::rpc::request(remote, "/api/draftWorktree", &params).await;
-                    })
-                    .detach();
+                if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID
+                    || self.config.remote.is_some()
+                {
+                    let remote = self.config.remote.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ =
+                                super::rpc::request(remote, "/api/draftWorktree", &params).await;
+                        })
+                        .detach();
+                }
             }
         }
         cx.notify();
@@ -704,7 +720,12 @@ impl NativeChatView {
             .filter_map(|worktree| {
                 Some(UnifiedChoiceWorktree {
                     project_id: String::new(),
-                    label: worktree["name"].as_str()?.to_owned(),
+                    // Matched with the sidebar's own names, so the real one (Broadcast mode
+                    // masks only what is drawn).
+                    label: worktree["realName"]
+                        .as_str()
+                        .or_else(|| worktree["name"].as_str())?
+                        .to_owned(),
                     branch: worktree["branch"]
                         .as_str()
                         .filter(|branch| !branch.is_empty())
@@ -1554,7 +1575,7 @@ impl Render for ProjectPickerCard {
                         .whitespace_nowrap()
                         .text_size(px(11.5 * s))
                         .text_color(p.muted)
-                        .child(note)
+                        .child(crate::app::screenshot_mode::masked_string(note))
                 });
                 div()
                     .id(("chat-draft-project-row", index))
@@ -1588,7 +1609,8 @@ impl Render for ProjectPickerCard {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(label),
+                            // The sidebar's own names are real; Broadcast mode masks them here.
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .children(note)
                     .on_click(cx.listener(move |card, _, _, cx| {

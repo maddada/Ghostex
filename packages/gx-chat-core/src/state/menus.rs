@@ -42,6 +42,9 @@ pub struct MenusState {
     /// unconditionally, so every push gives `useMemo(..., [agent, agentModelCatalog])` a new
     /// identity and rebuilds the option store even when the document is byte identical.
     pub model_catalog_generation: u64,
+    /// True once a live `Event::ModelCatalogChanged` has been adopted, so an overlapping
+    /// `ComposerBootRead` cannot overwrite it with an older disk copy.
+    pub live_catalog_adopted: bool,
     /// The key the option values are stored under, `None` for a session with no key yet.
     ///
     /// CDXC:Drafts 2026-08-28 WHY:
@@ -105,6 +108,11 @@ pub struct MenusState {
     pub accounts_poll_due_ms: Option<i64>,
     /// What the poll was keyed on, so a provider or switch change re-reads at once.
     pub accounts_key: Option<String>,
+    /// Poll ticks skipped while the read in `accounts_request` was still out, so a read whose
+    /// answer never arrives is given up on (`menus/lifecycle.rs` `poll_accounts`).
+    pub accounts_skipped_polls: u8,
+    /// The chat was off screen since the last account read, so showing it reads again at once.
+    pub accounts_hidden_since_read: bool,
     /// The account-switch card's own machine.
     pub account_switch: AccountSwitchState,
     /// The account the user picked for a busy chat, while its "A task is running" card asks how to
@@ -138,6 +146,7 @@ impl Default for MenusState {
         Self {
             model_catalog: Default::default(),
             model_catalog_generation: 0,
+            live_catalog_adopted: false,
             session_key: None,
             latched_draft_agent: None,
             meter_now_ms: None,
@@ -159,6 +168,8 @@ impl Default for MenusState {
             accounts_request: None,
             accounts_poll_due_ms: None,
             accounts_key: None,
+            accounts_skipped_polls: 0,
+            accounts_hidden_since_read: false,
             account_switch: AccountSwitchState::default(),
             busy_switch: None,
             option_dispatch_id: None,

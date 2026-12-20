@@ -6,6 +6,7 @@ pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -58,6 +59,7 @@ mod menu_host_lifted {
     }
 }
 mod autopilot;
+mod project_folders;
 mod session_hotkeys;
 mod session_links;
 mod session_mentions;

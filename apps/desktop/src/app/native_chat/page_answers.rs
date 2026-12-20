@@ -211,6 +211,7 @@ impl NativeChatView {
             ),
         };
         let close_key = key.clone();
+        let row = self.current_disclosure_row();
         let card = self.single_line_ask_card(
             head,
             body,
@@ -219,7 +220,7 @@ impl NativeChatView {
                 frame: motion,
             }),
             std::rc::Rc::new(move |this, cx| {
-                this.toggle_marker_disclosure(close_key.clone(), true, cx)
+                this.toggle_marker_disclosure(close_key.clone(), true, row, cx)
             }),
             p,
             cx,
@@ -341,10 +342,13 @@ impl NativeChatView {
             open || moving,
             p,
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let open = this.is_expanded(&toggle_key, default_open);
-            this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                let open = this.is_expanded(&toggle_key, default_open);
+                this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+            })
+        })
         .into_any_element()
     }
 
@@ -385,7 +389,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 |window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the page").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the page").build(window, cx)
                 },
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -631,19 +635,26 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let open = this.is_expanded(&toggle_key, false);
-                this.anchor_disclosure_toggle(&toggle_key, !open);
-                if open {
-                    this.expanded.remove(&toggle_key);
-                    this.collapsed.insert(toggle_key.clone());
-                } else {
-                    this.collapsed.remove(&toggle_key);
-                    this.expanded.insert(toggle_key.clone());
-                }
-                cx.notify();
-            }));
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let open = this.is_expanded(&toggle_key, false);
+                    this.anchor_disclosure_toggle(
+                        &toggle_key,
+                        !open,
+                        row.map(super::disclosure_anchor::DisclosureScope::Row),
+                    );
+                    if open {
+                        this.expanded.remove(&toggle_key);
+                        this.collapsed.insert(toggle_key.clone());
+                    } else {
+                        this.collapsed.remove(&toggle_key);
+                        this.expanded.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                })
+            });
         let mut fold = div().flex().flex_col().w_full().min_w_0().child(head);
         if open {
             let mut list = div().flex().flex_col().w_full().min_w_0().pb(px(4.0 * s));
@@ -701,7 +712,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()
@@ -753,7 +764,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()
@@ -818,21 +829,28 @@ impl NativeChatView {
                         .text_color(p.foreground)
                         .hover(|style| style.opacity(0.8))
                         .child(if open { "Less" } else { "More" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            // Anchored like every other disclosure, so the list measures the
-                            // card again at its new height.
-                            let open = this.is_expanded(&toggle_key, false);
-                            this.anchor_disclosure_toggle(&toggle_key, !open);
-                            if open {
-                                this.expanded.remove(&toggle_key);
-                                this.collapsed.insert(toggle_key.clone());
-                            } else {
-                                this.collapsed.remove(&toggle_key);
-                                this.expanded.insert(toggle_key.clone());
-                            }
-                            cx.notify();
-                        })),
+                        .on_click({
+                            let row = self.current_disclosure_row();
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                // Anchored like every other disclosure, so the list measures the
+                                // card again at its new height.
+                                let open = this.is_expanded(&toggle_key, false);
+                                this.anchor_disclosure_toggle(
+                                    &toggle_key,
+                                    !open,
+                                    row.map(super::disclosure_anchor::DisclosureScope::Row),
+                                );
+                                if open {
+                                    this.expanded.remove(&toggle_key);
+                                    this.collapsed.insert(toggle_key.clone());
+                                } else {
+                                    this.collapsed.remove(&toggle_key);
+                                    this.expanded.insert(toggle_key.clone());
+                                }
+                                cx.notify();
+                            })
+                        }),
                 )
             })
             .into_any_element()

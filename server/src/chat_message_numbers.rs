@@ -26,8 +26,8 @@
 //! server/src/session_chat_queue_runtime/send.rs (where the quote is added),
 //! server/src/ghostex_cli/message.rs (`ghostex message`).
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ghostex_gx_chat_core::transcript::message_numbers::{
     is_own_prompt, message_ref, parse_message_ref, preview, quote_prefix, quote_totals,
@@ -53,14 +53,19 @@ static PATHS: OnceLock<GxserverPaths> = OnceLock::new();
 
 /// Lets the frame builders, which have no `AppState`, reach the database. Called once when
 /// gxserver starts.
-static STATE: OnceLock<std::sync::Arc<crate::server::AppState>> = OnceLock::new();
+static STATE: OnceLock<Arc<crate::server::AppState>> = OnceLock::new();
+/// Handle to the Tokio runtime that hosts background numbering backfills.
+static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
-pub(crate) fn install(state: &std::sync::Arc<crate::server::AppState>) {
+pub(crate) fn install(state: &Arc<crate::server::AppState>) {
     let paths = &state.paths;
     let _ = PATHS.set(paths.clone());
     // Numbering reads a chat's older pages to keep the numbers in the order messages were sent
     // (`older_candidates`).
     let _ = STATE.set(state.clone());
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let _ = RUNTIME.set(handle);
+    }
     // The first start of a gxserver that numbers messages is where numbering begins: stamped
     // now, not at the first chat read, which can come after messages were already sent.
     if let Ok(db) = open_gxserver_database(paths) {
@@ -85,7 +90,7 @@ const SKIPPED_LIMIT: usize = 4_096;
 
 type ChatKey = (String, String);
 
-type Chats = Mutex<HashMap<ChatKey, std::sync::Arc<Mutex<Known>>>>;
+type Chats = Mutex<HashMap<ChatKey, Arc<Mutex<Known>>>>;
 
 /// Every chat whose numbers were read this run, each behind a lock of its own: numbering one chat
 /// (a database write that may wait on SQLite) never holds up another chat's reads. The map's own
@@ -95,12 +100,30 @@ fn chats() -> &'static Chats {
     CHATS.get_or_init(Default::default)
 }
 
-fn chat(key: &ChatKey) -> std::sync::Arc<Mutex<Known>> {
+fn chat(key: &ChatKey) -> Arc<Mutex<Known>> {
     let mut all = chats()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     all.entry(key.clone()).or_default().clone()
 }
+
+fn chat_is_current(key: &ChatKey, expected: &Arc<Mutex<Known>>) -> bool {
+    let all = chats()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    all.get(key)
+        .is_some_and(|entry| Arc::ptr_eq(entry, expected))
+}
+
+/// Deduplicates in-flight background older-page backfills per chat; if new candidates arrive while
+/// a backfill is already running for `key`, they queue here and run in the next pass of that worker.
+static BACKFILL_PENDING: OnceLock<Mutex<HashMap<ChatKey, Vec<Candidate>>>> = OnceLock::new();
+
+fn backfill_pending() -> &'static Mutex<HashMap<ChatKey, Vec<Candidate>>> {
+    BACKFILL_PENDING.get_or_init(Default::default)
+}
+
+const BACKFILL_QUEUE_LIMIT: usize = 4_096;
 
 /// Runs `work`, which may wait on the database, without holding up the async workers: on the
 /// multi-thread runtime it hands the worker's other tasks to another thread for the duration
@@ -183,20 +206,26 @@ pub(crate) fn forget(db: &Connection, project_id: &str, session_id: Option<&str>
             key.0 != project_id || session_id.is_some_and(|session| key.1 != session)
         });
     }
+    if let Ok(mut pending) = backfill_pending().lock() {
+        pending.retain(|key, _| {
+            key.0 != project_id || session_id.is_some_and(|session| key.1 != session)
+        });
+    }
 }
 
 /// The number this chat already gave the message sent at `sent_at` with these words: a resumed
 /// conversation that copied it under a new id is the same message.
 fn number_in_chat(db: &Connection, key: &ChatKey, sent_at: i64, hash: &str) -> Option<u32> {
-    db.query_row(
-        "SELECT number FROM chat_message_numbers \
-         WHERE projectId = ?1 AND sessionId = ?2 AND sentAt = ?3 AND textHash = ?4",
-        params![key.0, key.1, sent_at, hash],
-        |row| row.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT number FROM chat_message_numbers \
+             WHERE projectId = ?1 AND sessionId = ?2 AND sentAt = ?3 AND textHash = ?4",
+        )
+        .ok()?;
+    stmt.query_row(params![key.0, key.1, sent_at, hash], |row| row.get(0))
+        .optional()
+        .ok()
+        .flatten()
 }
 
 /// Reads the chat's numbers into `known`, keeping the rows it already knows never count.
@@ -219,18 +248,37 @@ fn load_known(db: &Connection, key: &ChatKey, known: &mut Known) {
 /// number itself (or `inherited`, a fork's copy's, when this chat has not used it), so two
 /// readers, or two gxserver processes, can never give two messages one number. Answers the
 /// message's number, also when another reader stored it first.
+#[cfg_attr(not(test), allow(dead_code))]
 fn assign(db: &Connection, key: &ChatKey, candidate: &Candidate) -> Option<u32> {
+    let parent = parent_session(db, key);
+    assign_with_parent(db, key, parent.as_deref(), candidate)
+}
+
+fn assign_with_parent(
+    db: &Connection,
+    key: &ChatKey,
+    parent: Option<&str>,
+    candidate: &Candidate,
+) -> Option<u32> {
     let hash = text_hash(&candidate.text);
     // The same message again under another id (a resumed conversation's copy).
     if let Some(number) = number_in_chat(db, key, candidate.sent_at, &hash) {
         return Some(number);
     }
-    let inherited = copied_number(db, key, candidate.sent_at, &hash);
+    let inherited = parent.and_then(|parent_id| {
+        number_in_chat(
+            db,
+            &(key.0.clone(), parent_id.to_string()),
+            candidate.sent_at,
+            &hash,
+        )
+    });
     let (lines, chars) = quote_totals(&candidate.text);
     let prefix = quote_prefix(&candidate.text);
+    let created_at = chrono::Utc::now().to_rfc3339();
     for inherited in [inherited, None] {
         let inserted = db
-            .query_row(
+            .prepare_cached(
                 "INSERT INTO chat_message_numbers \
                  (projectId, sessionId, number, messageId, sentAt, textHash, quote, lineCount, \
                   charCount, createdAt) \
@@ -242,23 +290,28 @@ fn assign(db: &Connection, key: &ChatKey, candidate: &Candidate) -> Option<u32> 
                     WHERE projectId = ?1 AND sessionId = ?2)), \
                    ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
                  ON CONFLICT DO NOTHING RETURNING number",
-                params![
-                    key.0,
-                    key.1,
-                    inherited,
-                    candidate.id,
-                    candidate.sent_at,
-                    hash,
-                    prefix,
-                    lines,
-                    chars,
-                    chrono::Utc::now().to_rfc3339()
-                ],
-                |row| row.get::<_, u32>(0),
             )
-            .optional()
             .ok()
-            .flatten();
+            .and_then(|mut stmt| {
+                stmt.query_row(
+                    params![
+                        key.0,
+                        key.1,
+                        inherited,
+                        candidate.id,
+                        candidate.sent_at,
+                        hash,
+                        prefix,
+                        lines,
+                        chars,
+                        created_at
+                    ],
+                    |row| row.get::<_, u32>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+            });
         if inserted.is_some() {
             return inserted;
         }
@@ -268,6 +321,27 @@ fn assign(db: &Connection, key: &ChatKey, candidate: &Candidate) -> Option<u32> 
         }
     }
     None
+}
+
+/// Assigns a batch of candidates, looking up `restoredFromSessionId` once and batching multi-row
+/// inserts into one SQLite transaction to avoid hundreds of separate WAL commits on cold threads.
+fn assign_batch(db: &Connection, key: &ChatKey, all: &[Candidate]) -> Vec<(String, u32)> {
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let parent = parent_session(db, key);
+    let use_tx = all.len() > 1 && db.is_autocommit() && db.execute_batch("BEGIN IMMEDIATE").is_ok();
+    let mut assigned = Vec::with_capacity(all.len());
+    for candidate in all {
+        if let Some(number) = assign_with_parent(db, key, parent.as_deref(), candidate) {
+            assigned.push((candidate.id.clone(), number));
+        }
+    }
+    if use_tx && db.execute_batch("COMMIT").is_err() {
+        let _ = db.execute_batch("ROLLBACK");
+        return Vec::new();
+    }
+    assigned
 }
 
 /// A message the user wrote that has no number yet.
@@ -280,23 +354,21 @@ struct Candidate {
     text: String,
 }
 
-/// The number a fork's copy of a message takes: that of the message its parent chat (the session
-/// it was forked or restored from, `restoredFromSessionId`) sent at the same moment with the same
-/// words. Only the parent's: two unrelated chats can send the same words in the same millisecond
-/// (an automation writing to several), and neither is the other's copy.
-fn copied_number(db: &Connection, key: &ChatKey, sent_at: i64, hash: &str) -> Option<u32> {
-    let parent: String = db
-        .query_row(
+/// The parent chat (the session this chat was forked or restored from, `restoredFromSessionId`).
+/// Only the parent's messages can lend a fork its numbers: two unrelated chats can send the same
+/// words in the same millisecond (an automation writing to several), and neither is the other's copy.
+fn parent_session(db: &Connection, key: &ChatKey) -> Option<String> {
+    let mut stmt = db
+        .prepare_cached(
             "SELECT restoredFromSessionId FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![key.0, key.1],
-            |row| row.get::<_, Option<String>>(0),
         )
+        .ok()?;
+    stmt.query_row(params![key.0, key.1], |row| row.get::<_, Option<String>>(0))
         .optional()
         .ok()
         .flatten()
         .flatten()
-        .filter(|parent| !parent.is_empty() && *parent != key.1)?;
-    number_in_chat(db, &(key.0.clone(), parent), sent_at, hash)
+        .filter(|parent| !parent.is_empty() && *parent != key.1)
 }
 
 /// Numbers the user's messages among `messages` that have none yet and writes `messageNumber`
@@ -357,35 +429,316 @@ pub(crate) fn annotate_messages(messages: &mut [Value], project_id: &str, sessio
     }
 }
 
-/// [`annotate_messages`] on a read answer's or frame's `messages`.
-pub(crate) fn annotate_result(result: &mut Map<String, Value>, project_id: &str, session_id: &str) {
-    if let Some(messages) = result.get_mut("messages").and_then(Value::as_array_mut) {
-        annotate_messages(messages, project_id, session_id);
+/// Pure in-memory fast path: when `known` is already loaded and uncontended, stamps known
+/// numbers without touching SQLite or spawning a blocking task. Returns `Some(candidates)` on hit.
+fn stamp_known_in_memory(
+    messages: &mut [Value],
+    key: &ChatKey,
+    session_id: &str,
+) -> Option<Vec<Candidate>> {
+    let chat_arc = chat(key);
+    let mut known = match chat_arc.try_lock() {
+        Ok(known) => known,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    let since = SINCE.get().copied()?;
+    if !known.loaded {
+        return None;
+    }
+    let (stamped, candidates) = classify(&mut known, messages, since);
+    drop(known);
+    stamp(messages, &stamped, session_id);
+    Some(candidates)
+}
+
+/// Loads already-stored message numbers from SQLite (one indexed SELECT, never reading older
+/// transcript pages or writing to SQLite), stamps known rows immediately, and returns unnumbered
+/// candidates for background backfill.
+fn stamp_known_loading(messages: &mut [Value], key: &ChatKey, session_id: &str) -> Vec<Candidate> {
+    let Some(paths) = PATHS.get() else {
+        return Vec::new();
+    };
+    let chat_arc = chat(key);
+    let mut known = chat_arc
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let since = if known.loaded {
+        match SINCE.get().copied() {
+            Some(since) => since,
+            None => match open_gxserver_database(paths) {
+                Ok(db) => since_ms(&db),
+                Err(_) => return Vec::new(),
+            },
+        }
+    } else {
+        let Ok(db) = open_gxserver_database(paths) else {
+            return Vec::new();
+        };
+        let since = since_ms(&db);
+        load_known(&db, key, &mut known);
+        since
+    };
+    let (stamped, candidates) = classify(&mut known, messages, since);
+    drop(known);
+    stamp(messages, &stamped, session_id);
+    candidates
+}
+
+struct BackfillGuard(Option<ChatKey>);
+
+impl Drop for BackfillGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.0.take() {
+            let mut pending = backfill_pending()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            pending.remove(&key);
+        }
     }
 }
 
-/// [`annotate_result`] from an async handler: the work runs on a blocking thread. A panic in it
-/// leaves the rows as they were, unnumbered, rather than losing them.
+/// Queues an asynchronous, deduplicated older-page numbering backfill for `key`. When any new
+/// numbers are written, subscribed chat followers receive a fresh snapshot with the stamped numbers.
+fn trigger_backfill(key: ChatKey, candidates: Vec<Candidate>) {
+    if candidates.is_empty() || PATHS.get().is_none() {
+        return;
+    }
+    let Some(handle) = tokio::runtime::Handle::try_current()
+        .ok()
+        .or_else(|| RUNTIME.get().cloned())
+    else {
+        return;
+    };
+    {
+        let mut pending = backfill_pending()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(queued) = pending.get_mut(&key) {
+            if queued.len() < BACKFILL_QUEUE_LIMIT {
+                let seen: HashSet<&str> = queued.iter().map(|c| c.id.as_str()).collect();
+                let mut to_add = Vec::new();
+                for candidate in candidates {
+                    if queued.len() + to_add.len() >= BACKFILL_QUEUE_LIMIT {
+                        break;
+                    }
+                    if !seen.contains(candidate.id.as_str()) {
+                        to_add.push(candidate);
+                    }
+                }
+                drop(seen);
+                queued.extend(to_add);
+            }
+            return;
+        }
+        pending.insert(key.clone(), Vec::new());
+    }
+    handle.spawn_blocking(move || run_backfill(key, candidates));
+}
+
+fn run_backfill(key: ChatKey, mut batch: Vec<Candidate>) {
+    let mut guard = BackfillGuard(Some(key.clone()));
+    let mut assigned_any = false;
+    loop {
+        if backfill_batch(&key, batch) {
+            assigned_any = true;
+        }
+        let next = {
+            let mut pending = backfill_pending()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match pending.get_mut(&key) {
+                Some(queued) if !queued.is_empty() => Some(std::mem::take(queued)),
+                _ => {
+                    pending.remove(&key);
+                    guard.0 = None;
+                    None
+                }
+            }
+        };
+        match next {
+            Some(more) => batch = more,
+            None => break,
+        }
+    }
+    if assigned_any {
+        if let Some(state) = STATE.get() {
+            crate::session_chat_follower::request_session_chat_resnapshot(state, &key.0, &key.1);
+        }
+    }
+}
+
+/// Runs `older_candidates` without holding `chat`'s mutex across disk I/O, then writes all missing
+/// numbers in one SQLite transaction and merges the results into `known`.
+fn backfill_batch(key: &ChatKey, batch: Vec<Candidate>) -> bool {
+    let Some(paths) = PATHS.get() else {
+        return false;
+    };
+    let chat_arc = chat(key);
+    let (since, mut local_known, remaining): (i64, Known, Vec<Candidate>) = {
+        let mut known = chat_arc
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let since = if known.loaded {
+            match SINCE.get().copied() {
+                Some(since) => since,
+                None => match open_gxserver_database(paths) {
+                    Ok(db) => since_ms(&db),
+                    Err(_) => return false,
+                },
+            }
+        } else {
+            let Ok(db) = open_gxserver_database(paths) else {
+                return false;
+            };
+            let since = since_ms(&db);
+            load_known(&db, key, &mut known);
+            since
+        };
+        let remaining: Vec<Candidate> = batch
+            .into_iter()
+            .filter(|candidate| !known.by_id.contains_key(&candidate.id))
+            .collect();
+        if remaining.is_empty() {
+            return false;
+        }
+        let snapshot = Known {
+            loaded: known.loaded,
+            by_id: known.by_id.clone(),
+            skipped: known.skipped.clone(),
+        };
+        (since, snapshot, remaining)
+    };
+
+    let mut pages: Option<Option<Box<PageReader<'static>>>> = None;
+    let mut older = |before: Option<u64>| {
+        let reader = pages.get_or_insert_with(|| transcript_pages(key));
+        reader.as_mut().and_then(|read| read(before))
+    };
+    let mut all = older_candidates(&mut local_known, since, &mut older);
+    let mut seen: HashSet<String> = all.iter().map(|candidate| candidate.id.clone()).collect();
+    for candidate in remaining {
+        if seen.insert(candidate.id.clone()) {
+            all.push(candidate);
+        }
+    }
+    if all.is_empty() || !chat_is_current(key, &chat_arc) {
+        return false;
+    }
+    all.sort_by_key(|candidate| candidate.order);
+    let Ok(db) = open_gxserver_database(paths) else {
+        return false;
+    };
+    let assigned = assign_batch(&db, key, &all);
+    // Release the pooled SQLite checkout before locking `CHATS` or `chat_arc` so concurrent
+    // backfills can never invert lock order against synchronous annotators holding `chat_arc`.
+    drop(db);
+    if !chat_is_current(key, &chat_arc) {
+        return false;
+    }
+    let mut known = chat_arc
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut assigned_any = false;
+    for (id, number) in assigned {
+        if known.by_id.insert(id, number) != Some(number) {
+            assigned_any = true;
+        }
+    }
+    for skipped_id in local_known.skipped {
+        if known.skipped.len() >= SKIPPED_LIMIT {
+            break;
+        }
+        known.skipped.insert(skipped_id);
+    }
+    assigned_any
+}
+
+/// Non-blocking variant of [`annotate_messages`] for initial live snapshots: stamps already-known
+/// numbers immediately and moves older-page numbering backfill off the caller's critical path.
+pub(crate) fn annotate_messages_nonblocking(
+    messages: &mut [Value],
+    project_id: &str,
+    session_id: &str,
+) {
+    if project_id.is_empty() || session_id.is_empty() {
+        return;
+    }
+    let any_user = messages
+        .iter()
+        .any(|message| message.get("role").and_then(Value::as_str) == Some("user"));
+    if !any_user {
+        return;
+    }
+    let key: ChatKey = (project_id.to_string(), session_id.to_string());
+    if let Some(candidates) = stamp_known_in_memory(messages, &key, session_id) {
+        if !candidates.is_empty() {
+            trigger_backfill(key, candidates);
+        }
+        return;
+    }
+    if PATHS.get().is_none() {
+        return;
+    }
+    let candidates = off_worker(|| stamp_known_loading(messages, &key, session_id));
+    if !candidates.is_empty() {
+        trigger_backfill(key, candidates);
+    }
+}
+
+/// Async [`annotate_messages`] on a read answer's `messages`: stamps known numbers immediately
+/// (in-memory on warm chats, or via one indexed SELECT on cold chats) and triggers older-page
+/// numbering backfill asynchronously so initial `readSessionChat` never blocks on multi-page
+/// transcript scans.
 pub(crate) async fn annotate_result_async(
     result: &mut Map<String, Value>,
     project_id: &str,
     session_id: &str,
 ) {
+    if project_id.is_empty() || session_id.is_empty() {
+        return;
+    }
+    let key: ChatKey = (project_id.to_string(), session_id.to_string());
+    {
+        let Some(messages) = result.get_mut("messages").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let any_user = messages
+            .iter()
+            .any(|message| message.get("role").and_then(Value::as_str) == Some("user"));
+        if !any_user {
+            return;
+        }
+        if let Some(candidates) = stamp_known_in_memory(messages, &key, session_id) {
+            if !candidates.is_empty() {
+                trigger_backfill(key, candidates);
+            }
+            return;
+        }
+    }
+    if PATHS.get().is_none() {
+        return;
+    }
     let Some(Value::Array(rows)) = result.remove("messages") else {
         return;
     };
-    let (project, session) = (project_id.to_string(), session_id.to_string());
-    let rows = std::sync::Arc::new(Mutex::new(rows));
+    let rows = Arc::new(Mutex::new(rows));
     let worked = rows.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    let task_key = key.clone();
+    let session = session_id.to_string();
+    let candidates = tokio::task::spawn_blocking(move || {
         let mut rows = worked
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        annotate_messages(&mut rows, &project, &session);
+        stamp_known_loading(&mut rows, &task_key, &session)
     })
-    .await;
+    .await
+    .unwrap_or_default();
     let rows = std::mem::take(&mut *rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     result.insert("messages".to_string(), Value::Array(rows));
+    if !candidates.is_empty() {
+        trigger_backfill(key, candidates);
+    }
 }
 
 /// Writes `messageNumber` and `messageRef` on the rows `stamped` names.
@@ -493,10 +846,8 @@ fn annotate_with(
         }
     }
     all.sort_by_key(|candidate| candidate.order);
-    for candidate in &all {
-        if let Some(number) = assign(db, key, candidate) {
-            known.by_id.insert(candidate.id.clone(), number);
-        }
+    for (id, number) in assign_batch(db, key, &all) {
+        known.by_id.insert(id, number);
     }
     for candidate in candidates {
         if let Some(number) = known.by_id.get(&candidate.id) {

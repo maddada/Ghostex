@@ -1,5 +1,272 @@
 use super::*;
 
+struct TitleSyncCandidate {
+    project_id: String,
+    session_id: String,
+    key: String,
+    fork_retry: Option<ForkInitialRenameTarget>,
+    session: Value,
+}
+
+struct AgentMetadataTitleSyncCache {
+    db_path: String,
+    server_id: String,
+    db_stamp: crate::presentation::DbFileStamp,
+    presentation_changes: u64,
+    sessions_write_gen: u64,
+    presentation_rev_gen: u64,
+    presentation_revision: i64,
+    running_index_stamp: (i64, Option<String>),
+    candidates: Vec<TitleSyncCandidate>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct TitleSyncProviderFields {
+    lifecycle_state: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct TitleSyncLaunchFields {
+    icon: Option<String>,
+    agent_id: Option<String>,
+    agent: Option<String>,
+    command: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct TitleSyncRuntimeFields {
+    non_cli_mode: Option<bool>,
+    acp_mode: Option<bool>,
+    agent_id: Option<String>,
+    agent_name: Option<String>,
+    agent_session_id: Option<String>,
+    agent_session_path: Option<String>,
+    launch_agent_id: Option<String>,
+    gxserver_fork_initial_rename_status: Option<String>,
+    gxserver_first_prompt_auto_title_status: Option<String>,
+    pending_agent_title_request_title: Option<String>,
+    pending_agent_title_request_title_source: Option<String>,
+    fork_first_prompt_auto_title_pending: Option<bool>,
+    title_source: Option<String>,
+    agent_activity: Option<Value>,
+    session_chat_fleet_detected_at: Option<String>,
+    session_chat_compacting_detected_at: Option<String>,
+}
+
+fn build_narrow_title_sync_session(
+    project_id: &str,
+    session_id: &str,
+    title: Option<String>,
+    agent_id: Option<String>,
+    lifecycle_state: String,
+    provider_json: Option<String>,
+    launch_json: Option<String>,
+    runtime_json: Option<String>,
+) -> Value {
+    let provider = provider_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<TitleSyncProviderFields>(raw).ok())
+        .unwrap_or_default();
+    let launch = launch_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<TitleSyncLaunchFields>(raw).ok())
+        .unwrap_or_default();
+    let runtime = runtime_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<TitleSyncRuntimeFields>(raw).ok())
+        .unwrap_or_default();
+
+    let mut provider_map = Map::new();
+    if let Some(lifecycle) = provider.lifecycle_state {
+        provider_map.insert("lifecycleState".to_string(), Value::String(lifecycle));
+    }
+
+    let mut launch_map = Map::new();
+    if let Some(v) = launch.icon {
+        launch_map.insert("icon".to_string(), Value::String(v));
+    }
+    if let Some(v) = launch.agent_id {
+        launch_map.insert("agentId".to_string(), Value::String(v));
+    }
+    if let Some(v) = launch.agent {
+        launch_map.insert("agent".to_string(), Value::String(v));
+    }
+    if let Some(v) = launch.command {
+        launch_map.insert("command".to_string(), Value::String(v));
+    }
+
+    let mut runtime_map = Map::new();
+    if let Some(v) = runtime.non_cli_mode {
+        runtime_map.insert("nonCliMode".to_string(), Value::Bool(v));
+    }
+    if let Some(v) = runtime.acp_mode {
+        runtime_map.insert("acpMode".to_string(), Value::Bool(v));
+    }
+    if let Some(v) = runtime.agent_id {
+        runtime_map.insert("agentId".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.agent_name {
+        runtime_map.insert("agentName".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.agent_session_id {
+        runtime_map.insert("agentSessionId".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.agent_session_path {
+        runtime_map.insert("agentSessionPath".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.launch_agent_id {
+        runtime_map.insert("launchAgentId".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.gxserver_fork_initial_rename_status {
+        runtime_map.insert(
+            "gxserverForkInitialRenameStatus".to_string(),
+            Value::String(v),
+        );
+    }
+    if let Some(v) = runtime.gxserver_first_prompt_auto_title_status {
+        runtime_map.insert(
+            "gxserverFirstPromptAutoTitleStatus".to_string(),
+            Value::String(v),
+        );
+    }
+    if let Some(v) = runtime.pending_agent_title_request_title {
+        runtime_map.insert(
+            "pendingAgentTitleRequestTitle".to_string(),
+            Value::String(v),
+        );
+    }
+    if let Some(v) = runtime.pending_agent_title_request_title_source {
+        runtime_map.insert(
+            "pendingAgentTitleRequestTitleSource".to_string(),
+            Value::String(v),
+        );
+    }
+    if let Some(v) = runtime.fork_first_prompt_auto_title_pending {
+        runtime_map.insert(
+            "forkFirstPromptAutoTitlePending".to_string(),
+            Value::Bool(v),
+        );
+    }
+    if let Some(v) = runtime.title_source {
+        runtime_map.insert("titleSource".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.agent_activity {
+        runtime_map.insert("agentActivity".to_string(), v);
+    }
+    if let Some(v) = runtime.session_chat_fleet_detected_at {
+        runtime_map.insert("sessionChatFleetDetectedAt".to_string(), Value::String(v));
+    }
+    if let Some(v) = runtime.session_chat_compacting_detected_at {
+        runtime_map.insert(
+            "sessionChatCompactingDetectedAt".to_string(),
+            Value::String(v),
+        );
+    }
+
+    let mut row = Map::new();
+    row.insert(
+        "projectId".to_string(),
+        Value::String(project_id.to_string()),
+    );
+    row.insert(
+        "sessionId".to_string(),
+        Value::String(session_id.to_string()),
+    );
+    if let Some(title) = title {
+        row.insert("title".to_string(), Value::String(title));
+    }
+    if let Some(agent_id) = agent_id {
+        row.insert("agentId".to_string(), Value::String(agent_id));
+    }
+    row.insert("lifecycleState".to_string(), Value::String(lifecycle_state));
+    if !provider_map.is_empty() {
+        row.insert("providerState".to_string(), Value::Object(provider_map));
+    }
+    row.insert("launchSettings".to_string(), Value::Object(launch_map));
+    row.insert("runtimeSettings".to_string(), Value::Object(runtime_map));
+    Value::Object(row)
+}
+
+fn load_title_sync_candidates(
+    db: &rusqlite::Connection,
+) -> std::result::Result<Vec<TitleSyncCandidate>, DomainStateError> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT projectId, sessionId, title, agentId, lifecycleState, \
+                    providerStateJson, launchSettingsJson, runtimeSettingsJson \
+             FROM sessions \
+             WHERE lifecycleState = 'running' \
+             ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
+        )
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite title sync query error: {error}"),
+        })?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+            ))
+        })
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite title sync query error: {error}"),
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite title sync row error: {error}"),
+        })?;
+    let mut candidates = Vec::with_capacity(rows.len());
+    for (
+        project_id,
+        session_id,
+        title,
+        agent_id,
+        lifecycle_state,
+        provider_json,
+        launch_json,
+        runtime_json,
+    ) in rows
+    {
+        let project_id = project_id.trim().to_string();
+        let session_id = session_id.trim().to_string();
+        if project_id.is_empty() || session_id.is_empty() {
+            continue;
+        }
+        let session = build_narrow_title_sync_session(
+            &project_id,
+            &session_id,
+            title,
+            agent_id,
+            lifecycle_state,
+            provider_json,
+            launch_json,
+            runtime_json,
+        );
+        let fork_retry = fork_initial_rename_retry_target(&session);
+        let key = session_observer_key(&project_id, &session_id);
+        candidates.push(TitleSyncCandidate {
+            project_id,
+            session_id,
+            key,
+            fork_retry,
+            session,
+        });
+    }
+    Ok(candidates)
+}
+
 /*
 CDXC:SessionTitles 2026-08-11:
 Codex writes canonical thread names to session_index.jsonl, both for `/rename`
@@ -14,98 +281,188 @@ pub(crate) fn spawn_agent_metadata_title_sync_task(
 ) -> tokio::task::JoinHandle<()> {
     let sync_state = state.clone();
     let revisions = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    let candidate_cache = Arc::new(Mutex::new(None::<AgentMetadataTitleSyncCache>));
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         loop {
             let pass_state = sync_state.clone();
             let pass_revisions = revisions.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                run_agent_metadata_title_sync_once(&pass_state, &pass_revisions)
+            let pass_cache = candidate_cache.clone();
+            let next_interval = tokio::task::spawn_blocking(move || {
+                run_agent_metadata_title_sync_pass(&pass_state, &pass_revisions, &pass_cache)
+                    .unwrap_or(AGENT_METADATA_TITLE_SYNC_IDLE_INTERVAL)
             })
-            .await;
+            .await
+            .unwrap_or(AGENT_METADATA_TITLE_SYNC_IDLE_INTERVAL);
 
             tokio::select! {
                 _ = shutdown_rx.recv() => break,
-                _ = tokio::time::sleep(AGENT_METADATA_TITLE_SYNC_INTERVAL) => {}
+                _ = tokio::time::sleep(next_interval) => {}
             }
         }
     })
 }
 
-pub(crate) fn run_agent_metadata_title_sync_once(
+fn run_agent_metadata_title_sync_pass(
     state: &Arc<AppState>,
     revisions: &Arc<Mutex<HashMap<String, String>>>,
-) -> std::result::Result<(), DomainStateError> {
-    let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
-        code: "internalError",
-        message: format!("SQLite gxserver state error: {error}"),
-    })?;
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    /*
-    CDXC:StateSync 2026-09-01:
-    This pass runs once a second and only ever looks at running rows, so the
-    "running" filter belongs in SQL. On a registry with thousands of stopped
-    rows the old full list hydrated every one of them — including six JSON
-    columns each — to throw all but a dozen away.
-    */
-    let sessions = repository.running_sessions()?;
-    let mut live_keys = HashSet::new();
-    for session in sessions.iter() {
-        let Some(project_id) = read_session_text(&session, "projectId") else {
-            continue;
-        };
-        let Some(session_id) = read_session_text(&session, "sessionId") else {
-            continue;
-        };
-        if let Some(target) = fork_initial_rename_retry_target(&session) {
-            schedule_fork_initial_rename(state.as_ref().clone(), target);
-        }
-        let Some(revision) = agent_metadata_title_revision(&state.paths.home_dir, &session) else {
-            continue;
-        };
-        let key = session_observer_key(&project_id, &session_id);
-        live_keys.insert(key.clone());
-        let already_checked = revisions
-            .lock()
-            .ok()
-            .and_then(|checked| checked.get(&key).cloned())
-            .as_deref()
-            == Some(revision.as_str());
-        if already_checked {
-            continue;
-        }
-        // CDXC:SessionTitles 2026-11-11 WHY: one session's failure is logged and its revision left unrecorded so it retries next pass; returning would hold every later session until then.
-        let synced = reconcile_agent_metadata_title_for_session(
-            &repository,
-            &project_id,
-            &session_id,
-            &state.paths.home_dir,
-            "metadata-mismatch",
-        )
-        .and_then(|changed| {
-            if changed {
-                schedule_presentation_session_delta(
-                    state,
-                    &db,
-                    &repository,
-                    &project_id,
-                    &session_id,
-                )?;
-            }
-            Ok(())
+    candidate_cache: &Arc<Mutex<Option<AgentMetadataTitleSyncCache>>>,
+) -> std::result::Result<Duration, DomainStateError> {
+    let db_path = state.paths.state_db_file.to_string_lossy().to_string();
+    let db_stamp = crate::presentation::DbFileStamp::read(&db_path);
+    let presentation_changes = state.event_hub.presentation_change_count();
+    let sessions_write_gen = crate::domain::sessions_write_generation();
+    let presentation_rev_gen = crate::presentation::presentation_revision_write_generation();
+
+    let mut db = None;
+    let mut cache_guard = candidate_cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fast_hit = cache_guard.as_ref().is_some_and(|cached| {
+        cached.db_path == db_path
+            && cached.server_id == state.metadata.server_id
+            && cached.db_stamp == db_stamp
+            && cached.presentation_changes == presentation_changes
+            && cached.sessions_write_gen == sessions_write_gen
+            && cached.presentation_rev_gen == presentation_rev_gen
+    });
+
+    if !fast_hit {
+        let conn = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let presentation_revision = crate::presentation::read_presentation_revision(&conn)?;
+        let running_index_stamp = crate::domain::running_sessions_index_stamp(&conn);
+        let revision_hit = cache_guard.as_ref().is_some_and(|cached| {
+            cached.db_path == db_path
+                && cached.server_id == state.metadata.server_id
+                && cached.presentation_revision == presentation_revision
+                && cached.sessions_write_gen == sessions_write_gen
+                && cached.running_index_stamp == running_index_stamp
         });
-        if let Err(error) = synced {
-            log_agent_metadata_title_sync_failure(state, &project_id, &session_id, &error.message);
-            continue;
+        if revision_hit {
+            if let Some(cached) = cache_guard.as_mut() {
+                cached.db_stamp = db_stamp;
+                cached.presentation_changes = presentation_changes;
+                cached.presentation_rev_gen = presentation_rev_gen;
+            }
+        } else {
+            let candidates = load_title_sync_candidates(&conn)?;
+            *cache_guard = Some(AgentMetadataTitleSyncCache {
+                db_path,
+                server_id: state.metadata.server_id.clone(),
+                db_stamp,
+                presentation_changes,
+                sessions_write_gen,
+                presentation_rev_gen,
+                presentation_revision,
+                running_index_stamp,
+                candidates,
+            });
         }
-        if let Ok(mut checked) = revisions.lock() {
-            checked.insert(key, revision);
+        db = Some(conn);
+    }
+
+    let now_iso = crate::presentation::now_iso();
+    let mut has_active_work = false;
+    let mut live_keys = HashSet::new();
+    let mut stat_cache: HashMap<PathBuf, Option<(u64, u128)>> = HashMap::new();
+    let mut due_reconciles: Vec<(String, String, String, String)> = Vec::new();
+
+    if let Some(cached) = cache_guard.as_ref() {
+        for candidate in &cached.candidates {
+            if let Some(target) = candidate.fork_retry.clone() {
+                has_active_work = true;
+                schedule_fork_initial_rename(state.as_ref().clone(), target);
+            }
+            if !has_active_work
+                && crate::presentation::presentation_activity(&candidate.session, &now_iso)
+                    == "working"
+            {
+                has_active_work = true;
+            }
+            let Some(revision) = agent_metadata_title_revision(
+                &state.paths.home_dir,
+                &candidate.session,
+                &mut stat_cache,
+            ) else {
+                continue;
+            };
+            live_keys.insert(candidate.key.clone());
+            let already_checked = revisions
+                .lock()
+                .ok()
+                .and_then(|checked| checked.get(&candidate.key).cloned())
+                .as_deref()
+                == Some(revision.as_str());
+            if already_checked {
+                continue;
+            }
+            due_reconciles.push((
+                candidate.project_id.clone(),
+                candidate.session_id.clone(),
+                candidate.key.clone(),
+                revision,
+            ));
         }
     }
+    drop(cache_guard);
+
+    if !due_reconciles.is_empty() {
+        let conn = match db {
+            Some(conn) => conn,
+            None => open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+                code: "internalError",
+                message: format!("SQLite gxserver state error: {error}"),
+            })?,
+        };
+        let repository = DomainRepository::new(&conn, state.metadata.server_id.as_str());
+        for (project_id, session_id, key, revision) in due_reconciles {
+            // CDXC:SessionTitles 2026-11-11 WHY: one session's failure is logged and its revision left unrecorded so it retries next pass; returning would hold every later session until then.
+            let synced = reconcile_agent_metadata_title_for_session(
+                &repository,
+                &project_id,
+                &session_id,
+                &state.paths.home_dir,
+                "metadata-mismatch",
+            )
+            .and_then(|changed| {
+                if changed {
+                    schedule_presentation_session_delta(
+                        state,
+                        &conn,
+                        &repository,
+                        &project_id,
+                        &session_id,
+                    )?;
+                }
+                Ok(())
+            });
+            if let Err(error) = synced {
+                log_agent_metadata_title_sync_failure(
+                    state,
+                    &project_id,
+                    &session_id,
+                    &error.message,
+                );
+                continue;
+            }
+            if let Ok(mut checked) = revisions.lock() {
+                checked.insert(key, revision);
+            }
+        }
+    }
+
     if let Ok(mut checked) = revisions.lock() {
         checked.retain(|key, _| live_keys.contains(key));
     }
-    Ok(())
+
+    Ok(if has_active_work {
+        AGENT_METADATA_TITLE_SYNC_ACTIVE_INTERVAL
+    } else {
+        AGENT_METADATA_TITLE_SYNC_IDLE_INTERVAL
+    })
 }
 
 /*
@@ -234,27 +591,24 @@ pub(crate) fn run_session_lifecycle_sweep_once(
     built once per sweep; a session whose project row is gone resolves `None` and
     keeps the old "unknown settles nothing" behaviour.
     */
-    let projects = repository.list_projects()?;
-    let projects_by_id: HashMap<&str, &Value> = projects
-        .iter()
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(|project_id| (project_id, project))
-        })
-        .collect();
-    let outcome = session_lifecycle::run_session_lifecycle_sweep(
-        &repository,
-        &options,
-        &|session: &Value| {
+    let outcome = repository.try_with_projects(|projects| {
+        let projects_by_id: HashMap<&str, &Value> = projects
+            .iter()
+            .filter_map(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id, project))
+            })
+            .collect();
+        session_lifecycle::run_session_lifecycle_sweep(&repository, &options, &|session: &Value| {
             let project = session
                 .get("projectId")
                 .and_then(Value::as_str)
                 .and_then(|project_id| projects_by_id.get(project_id).copied());
             session_git_status::session_pull_request_disposition(session, project)
-        },
-    )?;
+        })
+    })?;
     for (project_id, session_id) in &outcome.changed {
         schedule_presentation_session_delta(state, &db, &repository, project_id, session_id)?;
     }
@@ -406,108 +760,113 @@ pub(crate) fn run_session_git_status_refresh_once(
     too; every other project still waits for Sidebar V2.
     */
     let branch_titles = crate::work_mode::issues_workflow_settings().title_sessions_by_branch;
-    let work_mode_projects: HashSet<String> = repository
-        .list_projects()?
-        .iter()
-        .filter(|project| branch_titles || crate::work_mode::project_work_mode(project))
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .collect();
-    if !sidebar_v2_selected && work_mode_projects.is_empty() {
-        return Ok(());
-    }
-    let probes_session = |session: &Value| {
-        sidebar_v2_selected
-            || session
-                .get("projectId")
-                .and_then(Value::as_str)
-                .is_some_and(|project_id| work_mode_projects.contains(project_id))
-    };
-    /*
-    Only LIVE sessions are probed, and many of them share a checkout, so the
-    cache is fed the DEDUPLICATED cwd set: one git (and at most one `gh`) call
-    answers every row pointing at that directory.
-
-    This is narrower than what presentation publishes: pinned and stopped rows
-    reach the sidebar too, and they are deliberately NOT probed. The trade-off is
-    that such a row shows whatever git status its cwd last had (or none at all,
-    if nothing live ever pointed there) rather than costing a git spawn a minute
-    for a checkout nobody is working in.
-
-    CDXC:Git 2026-07-30 (effective cwd):
-    The set is built from each session's EFFECTIVE cwd (`session.cwd` else
-    `project.path`, see `session_git_status::effective_session_git_cwd`), so the
-    project ROOT of a cwd-less agent session actually gets probed. One project
-    lookup map per pass keeps that resolution O(1) per session, and because the
-    cache is keyed by cwd, one probe of the project path lights up every row
-    pointing at it — including the stopped and pinned rows this pass never probes
-    for.
-    */
-    let projects = repository.list_projects()?;
-    let projects_by_id: HashMap<&str, &Value> = projects
-        .iter()
-        .filter_map(|project| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(|project_id| (project_id, project))
-        })
-        .collect();
-    let session_project = |session: &Value| -> Option<&Value> {
-        session
-            .get("projectId")
-            .and_then(Value::as_str)
-            .and_then(|project_id| projects_by_id.get(project_id).copied())
-    };
-    // Both loops below skip every row that is not active, and a stopped row never is
-    // (`effective_lifecycle_state` refuses to promote it), so the stopped rows are left in SQL.
-    let sessions = repository.list_sessions_excluding_stopped(None)?;
-    let mut cwds: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for session in &sessions {
-        if !crate::presentation::is_active(session) || !probes_session(session) {
-            continue;
+    let Some((sessions, targets, working_cwds)) = repository.try_with_projects(|projects| {
+        let work_mode_projects: HashSet<&str> = projects
+            .iter()
+            .filter(|project| branch_titles || crate::work_mode::project_work_mode(project))
+            .filter_map(|project| project.get("projectId").and_then(Value::as_str))
+            .collect();
+        if !sidebar_v2_selected && work_mode_projects.is_empty() {
+            return Ok(None);
         }
-        let Some(cwd) =
-            session_git_status::effective_session_git_cwd(session, session_project(session))
-        else {
-            continue;
+        let probes_session = |session: &Value| {
+            sidebar_v2_selected
+                || session
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|project_id| work_mode_projects.contains(project_id))
         };
-        if seen.insert(cwd.clone()) {
-            cwds.push(cwd);
+        let projects_by_id: HashMap<&str, &Value> = projects
+            .iter()
+            .filter_map(|project| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id, project))
+            })
+            .collect();
+        let session_project = |session: &Value| -> Option<&Value> {
+            session
+                .get("projectId")
+                .and_then(Value::as_str)
+                .and_then(|project_id| projects_by_id.get(project_id).copied())
+        };
+        // Both loops below skip every row that is not active, and a stopped row never is
+        // (`effective_lifecycle_state` refuses to promote it), so the stopped rows are left in SQL.
+        let sessions = repository.list_sessions_excluding_stopped(None)?;
+        let generated_at = now_iso();
+        let mut target_index: HashMap<String, usize> = HashMap::new();
+        let mut targets: Vec<session_git_status::SessionGitRefreshInput> = Vec::new();
+        let mut working_cwds: HashSet<String> = HashSet::new();
+        let mut active_session_cwds: Vec<(String, String, String)> = Vec::new();
+        for session in &sessions {
+            if !crate::presentation::is_active(session) {
+                continue;
+            }
+            let Some(cwd) =
+                session_git_status::effective_session_git_cwd(session, session_project(session))
+            else {
+                continue;
+            };
+            let lifecycle = crate::presentation::effective_lifecycle_state(session);
+            let tier = if lifecycle == "sleeping" {
+                session_git_status::SessionGitPollTier::Sleeping
+            } else if !crate::presentation::working_only_in_background(session, &generated_at)
+                && crate::presentation::presentation_activity(session, &generated_at) == "working"
+            {
+                working_cwds.insert(cwd.clone());
+                session_git_status::SessionGitPollTier::Working
+            } else {
+                session_git_status::SessionGitPollTier::Idle
+            };
+            if probes_session(session) {
+                if let Some(&idx) = target_index.get(&cwd) {
+                    if tier > targets[idx].tier {
+                        targets[idx].tier = tier;
+                    }
+                } else {
+                    target_index.insert(cwd.clone(), targets.len());
+                    targets.push(session_git_status::SessionGitRefreshInput {
+                        cwd: cwd.clone(),
+                        tier,
+                    });
+                }
+            }
+            if let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) {
+                active_session_cwds.push((project_id.to_string(), session_id.to_string(), cwd));
+            }
         }
-    }
+        Ok(Some((active_session_cwds, targets, working_cwds)))
+    })?
+    else {
+        session_git_status::set_working_worktrees(HashSet::new());
+        return Ok(());
+    };
+
+    let working_roots: HashSet<std::path::PathBuf> = working_cwds
+        .iter()
+        .filter_map(|cwd| {
+            session_git_status::git_stamp::resolve_repo_layout(std::path::Path::new(cwd))
+                .map(|layout| layout.worktree_root)
+        })
+        .collect();
+    session_git_status::set_working_worktrees(working_roots);
 
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
-        session_git_status::refresh_session_git_status_cache(&cwds, true)
+        session_git_status::refresh_session_git_status_cache_with_targets(&targets, true)
             .into_iter()
             .collect();
     if changed.is_empty() {
         return Ok(());
     }
-    for session in &sessions {
-        if !crate::presentation::is_active(session) {
+    for (project_id, session_id, cwd) in &sessions {
+        if !changed.contains(cwd) {
             continue;
         }
-        let Some(cwd) =
-            session_git_status::effective_session_git_cwd(session, session_project(session))
-        else {
-            continue;
-        };
-        if !changed.contains(&cwd) {
-            continue;
-        }
-        let (Some(project_id), Some(session_id)) = (
-            session.get("projectId").and_then(Value::as_str),
-            session.get("sessionId").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
         schedule_presentation_session_delta(state, &db, &repository, project_id, session_id)?;
     }
     Ok(())
@@ -604,48 +963,47 @@ pub(crate) fn run_project_git_remote_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
     let priority_ids = priority_project_ids(&db);
-    let paths = prioritized_project_paths(
-        &projects,
-        &priority_ids,
-        project_git_remote::project_git_remote_key,
-    );
+    let paths = repository.with_projects(|projects| {
+        prioritized_project_paths(
+            projects,
+            &priority_ids,
+            project_git_remote::project_git_remote_key,
+        )
+    })?;
 
     let pass_started_at = now_iso();
     let (changed_list, definitive) =
         project_git_remote::refresh_project_git_remote_cache_with_results(&paths, enabled);
     // Re-read projects after probes complete so any project added or unparked mid-pass is kept
     // out of pruning and also receives deltas if it shares a changed family root.
-    let fresh_projects = repository.list_projects()?;
-    let fresh_wanted_paths: Vec<String> = fresh_projects
-        .iter()
-        .filter(|project| crate::presentation::should_include_presentation_project(project))
-        .filter_map(project_git_remote::project_git_remote_key)
-        .collect();
+    let changed: HashSet<String> = changed_list.into_iter().collect();
+    let (fresh_wanted_paths, changed_project_ids) = repository.with_projects(|fresh_projects| {
+        let mut wanted = Vec::new();
+        let mut delta_ids = Vec::new();
+        for project in fresh_projects {
+            if !crate::presentation::should_include_presentation_project(project) {
+                continue;
+            }
+            let Some(path) = project_git_remote::project_git_remote_key(project) else {
+                continue;
+            };
+            if changed.contains(&path) {
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    delta_ids.push(project_id.to_string());
+                }
+            }
+            wanted.push(path);
+        }
+        (wanted, delta_ids)
+    })?;
     project_git_remote::persist_project_git_remote_results_to_db(
         &db,
         &definitive,
         &fresh_wanted_paths,
         &pass_started_at,
     );
-    let changed: HashSet<String> = changed_list.into_iter().collect();
-    if changed.is_empty() {
-        return Ok(());
-    }
-    for project in &fresh_projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        let Some(path) = project_git_remote::project_git_remote_key(project) else {
-            continue;
-        };
-        if !changed.contains(&path) {
-            continue;
-        }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
+    for project_id in &changed_project_ids {
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())
@@ -673,9 +1031,21 @@ pub(crate) fn run_project_icon_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
     let priority_ids = priority_project_ids(&db);
-    let paths = prioritized_project_paths(&projects, &priority_ids, project_icon::project_icon_key);
+    let (paths, published_entries) = repository.with_projects(|projects| {
+        let paths =
+            prioritized_project_paths(projects, &priority_ids, project_icon::project_icon_key);
+        let entries: Vec<(String, String)> = projects
+            .iter()
+            .filter(|project| crate::presentation::should_include_presentation_project(project))
+            .filter_map(|project| {
+                let path = project_icon::project_icon_key(project)?;
+                let project_id = project.get("projectId")?.as_str()?.to_string();
+                Some((project_id, path))
+            })
+            .collect();
+        (paths, entries)
+    })?;
 
     let changed: HashSet<String> = project_icon::refresh_project_icon_cache(&paths)
         .into_iter()
@@ -683,19 +1053,10 @@ pub(crate) fn run_project_icon_refresh_once(
     if changed.is_empty() {
         return Ok(());
     }
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
+    for (project_id, path) in &published_entries {
+        if !changed.contains(path) {
             continue;
         }
-        let Some(path) = project_icon::project_icon_key(project) else {
-            continue;
-        };
-        if !changed.contains(&path) {
-            continue;
-        }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())
@@ -711,33 +1072,32 @@ pub(crate) fn run_project_repos_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
-    let mut paths: Vec<String> = Vec::new();
-    for project in &projects {
-        if !crate::presentation::should_include_presentation_project(project) {
-            continue;
-        }
-        if let Some(path) = project.get("path").and_then(Value::as_str) {
-            if !paths.iter().any(|existing| existing == path) {
-                paths.push(path.to_string());
+    let (paths, published_entries) = repository.with_projects(|projects| {
+        let mut paths: Vec<String> = Vec::new();
+        let mut entries: Vec<(String, String)> = Vec::new();
+        for project in projects {
+            if !crate::presentation::should_include_presentation_project(project) {
+                continue;
+            }
+            // A project's folder, with its extra folders when it has some (multi_repo/extras.rs).
+            if let Some(path) = crate::multi_repo::extras::repo_key(project) {
+                if !paths.iter().any(|existing| *existing == path) {
+                    paths.push(path.clone());
+                }
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    entries.push((project_id.to_string(), path));
+                }
             }
         }
-    }
+        (paths, entries)
+    })?;
     let changed: HashSet<String> = crate::multi_repo::cache::refresh(&paths)
         .into_iter()
         .collect();
-    for project in &projects {
-        let Some(path) = project.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        if !changed.contains(path)
-            || !crate::presentation::should_include_presentation_project(project)
-        {
+    for (project_id, path) in &published_entries {
+        if !changed.contains(path) {
             continue;
         }
-        let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
-            continue;
-        };
         schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")?;
     }
     Ok(())
@@ -1059,6 +1419,7 @@ fn finish_worktree_branch_rename(
     read sits here rather than at the top of the pass because a rename is a
     rare event: most passes reach this line zero times.
     */
+    session_git_status::invalidate_git_caches_for_path(&plan.worktree_path, true);
     session_git_status::refresh_session_git_status_cache(
         &[plan.worktree_path.clone()],
         session_lifecycle::read_sidebar_v2_selected(&state.paths),

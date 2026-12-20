@@ -272,7 +272,7 @@ impl DocsMermaidWidget {
             })
             .when(!enabled, |this| this.opacity(0.4))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(svg().path(icon).size(px(15.0)).text_color(colors.text))
             .into_any_element()

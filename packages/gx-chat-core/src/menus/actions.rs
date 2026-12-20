@@ -81,6 +81,7 @@ fn accounts(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     }
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
+    state.menus.accounts_skipped_polls = 0;
     state.menus.account_error = None;
     // The panel's own request is NOT a poll: `setInterval` keeps its own 30 second schedule and
     // only skips a tick while one read is pending. Clearing the stamp here made the poll due the
@@ -269,11 +270,11 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
             .model_provider
             .is_some_and(picker_supports_session_scope);
     // Where the agent tells the two scopes apart, picking the running model again still moves it
-    // between them. While a failed change holds messages, picking the running model or level again
-    // is the pick that releases them (`messages_held` in menus/picker/hold_card.rs).
+    // between them. While a change has failed, picking the running model or level again is the
+    // pick that clears it (`model_change_failed` in menus/picker/hold_card.rs).
     let releases_hold = (Some(descriptor.id.as_str()) == model_id.as_deref()
         || descriptor.id == "effort")
-        && crate::menus::picker::hold_card::messages_held(state);
+        && crate::menus::picker::hold_card::model_change_failed(state);
     let force = action
         .params
         .get("force")

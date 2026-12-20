@@ -41,7 +41,10 @@ pub(crate) fn find_sessions_to_resume_after_restart_with_live(
             .filter(|session| session.was_working())
             .map(SessionToResume::key)
             .collect();
-        crate::coordinators::note_restart(&repository, &keys, !resume);
+        // Settings > Coordinators "Continue worker threads after Ghostex closes" (W541): not held,
+        // so the thread watch continues them as the restart switch would.
+        let continue_workers = crate::coordinators::continue_workers_after_restart(paths);
+        crate::coordinators::note_restart(&repository, &keys, !(resume || continue_workers));
     }
     if !resume {
         return Vec::new();

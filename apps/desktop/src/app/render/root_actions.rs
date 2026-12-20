@@ -852,6 +852,9 @@ impl GhostexGpuiApp {
                     );
                 }),
             )
+            .on_action(cx.listener(|this, _: &UseOlderPageDrawing, _window, cx| {
+                this.confirm_older_page_drawing(cx);
+            }))
             .on_action(cx.listener(|this, action: &OpenBrowserPaneHistory, window, cx| {
                 this.show_browser_history_popup(BrowserPaneId(action.pane_id), window, cx);
             }))

@@ -28,7 +28,17 @@ use crate::agent_data_access::{OUTSIDE_CHATS_SETTING, SIGN_INS_SETTING};
 use crate::paths::GxserverPaths;
 
 /// The settings gxserver holds.
-pub(crate) const HELD_KEYS: [&str; 2] = [SIGN_INS_SETTING, OUTSIDE_CHATS_SETTING];
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: Broadcast mode and its auto-on marker are held the same
+/// way, so a computer whose app is closed still follows the switch from its other computers and the
+/// phone (its agents' note, its pushes, its Live pages and tray), and the app takes the value when
+/// it opens (settings_sync/engine.rs `undelivered`).
+pub(crate) const HELD_KEYS: [&str; 4] = [
+    SIGN_INS_SETTING,
+    OUTSIDE_CHATS_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_SETTING,
+    crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING,
+];
 
 const HELD_FILE_NAME: &str = "held-settings.json";
 
@@ -250,6 +260,65 @@ pub(crate) fn hold(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<
     Ok(())
 }
 
+/// Whether a value of `patch` is still held as it was delivered (a newer round's hold of the same
+/// setting doesn't count).
+pub(crate) fn still_held(paths: &GxserverPaths, patch: &Map<String, Value>) -> bool {
+    !held_part(paths, patch).is_empty()
+}
+
+/// The values of `patch` still held as they were delivered, and nothing else: what a queued
+/// retry may still hand the app.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: a retry carries every held key of its round. When one of
+/// them was released meanwhile (the value was changed in the open app, which wins) and another is
+/// still held, sending the whole retry put the released value back.
+pub(crate) fn held_part(paths: &GxserverPaths, patch: &Map<String, Value>) -> Map<String, Value> {
+    let Ok(_one_at_a_time) = one_at_a_time(paths) else {
+        return patch.clone();
+    };
+    let state = load(paths);
+    patch
+        .iter()
+        .filter(|(key, value)| {
+            state
+                .holds
+                .get(key.as_str())
+                .is_some_and(|hold| hold.value == **value)
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// Ends the holds of `patch` the open app took but whose value its file never came to say (it was
+/// changed in the app right after, or the copy failed): the open app's file counts from here on.
+/// A hold of a newer value (a later round's) is left for its own delivery.
+///
+/// CDXC:ScreenshotMode 2026-12-17 WHY: synced values gxserver applies are held as soon as a round
+/// takes them, under the sync lock (settings_sync/engine.rs), so the next round sees them whether or
+/// not the app is open. Ending the hold on the app's answer alone was too early on Windows with WSL:
+/// the app answers before its copy of the file reaches WSL (settings_mirror.rs), the next round read
+/// the old value as a new edit and sent it everywhere. So the hold ends the ordinary way, when the
+/// file gxserver reads says the value (`read_with_held`), and only a file that never does within a
+/// few seconds (a change made in the app meanwhile wins) ends it here.
+pub(crate) fn release(paths: &GxserverPaths, patch: &Map<String, Value>) -> Result<(), String> {
+    let _one_at_a_time = one_at_a_time(paths).map_err(|error| error.to_string())?;
+    let mut state = load(paths);
+    let before = state.clone();
+    for key in HELD_KEYS {
+        if state
+            .holds
+            .get(key)
+            .is_some_and(|hold| patch.get(key) == Some(&hold.value))
+        {
+            state.holds.remove(key);
+        }
+    }
+    if state != before {
+        store(paths, &state)?;
+    }
+    Ok(())
+}
+
 /// The settings file as gxserver reads it: the held values over the file's, after ending the holds
 /// the file has caught up with and holding the last answers again when the file was repaired. An
 /// error means the file couldn't be read; the caller keeps what it read last.
@@ -268,6 +337,8 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
     let repaired = !read.problems.is_empty() || (newest.is_some() && newest != state.repair_seen);
     state.repair_seen = newest;
     let mut settings = read.object;
+    // The app's file caught up with a held Broadcast mode switch in this read.
+    let mut switch_caught_up = false;
     for key in HELD_KEYS {
         let in_file = settings.as_ref().and_then(|file| file.get(key)).cloned();
         // Compared with a missing setting and its default as one (`saved_value`).
@@ -290,6 +361,20 @@ pub(crate) fn read_with_held(paths: &GxserverPaths) -> std::io::Result<Option<Va
         let held = state.holds.get(key).cloned();
         let value = match held {
             Some(hold) if saved == saved_value(key, Some(&hold.value)) => {
+                state.holds.remove(key);
+                switch_caught_up |= key == crate::session_chat_notice::BROADCAST_MODE_SETTING;
+                in_file
+            }
+            // CDXC:ScreenshotMode 2026-12-16 WHY: the app saves its whole file at once, so once it
+            // says the held switch the app has written it since the hold began, and its marker is
+            // the app's own: a marker cleared there (Broadcast mode taken over by hand before the
+            // synced value arrived) must not be put back, or the end of a phone recording would
+            // turn off a switch the user turned on. The switch is held before the marker
+            // (HELD_KEYS order).
+            Some(_)
+                if switch_caught_up
+                    && key == crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING =>
+            {
                 state.holds.remove(key);
                 in_file
             }

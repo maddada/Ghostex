@@ -302,7 +302,7 @@ impl GhostexGpuiApp {
                         .text_ellipsis()
                         .text_size(px(12.5))
                         .text_color(chrome_ink().opacity(0.88))
-                        .child(message),
+                        .child(crate::app::screenshot_mode::masked_string(message)),
                 )
                 .child(self.render_browser_media_permission_button(
                     format!("ghostex-gpui-browser-media-permission-block-{element_id_suffix}"),

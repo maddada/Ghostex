@@ -4,7 +4,7 @@
 //! first, each with the thread that sent it and when it was sent. Opening one counts as reading
 //! it: its row moves to Recent, and so does one read through Read, Catch up or Mark all read
 //! ([`read_rows`]), so a status can be found again for a day. They never count among the pings, sound or notify: the dock's
-//! header shows them as a small gray number of their own (`statusCount`).
+//! header showed them as a small gray number (`statusCount`) until the user removed it on 2026-12-16 (work_cards.rs `work_dock_header`).
 //!
 //! CDXC:Coordinators 2026-12-06 DECISION:
 //! User: "can we please make these live pages that are just reports about what was done or stuff
@@ -117,9 +117,7 @@ fn thread_title(state: &ChatState, id: &str) -> String {
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .find(|entry| entry.kind == "page" && entry.id.eq_ignore_ascii_case(id))
+        .page_by_id_ignore_ascii_case(id)
         .and_then(|entry| entry.from_thread.as_ref().or(entry.thread.as_ref()))
         .map(|thread| thread.title.trim().to_string())
         .unwrap_or_default()
@@ -132,9 +130,7 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .any(|entry| entry.kind == "page" && entry.requested && entry.id.eq_ignore_ascii_case(id))
+        .is_requested_page_ignore_ascii_case(id)
 }
 
 /// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",
@@ -236,23 +232,32 @@ fn notes(state: &ChatState) -> Vec<Value> {
 }
 
 /// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
-/// link opens in the default browser; a Live page (`…/visual/<id>`) opens where Settings > Chat >
+/// link opens in Ghostex's browser (the default browser on right-click); a Live page (`…/visual/<id>`) opens where Settings > Chat >
 /// Open Live pages in says (the popup by default; the phone's own page viewer), with
 /// `page: true` and a `menu` the renderers show on right-click (desktop, which adds its own Open
 /// in Side Panel first) or long press (phone).
 ///
 /// CDXC:Coordinators 2026-12-12 DECISION:
 /// User, of a Done card's "Open Live page": "clicking this should please open is as pop up and i should be able to right click on this button to open it in the sidepanel and the default browser". Supersedes the card always sending its link to the default browser.
-fn status_action(label: &str, url: &str) -> Value {
+pub(super) fn status_action(label: &str, url: &str) -> Value {
     let page = url
         .split(['?', '#'])
         .next()
         .is_some_and(|path| path.contains("/visual/"));
+    // CDXC:Coordinators 2026-12-15 DECISION:
+    // User, of a Done card's "Open what was posted" that opened the system browser: "it should've
+    // opened in embedded unless i right click and select open external". A web link opens in
+    // Ghostex's browser as a chat link does; the system browser is only the right-click item.
     if !page {
         return json!({
             "label": label,
             "url": url,
-            "command": { "type": "openMarkdownLink", "href": url, "external": true },
+            "command": { "type": "openMarkdownLink", "href": url, "external": false },
+            "menu": [{
+                "label": "Open in Default Browser",
+                "iconPath": "titlebar/external-link.svg",
+                "command": { "type": "openMarkdownLink", "href": url, "external": true },
+            }],
         });
     }
     json!({

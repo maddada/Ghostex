@@ -283,7 +283,7 @@ pub(crate) fn render(
                                 }),
                         )
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(if folded {
+                            crate::app::screenshot_mode::tooltip(if folded {
                                 "Expand section"
                             } else {
                                 "Collapse section"

@@ -62,8 +62,15 @@ pub(super) struct Arguments {
     pub lead: Option<String>,
     /// `--role <line>`: standing role line set by create or link (agents/standing_role).
     pub role: Option<String>,
+    /// `--report-marker <word>` (or `--all-reports`, as ""): the link forwards a finished turn only
+    /// when its final message starts with the word (CDXC:LeadLinks 2026-12-16).
+    pub report_marker: Option<String>,
     /// `--session <session-ref>`: target session for `agents role set|show|clear`.
     pub session: Option<String>,
+    /// `create --worktree` and `--base-branch <branch>`: start the new session in a fresh git
+    /// worktree instead of the main project folder.
+    pub worktree: bool,
+    pub base_branch: Option<String>,
     /// `create --model <model>` and `--effort <level>`: the new session's model and effort, as
     /// `ghostex create-agent` takes them (GitHub #700: a linked session on a chosen model in one
     /// step).
@@ -103,7 +110,10 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
         as_user: false,
         lead: None,
         role: None,
+        report_marker: None,
         session: None,
+        worktree: false,
+        base_branch: None,
         model: None,
         effort: None,
         contains: None,
@@ -124,8 +134,16 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             "--allow-hidden" => parsed.allow_hidden = true,
             "--standalone" => parsed.standalone = true,
             "--chrome" => parsed.chrome = true,
+            "--worktree" => parsed.worktree = true,
             "--main-coordinator" => parsed.main_coordinator = true,
             "--as-user" => parsed.as_user = true,
+            "--all-reports" => {
+                if parsed.report_marker.replace(String::new()).is_some() {
+                    return Err(CliError::Other(
+                        "Choose --report-marker or --all-reports, once.".into(),
+                    ));
+                }
+            }
             "--if-none" => {
                 let value = args.next().map(String::as_str).unwrap_or_default();
                 parsed.if_none = Some(match value {
@@ -155,7 +173,8 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             }
             "--body-file" | "--server" | "--computer" | "--task" | "--title" | "--project-id"
             | "--path" | "--request-id" | "--account" | "--lead" | "--role" | "--session"
-            | "--contains" | "--timeout" | "--after" | "--model" | "--effort" => {
+            | "--contains" | "--timeout" | "--after" | "--model" | "--effort"
+            | "--report-marker" | "--base-branch" => {
                 let value = args
                     .next()
                     .filter(|value| !value.starts_with("--") && !value.is_empty())
@@ -170,12 +189,14 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
                     "--account" => Some(&mut parsed.account),
                     "--lead" => Some(&mut parsed.lead),
                     "--role" => Some(&mut parsed.role),
+                    "--report-marker" => Some(&mut parsed.report_marker),
                     "--session" => Some(&mut parsed.session),
                     "--contains" => Some(&mut parsed.contains),
                     "--timeout" => Some(&mut parsed.timeout),
                     "--after" => Some(&mut parsed.after),
                     "--model" => Some(&mut parsed.model),
                     "--effort" => Some(&mut parsed.effort),
+                    "--base-branch" => Some(&mut parsed.base_branch),
                     _ => None,
                 };
                 if let Some(slot) = slot {
@@ -234,9 +255,21 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             "Choose --lead or --standalone, not both.".into(),
         ));
     }
-    if parsed.lead.is_some() && parsed.flags.contains("computer") {
+    if (parsed.worktree || parsed.base_branch.is_some()) && parsed.command != "create" {
         return Err(CliError::Other(
-            "Lead links work on this computer only: --lead can't go with --computer.".into(),
+            "--worktree and --base-branch are only available for create.".into(),
+        ));
+    }
+    if parsed.base_branch.is_some() && !parsed.worktree {
+        return Err(CliError::Other(
+            "--base-branch goes with --worktree.".into(),
+        ));
+    }
+    if parsed.report_marker.is_some()
+        && !(matches!(parsed.command.as_str(), "create" | "link") && parsed.lead.is_some())
+    {
+        return Err(CliError::Other(
+            "--report-marker and --all-reports go with create --lead or link --lead.".into(),
         ));
     }
     if parsed.role.is_some() && !matches!(parsed.command.as_str(), "create" | "link") {
@@ -399,9 +432,11 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             if parsed.command == "create"
                 && parsed.flags.contains("computer")
                 && parsed.project_id.is_none()
+                && parsed.path.is_none()
+                && parsed.lead.is_none()
             {
                 return Err(CliError::Other(
-                    "Creating on another computer needs --project-id: one of its projects (ghostex sessions --computer <name> lists them with their ids).".into(),
+                    "Creating on another computer needs --project-id (or --path): one of its projects (ghostex sessions --computer <name> lists them with their ids).".into(),
                 ));
             }
         }

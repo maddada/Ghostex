@@ -8,7 +8,7 @@
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_HOVER`) to see its pin. Dark theme only.
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Window, canvas, div, point, px, rgb, svg,
+    IntoElement, ParentElement as _, Render, Styled as _, Window, canvas, div, point, px, rgb,
 };
 use gpui_component::Side;
 use gpui_component::h_flex;
@@ -39,9 +39,8 @@ fn titlebar_active_segment_color() -> Hsla {
 fn titlebar_split_button_border_color() -> Hsla {
     gpui::white().opacity(0.16)
 }
-fn titlebar_svg_icon(path: &'static str, icon_size: f32, color: Hsla) -> impl IntoElement {
-    svg().size(px(icon_size)).path(path).text_color(color)
-}
+// The same stand-in every preview shares, so the row file's `super::*` and `crate::*` agree.
+use crate::app::helpers::titlebar_svg_icon;
 fn titlebar_tooltip(
     text: impl Into<gpui_component::text::Text>,
     window: &mut Window,

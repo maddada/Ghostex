@@ -92,11 +92,21 @@ fn looks_like_host_or_version(segment: &str) -> bool {
     labels.len() > 1 && labels.last().is_some_and(|last| is_hostname_tld(last))
 }
 
-/// `^[A-Za-z0-9._+@~-]+$`.
-fn is_path_segment(segment: &str) -> bool {
+/// `^[A-Za-z0-9._+@~-]+$`, and on a path that announces itself (`/`, `~/`, `./`, `../` or a
+/// drive in front) letters and digits of any script and `&` too.
+///
+/// CDXC:SessionChat 2026-12-16 WHY:
+/// GitHub #1693: a bare path in a to-do detail stayed plain text when one folder or file name in
+/// it had Chinese letters or an `&` (`/Users/me/文档/plan.md`, `/Users/me/R&D/notes.md`), so on a
+/// computer whose folders are named in Chinese almost no path linked. A path that starts the way
+/// only paths start is evidence enough; a bare `a&b/c.md` or `文档/plan.md` still needs more,
+/// because prose is full of slashes and ampersands.
+fn is_path_segment(segment: &str, announces_itself: bool) -> bool {
     !segment.is_empty()
-        && segment.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'@' | b'~' | b'-')
+        && segment.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(character, '.' | '_' | '+' | '@' | '~' | '-')
+                || (announces_itself && (character.is_alphanumeric() || character == '&'))
         })
 }
 
@@ -175,15 +185,17 @@ fn resolve_file_path_reference(text: &str, require_path_evidence: bool) -> Optio
         .filter(|segment| !segment.is_empty())
         .collect();
     let basename = (*segments.last()?).to_string();
-    if segments.iter().any(|segment| !is_path_segment(segment)) {
-        return None;
-    }
-
     let announces_itself = windows
         || normalized.starts_with('/')
         || normalized.starts_with("~/")
         || normalized.starts_with("./")
         || normalized.starts_with("../");
+    if segments
+        .iter()
+        .any(|segment| !is_path_segment(segment, announces_itself))
+    {
+        return None;
+    }
     let has_separator = announces_itself || segments.len() > 1;
     if require_path_evidence && !has_separator && position.is_none() {
         return None;
@@ -270,7 +282,13 @@ fn fence_title_attribute(meta: &str) -> Option<&str> {
         let rest = &meta[start..];
         let Some(name) = ["title=", "filename=", "file="]
             .into_iter()
-            .find(|name| rest.len() >= name.len() && rest[..name.len()].eq_ignore_ascii_case(name))
+            // Compared as bytes: the meta may hold multi-byte text (`js 文件名.js`), and a name's
+            // length can end inside a character.
+            .find(|name| {
+                rest.as_bytes()
+                    .get(..name.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(name.as_bytes()))
+            })
         else {
             continue;
         };
@@ -346,14 +364,24 @@ pub struct BareFilePath {
     pub mention: bool,
 }
 
-/// `[([{'"<]*@"[^\r\n]+?"(?=$|[\s)\]},.!?;'">])|\S+`, one match at a time.
+/// Chinese and Japanese prose writes without spaces and puts its full-width brackets and sentence
+/// marks straight against a path (`见（/Users/me/文档/plan.md）。还有`), so those marks end a prose
+/// token as whitespace does (GitHub #1693). No path is shaped around them.
+const FULL_WIDTH_BREAKS: &str = "（）「」『』【】《》〈〉。，、；：！？";
+
+fn is_prose_break(character: char) -> bool {
+    is_js_space(character) || FULL_WIDTH_BREAKS.contains(character)
+}
+
+/// `[([{'"<]*@"[^\r\n]+?"(?=$|[\s)\]},.!?;'">])|\S+`, one match at a time, where full-width
+/// brackets and sentence marks also end a token ([`is_prose_break`]).
 ///
 /// Returns the byte range of the whole token.
 fn next_prose_token(text: &str, from: usize) -> Option<(usize, usize)> {
     let mut start = from;
     while start < text.len() {
         let character = text[start..].chars().next()?;
-        if !is_js_space(character) {
+        if !is_prose_break(character) {
             break;
         }
         start += character.len_utf8();
@@ -389,7 +417,7 @@ fn next_prose_token(text: &str, from: usize) -> Option<(usize, usize)> {
     }
     let run: usize = text[start..]
         .chars()
-        .take_while(|character| !is_js_space(*character))
+        .take_while(|character| !is_prose_break(*character))
         .map(char::len_utf8)
         .sum();
     Some((start, start + run))

@@ -309,7 +309,11 @@ impl SyncTab {
             ),
         ];
         if let Some((error, note)) = self.transfer.note.clone() {
-            rows.push(static_note(p, note, error));
+            rows.push(static_note(
+                p,
+                crate::app::screenshot_mode::masked_string(note),
+                error,
+            ));
         }
         settings_section(p, "Export and import", None, None, rows)
     }
@@ -332,11 +336,11 @@ impl SyncTab {
             .filter(|name| !name.trim().is_empty())
             .map(|name| format!(" from {name}"))
             .unwrap_or_default();
-        let description = format!(
+        let description = crate::app::screenshot_mode::masked_string(format!(
             "{} will change to the values in {}{from}. Your other settings stay as they are.",
             count_settings(count),
             pending.file_name
-        );
+        ));
         let mut body: Vec<AnyElement> = Vec::new();
         for skipped in pending.plan.skipped_notes() {
             body.push(
@@ -344,7 +348,7 @@ impl SyncTab {
                     .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(gpui::Hsla::from(p.muted))
-                    .child(skipped)
+                    .child(crate::app::screenshot_mode::masked_string(skipped))
                     .into_any_element(),
             );
         }
@@ -379,21 +383,19 @@ impl SyncTab {
                 v_flex()
                     .w_full()
                     .py(px(4.0))
-                    .child(
-                        div()
-                            .text_color(gpui::Hsla::from(p.foreground))
-                            .child(change.title.clone()),
-                    )
+                    .child(div().text_color(gpui::Hsla::from(p.foreground)).child(
+                        crate::app::screenshot_mode::masked_string(change.title.clone()),
+                    ))
                     .child(
                         div()
                             .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(gpui::Hsla::from(p.muted))
-                            .child(format!(
+                            .child(crate::app::screenshot_mode::masked_string(format!(
                                 "{} → {}",
                                 describe_transfer_value(&change.key, change.from.as_ref()),
                                 describe_transfer_value(&change.key, Some(&change.to))
-                            )),
+                            ))),
                     )
             });
             body.push(

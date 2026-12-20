@@ -160,7 +160,7 @@ pub(super) fn route(state: &AppState) -> Route {
         None => Route::Paused(offline_message(&main.name), main),
         Some(computer) if computer.waiting.is_some() => Route::Paused(
             format!(
-                "Connector tools are paused: your connectors run on {name}, and the link to {name} still waits for its approval in Settings > Remote > Remote machines.",
+                "Connector tools are paused: your connectors run on {name}, and the link to {name} still waits for its approval in Settings > Devices > Saved computers.",
                 name = main.name
             ),
             main,
@@ -309,7 +309,7 @@ pub(crate) fn set_connectors_main_computer(
             });
             let Some(found) = found else {
                 return Err(DomainStateError::bad_request(
-                    "That isn't one of your computers: pick one from Settings > Sync or Settings > Remote.",
+                    "That isn't one of your computers: pick one from Settings > Sync or Settings > Devices.",
                 ));
             };
             if found["thisComputer"] == Value::Bool(true) {

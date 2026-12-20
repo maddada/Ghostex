@@ -252,6 +252,10 @@ fn source_label(entry: &SessionLinkEntry) -> String {
         },
         SessionLinkSource::Mentioned => "Mentioned in chat".to_string(),
         SessionLinkSource::User => "You added".to_string(),
+        SessionLinkSource::Thread => match &entry.via {
+            Some(thread) => format!("From thread {thread}"),
+            None => "From a thread".to_string(),
+        },
     }
 }
 
@@ -555,12 +559,34 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
         if pinned {
             item["pinned"] = json!(true);
         }
-        let watched = item
+        let key = item
             .get("key")
             .and_then(Value::as_str)
-            .is_some_and(|key| stored.is_watched(key));
-        if watched {
+            .unwrap_or_default()
+            .to_string();
+        if stored.is_watched(&key) {
             item["watched"] = json!(true);
+            // Issue #1736: whether the setting turned it on, when the agent was last told, and
+            // why checking it fails, if it does.
+            if stored.is_watched_automatically(&key) {
+                item["watchAuto"] = json!(true);
+            }
+            if let Some(sent) = stored.watch_sent.get(&key) {
+                item["watchSentAt"] = sent.clone();
+            }
+            if let Some(error) =
+                SessionLinkRef::from_key(&key).and_then(|link| super::link_read_error(&link))
+            {
+                item["watchError"] = json!(error);
+            }
+        } else if item.get("kind").and_then(Value::as_str)
+            == Some(SessionLinkKind::PullRequest.as_wire())
+        {
+            // The same PR in another session that watches it: say which (issue #1736).
+            let others = super::other_session_link_watchers(&key, project_id, session_id);
+            if !others.is_empty() {
+                item["watchedIn"] = json!(others);
+            }
         }
     }
     items.sort_by_key(|(index, item)| {

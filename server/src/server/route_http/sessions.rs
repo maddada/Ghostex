@@ -7,6 +7,7 @@ use crate::{
     agents::{apply_created_session_identity, create_agent_session_params_for_project},
     domain::{read_optional_project_id, read_project_id, read_session_id, DomainStateError},
     presentation::{list_previous_sessions_with_chat_matches, list_session_fork_branches},
+    security::Principal,
     session_lifecycle,
 };
 
@@ -79,7 +80,7 @@ pub(super) async fn route_sessions_http(
                 )?;
                 Ok(json!({ "session": session }))
             },
-        ),
+        ).await,
         "/api/createAgentSession" => handle_domain_http(
             &state,
             endpoint.path,
@@ -173,6 +174,9 @@ pub(super) async fn route_sessions_http(
                         ));
                     }
                 };
+                // Prevent external `/api/createAgentSession` handoffs from cloning Chief outside
+                // its pinned chat (GitHub #1604).
+                crate::coordinators::refuse_duplicate_chief_create(db, params)?;
                 let create_params = create_agent_session_params_for_project(db, &project, params)?;
                 let created_session = repository.create_session(&create_params, false)?;
                 crate::agents::turn_create_cap::record_turn_create(turn_create);
@@ -294,7 +298,7 @@ pub(super) async fn route_sessions_http(
                 }
                 Ok(response)
             },
-        ),
+        ).await,
         "/api/readResourceSessionOwners" => handle_domain_http(
             &state,
             endpoint.path,
@@ -321,7 +325,7 @@ pub(super) async fn route_sessions_http(
                     .collect::<Result<std::collections::HashSet<_>, _>>()?;
                 Ok(json!({ "sessions": repository.resource_session_owners(&names)? }))
             },
-        ),
+        ).await,
         // Move to project: a chat leaves No project for one of the user's projects.
         "/api/moveSessionToProject" => {
             crate::no_project::handle_move_session_to_project(
@@ -418,7 +422,7 @@ pub(super) async fn route_sessions_http(
                 }
                 Ok(result)
             },
-        ),
+        ).await,
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).
         "/api/findSessions" => handle_domain_http(
             &state,
@@ -487,7 +491,7 @@ pub(super) async fn route_sessions_http(
                 result["complete"] = Value::Bool(found.complete);
                 Ok(result)
             },
-        ),
+        ).await,
         "/api/updateSession" => handle_domain_http(
             &state,
             endpoint.path,
@@ -539,7 +543,7 @@ pub(super) async fn route_sessions_http(
                 )?;
                 Ok(json!({ "session": session }))
             },
-        ),
+        ).await,
         "/api/updateSessionOrder" => handle_domain_http(
             &state,
             endpoint.path,
@@ -560,7 +564,7 @@ pub(super) async fn route_sessions_http(
                 }
                 Ok(moved_result("sessions", Value::Array(sessions)))
             },
-        ),
+        ).await,
         /*
         CDXC:StateSync 2026-07-29-00:00:
         Sidebar V2's settle/snooze commands. Guards live in
@@ -639,7 +643,7 @@ pub(super) async fn route_sessions_http(
                         "session": outcome.session,
                     }))
                 },
-            )
+            ).await
         }
         "/api/removeSession" => handle_domain_http(
             &state,
@@ -650,13 +654,20 @@ pub(super) async fn route_sessions_http(
                 let session = remove_session_row(&state, db, repository, params)?;
                 Ok(json!({ "session": session }))
             },
-        ),
-        "/api/readPresentationSnapshot" => handle_domain_http(
+        ).await,
+        "/api/readPresentationSnapshot" => handle_domain_http_as(
             &state,
             endpoint.path,
             request_id,
             &body_json,
             |repository, db, params, server_id| {
+                #[derive(serde::Serialize)]
+                #[serde(untagged)]
+                enum SnapshotHttpResponse {
+                    Shared { snapshot: Arc<Value> },
+                    Owned(Value),
+                }
+
                 /*
                 CDXC:StateSync 2026-09-01:
                 One session list feeds all three sync passes and the snapshot
@@ -695,21 +706,74 @@ pub(super) async fn route_sessions_http(
                             })
                             .collect()
                     });
-                let list = || match &only_sessions {
-                    Some(keys) => repository.list_presentation_sessions_for(keys),
-                    None => repository.list_presentation_sessions(),
-                };
-                let sessions = list()?;
-                /*
-                CDXC:StateSync 2026-09-18 WHY:
-                Every client read ran the three repair passes, and the desktop
-                alone reads this about once a second, so the zmx process scan
-                behind sync_live_zmx_process_identities ran continuously (13%
-                of gxserver's CPU in a sample). The passes repair durable rows,
-                so a read within a few seconds of the last pass sees the same
-                rows it would have repaired; they run at most every 5 seconds,
-                per session since 2026-11-10 (server/session_repair_gate.rs).
-                */
+                let slim = slim_payloads::wants(params, "slim");
+                let icon_refs = slim_payloads::wants(params, "iconRefs");
+                if only_sessions.is_none() {
+                    // When all presentation sessions in the cached snapshot were already repaired
+                    // within REPAIR_EVERY and the in-memory revision cache hits, serve the
+                    // Arc<Value> directly without re-reading SQLite or cloning the full tree.
+                    // Verifying every session row in the cached snapshot against `repaired_at()`
+                    // ensures a marker from an earlier inventory cannot validate a WS-cached
+                    // snapshot containing newly included sessions that still need repair.
+                    let cached = if has_fresh_full_repair(db) {
+                        try_get_cached_full_presentation_snapshot_in_sequence(
+                            &state, db, server_id,
+                        )?
+                        .filter(|cached| all_snapshot_sessions_fresh(&cached.snapshot(false)))
+                    } else {
+                        None
+                    };
+                    let cached = match cached {
+                        Some(cached) => cached,
+                        None => {
+                            let revision_before =
+                                crate::presentation::read_presentation_revision(db)?;
+                            let data_version_before = read_db_data_version(db);
+                            let total_changes_before = db.total_changes();
+                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions_changed = run_due_full_repair_passes(
+                                &state,
+                                db,
+                                repository,
+                                &sessions,
+                                "read-presentation-snapshot",
+                            )?;
+                            let prefetched = (!sessions_changed
+                                && db.total_changes() == total_changes_before)
+                                .then_some((
+                                    revision_before,
+                                    data_version_before,
+                                    total_changes_before,
+                                    sessions,
+                                ));
+                            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+                                &state, db, server_id, prefetched,
+                            )?
+                        }
+                    };
+                    if !slim {
+                        return Ok(SnapshotHttpResponse::Shared {
+                            snapshot: if icon_refs {
+                                cached.http_icon_refs_snapshot()
+                            } else {
+                                cached.snapshot(false)
+                            },
+                        });
+                    }
+                    // For `slim: true` (CLI inventory style), start from `http_icon_refs_snapshot()`
+                    // when `iconRefs: true` so we never clone inline base64 icons or build/drop
+                    // `iconsByRef`, then drop `groups`/`tooltip`/`subtitle`.
+                    let snapshot = if icon_refs {
+                        (*cached.http_icon_refs_snapshot()).clone()
+                    } else {
+                        (*cached.snapshot(false)).clone()
+                    };
+                    let mut result = json!({ "snapshot": snapshot });
+                    slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                    return Ok(SnapshotHttpResponse::Owned(result));
+                }
+                let keys = only_sessions.as_deref().unwrap_or(&[]);
+                let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
                     db,
@@ -717,19 +781,25 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
-                let sessions = if sessions_changed { list()? } else { sessions };
-                let slim = slim_payloads::wants(params, "slim");
-                let icon_refs = slim_payloads::wants(params, "iconRefs");
-                read_presentation_snapshot_in_sequence(&state, db, server_id, sessions).map(
-                    |snapshot| {
-                        let mut result = json!({ "snapshot": snapshot });
-                        // Opt-in trims for the CLI inventory (slim_payloads.rs).
-                        slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
-                        result
-                    },
-                )
+                let sessions = if sessions_changed {
+                    repository.list_presentation_sessions_for(keys)?
+                } else {
+                    sessions
+                };
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
+                let snapshot = if sessions_only {
+                    read_sessions_only_presentation_snapshot_in_sequence(
+                        &state, db, server_id, sessions,
+                    )?
+                } else {
+                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                };
+                let mut result = json!({ "snapshot": snapshot });
+                // Opt-in trims for the CLI inventory (slim_payloads.rs).
+                slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                Ok(SnapshotHttpResponse::Owned(result))
             },
-        ),
+        ).await,
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's
         // own calls carry the coordinator's ids, so the thread's ride as `thread*`).
         "/api/coordinatorBoard" if board_card_resolves_thread(&body_json).is_some() => {
@@ -765,7 +835,7 @@ pub(super) async fn route_sessions_http(
                         &state, &caller, db, repository, params,
                     )
                 },
-            )
+            ).await
         }
         // `ghostex sessions search`: every chat's messages (chat_search/).
         crate::chat_search::SEARCH_ENDPOINT => {
@@ -776,7 +846,7 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 move |_, db, params, _| Ok(crate::chat_search::search(&search_state, db, params)),
-            )
+            ).await
         }
         // `ghostex message show` and `list`: the user's numbered messages (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => {
@@ -800,7 +870,8 @@ pub(super) async fn route_sessions_http(
             .await
         }
         // `ghostex clear-command`: who may clear is decided from `caller` (session_clear_http.rs).
-        super::super::session_clear_http::CLEAR_SESSION_ENDPOINT => {
+        super::super::session_clear_http::CLEAR_SESSION_ENDPOINT
+        | super::super::session_clear_http::COMPACT_SESSION_ENDPOINT => {
             super::super::session_clear_http::handle_clear_session_http(
                 &state,
                 &caller,
@@ -823,7 +894,7 @@ pub(super) async fn route_sessions_http(
                         &state, &caller, db, repository, params,
                     )
                 },
-            )
+            ).await
         }
         // Per-session standing role line (agents/standing_role): set, show, clear.
         crate::agents::standing_role::SESSION_STANDING_ROLE_ENDPOINT => {
@@ -861,7 +932,7 @@ pub(super) async fn route_sessions_http(
                         is_chief,
                     )
                 },
-            )
+            ).await
         }
         // What a coordinator hands its own thread to read (coordinators/read_grants.rs): the
         // caller decides, so it goes in.
@@ -877,7 +948,7 @@ pub(super) async fn route_sessions_http(
                         &caller, repository, db, params,
                     )
                 },
-            )
+            ).await
         }
         // Lead links (agents/lead_links): a session may only make itself a lead, so the caller
         // goes in.
@@ -910,7 +981,7 @@ pub(super) async fn route_sessions_http(
                     }
                     Ok(output.result)
                 },
-            )
+            ).await
         }
         "/api/readCoordinator"
         | "/api/readCoordinatorThreads"
@@ -920,6 +991,7 @@ pub(super) async fn route_sessions_http(
         | "/api/linkCoordinatorThread"
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
+        | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
@@ -973,11 +1045,16 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
-                    coordinator_runtime::handle_coordinator_http(
-                        &state, &path, db, repository, params,
+                    coordinator_runtime::handle_coordinator_http_with_caller(
+                        &state,
+                        &path,
+                        db,
+                        repository,
+                        params,
+                        caller.is_users_own_caller(),
                     )
                 },
-            );
+            ).await;
             if response.response.status().is_success() {
                 if let Some((project_id, session_id)) = resolved_target {
                     crate::session_chat_send_failure::clear_send_failure(
@@ -1037,7 +1114,7 @@ pub(super) async fn route_sessions_http(
                     result_value = Some(output.result.clone());
                     Ok(output.result)
                 },
-            );
+            ).await;
             if response.response.status().is_success() {
                 if let (Some(moved), Some(mut result)) = (moved_remote, result_value) {
                     let synced =
@@ -1064,7 +1141,7 @@ pub(super) async fn route_sessions_http(
                 |_, db, params, _| {
                     crate::coordinators::handle_coordinator_setup_endpoint(&path, db, params)
                 },
-            )
+            ).await
         }
         "/api/coordinatorControlPanel" => handle_domain_http(
             &state,
@@ -1081,7 +1158,7 @@ pub(super) async fn route_sessions_http(
                     caller_session(&caller),
                 )
             },
-        ),
+        ).await,
         "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
@@ -1094,7 +1171,28 @@ pub(super) async fn route_sessions_http(
                         &path, db, repository, params,
                     )
                 },
+            ).await
+        }
+        // Settings > Coordinators' Copy from <main> (coordinators/copy_from.rs).
+        // Settings > Permissions with this computer picked on another (server/machine_settings.rs).
+        super::machine_settings::MACHINE_SETTINGS_ENDPOINT => {
+            super::machine_settings::handle_machine_settings_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
             )
+            .await
+        }
+        crate::coordinators::COPY_COORDINATOR_SETTINGS_ENDPOINT => {
+            super::coordinator_copy::handle_copy_coordinator_settings_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         // Settings > Coordinators' Thread models pickers (server/coordinator_work_menu.rs).
         super::COORDINATOR_WORK_MENU_ENDPOINT => handle_domain_http(
@@ -1103,7 +1201,7 @@ pub(super) async fn route_sessions_http(
             request_id,
             &body_json,
             |repository, db, params, _| super::handle_coordinator_work_menu(db, repository, params),
-        ),
+        ).await,
         // Settings > Coordinators' Tell it to re-read: the note goes in the coordinator's chat
         // queue, so a busy coordinator reads it after its turn instead of being interrupted.
         "/api/tellCoordinatorReread" => handle_domain_http(
@@ -1123,14 +1221,14 @@ pub(super) async fn route_sessions_http(
                 )?;
                 Ok(json!({ "ok": true }))
             },
-        ),
+        ).await,
         "/api/readCoordinatorsV2Notice" => handle_domain_http(
             &state,
             endpoint.path,
             request_id,
             &body_json,
             |repository, db, _, _| crate::coordinators::read_v2_notice_state(db, repository),
-        ),
+        ).await,
         "/api/dismissCoordinatorsV2Notice" => {
             let caller_session: Option<(String, String)> = match &caller {
                 crate::security::Principal::Session {
@@ -1158,7 +1256,7 @@ pub(super) async fn route_sessions_http(
                     }
                     crate::coordinators::dismiss_v2_notice(db)
                 },
-            )
+            ).await
         }
         // The "How Ghostex works" Live page the desktop opens once onboarding closes.
         "/api/openGhostexWayPage" => {
@@ -1169,7 +1267,7 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
-            )
+            ).await
         }
         "/api/openCoordinatorsV2NumbersPage" => {
             let state_clone = state.clone();
@@ -1179,7 +1277,7 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 &body_json,
                 |_, db, _, _| crate::coordinators::open_numbers_page(&state_clone, db),
-            )
+            ).await
         }
         "/api/convertCoordinatorToV2" => {
             coordinator_runtime::handle_convert_coordinator_to_v2_http(
@@ -1225,7 +1323,7 @@ pub(super) async fn route_sessions_http(
                         &path, db, repository, params,
                     )
                 },
-            )
+            ).await
         }
         "/api/resolveCoordinatorThread" => {
             coordinator_resolve::handle_resolve_coordinator_thread_http(
@@ -1239,6 +1337,121 @@ pub(super) async fn route_sessions_http(
         }
         "/api/importCoordinatorWork" => {
             coordinator_runtime::handle_import_coordinator_work_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::ROLE_ADDRESSES_ENDPOINT => {
+            crate::coordinators::handle_role_addresses_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::ROLE_HANDOFF_ENDPOINT => {
+            crate::coordinators::handle_role_handoff_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT => {
+            let mut params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
+            let mut allow_user_override = caller.is_users_own_caller();
+            let mut authorized_as_head_or_owner = caller.is_users_own_caller()
+                || matches!(
+                    caller,
+                    Principal::Session {
+                        role: crate::security::SessionRole::Head,
+                        ..
+                    }
+                );
+            if let Principal::Peer { server_id, .. } = &caller {
+                params.insert(
+                    crate::coordinators::SENDER_SERVER_ID_PARAM.to_string(),
+                    json!(server_id),
+                );
+                if params
+                    .get(crate::coordinators::RELAYED_RENAME_OWNER_PARAM)
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    allow_user_override = true;
+                    authorized_as_head_or_owner = true;
+                } else if params
+                    .get(crate::coordinators::RELAYED_RENAME_CHIEF_PARAM)
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    authorized_as_head_or_owner = true;
+                }
+            }
+            let blocking_state = state.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&blocking_state.paths)
+                    .map_err(|err| DomainStateError::corrupt_state(err.to_string()))?;
+                let repository =
+                    DomainRepository::new(&db, blocking_state.metadata.server_id.as_str());
+                let (result, changed_key) = crate::coordinators::rename_remote_session(
+                    &repository,
+                    &db,
+                    &params,
+                    allow_user_override,
+                    authorized_as_head_or_owner,
+                )?;
+                let _ = schedule_presentation_session_delta(
+                    &blocking_state,
+                    &db,
+                    &repository,
+                    &changed_key.0,
+                    &changed_key.1,
+                );
+                Ok::<_, DomainStateError>(result)
+            })
+            .await;
+            match res {
+                Ok(Ok(result)) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Ok(Err(error)) => domain_error_response(endpoint.path, request_id, error),
+                Err(error) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message: format!("Remote rename failed: {error}"),
+                    },
+                ),
+            }
+        }
+        crate::cleanup::CLEANUP_ENDPOINT => {
+            crate::cleanup::handle_cleanup_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::cleanup::CLEANUP_GRANTS_ENDPOINT => {
+            crate::cleanup::handle_cleanup_grants_http(
                 &state,
                 &caller,
                 endpoint.path,
@@ -1315,7 +1528,7 @@ pub(super) async fn route_sessions_http(
             request_id,
             &body_json,
             |_, db, params, _| crate::session_reply_drafts::handle(db, params),
-        ),
+        ).await,
         "/api/toggleCloseAfterDone" => handle_domain_http(
             &state,
             endpoint.path,
@@ -1324,7 +1537,7 @@ pub(super) async fn route_sessions_http(
             |repository, db, params, _| {
                 close_after_done_runtime::toggle_close_after_done(&state, db, repository, params)
             },
-        ),
+        ).await,
         /*
         CDXC:KeepAwake 2026-08-19:
         A client that is ATTACHED to a session (Ghostex mobile, over its SSH CLI
@@ -1339,7 +1552,7 @@ pub(super) async fn route_sessions_http(
             request_id,
             &body_json,
             |repository, _db, params, _| hold_sessions_awake(repository, params),
-        ),
+        ).await,
         "/api/holdSessionChatGrid" => handle_domain_http(
             &state,
             endpoint.path,
@@ -1348,7 +1561,7 @@ pub(super) async fn route_sessions_http(
             |repository, _db, params, _| {
                 crate::session_chat_grid_claim::hold_session_chat_grid(&state, repository, params)
             },
-        ),
+        ).await,
         "/api/openCoordinatorThread" => {
             coordinator_open_http::handle_open_coordinator_thread_http(
                 &state,
@@ -1389,7 +1602,7 @@ pub(super) async fn route_sessions_http(
             let worker_endpoint = endpoint.path.clone();
             let worker_request_id = request_id.clone();
             match tokio::task::spawn_blocking(move || {
-                handle_domain_http(
+                handle_domain_http_blocking(
                     &worker_state,
                     worker_endpoint,
                     worker_request_id,
@@ -1448,7 +1661,7 @@ pub(super) async fn route_sessions_http(
             request_id,
             &body_json,
             |_, db, params, server_id| list_session_fork_branches(db, server_id, params),
-        ),
+        ).await,
         "/api/bringBackFork" => {
             crate::server::fork_bring_back_http::handle_bring_back_fork_http(
                 state.clone(),

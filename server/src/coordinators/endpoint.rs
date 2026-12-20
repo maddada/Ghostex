@@ -35,6 +35,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/linkCoordinatorThread",
     "/api/unlinkCoordinatorThread",
     "/api/setCoordinatorThreadResolved",
+    super::task_wait::ENDPOINT,
     "/api/renameCoordinatorThread",
     "/api/coordinatorThreadTitleReminder",
     "/api/checkAgentSessionWrite",
@@ -78,6 +79,16 @@ pub fn handle_coordinator_endpoint(
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
             let mut result = coordinator_view(db, repository, &coordinator)?;
+            result["compactionPolicy"] =
+                super::compaction_policy::compaction_handoff_status(db, repository, &key);
+            if let Ok(roles) = super::role_addresses::roles_pointing_at_target(db, &key) {
+                if !roles.is_empty() {
+                    result["roleAddresses"] = json!(roles
+                        .iter()
+                        .map(|r| r.canonical_address())
+                        .collect::<Vec<_>>());
+                }
+            }
             // `ghostex coordinator status` asks for a new coordinator's first reply line, once
             // (settings.rs `take_first_reply_line`).
             if params.get("firstReply").and_then(Value::as_bool) == Some(true) {
@@ -536,6 +547,7 @@ pub fn handle_coordinator_endpoint(
                 auto_attach_thread_work_item(
                     db,
                     &coordinator_key,
+                    None,
                     &thread_key,
                     &thread_title,
                     &task,
@@ -640,6 +652,19 @@ pub fn handle_coordinator_endpoint(
             Ok(CoordinatorEndpointOutput {
                 result: json!({ "changed": changed, "thread": view, "stoppedThreads": stopped_threads }),
                 changed_sessions: vec![thread_key],
+            })
+        }
+        super::task_wait::ENDPOINT => {
+            let key = required_ids(params, "projectId", "sessionId")?;
+            let result = super::task_wait::handle(repository, &key, params)?;
+            let changed_sessions = if params.get("op").and_then(Value::as_str) == Some("poll") {
+                vec![]
+            } else {
+                vec![key]
+            };
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions,
             })
         }
         "/api/renameCoordinatorThread" => {
@@ -1383,6 +1408,12 @@ pub fn thread_view(
                 view["waitingFor"] = json!(prompt.summary);
             }
         }
+        if matches!(state, ThreadState::Working | ThreadState::Finished) {
+            if let Some(wait) = super::task_wait::detail(&thread.project_id, &thread.session_id) {
+                view["taskWait"] = json!(wait);
+                return Ok(view);
+            }
+        }
         // Times to judge a long step by (issue #427): when this working stint began, when its
         // transcript or screen last changed, and whether it has been quiet long enough to report.
         if state == ThreadState::Working {
@@ -1454,6 +1485,7 @@ pub fn coordinator_view(
             "goal": coordinator.goal,
             "instructions": coordinator.instructions,
             "memory": coordinator.memory_value(),
+            "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
             "createdAt": coordinator.created_at,
             "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
             "customization": {
@@ -1749,12 +1781,14 @@ fn handle_worker_work_request(
     }
 }
 
-/// Auto-attaches a newly started coordinator thread to `--item W<n>` or creates a fresh `moving`
-/// work item for it, linking any `--link` / GitHub issue & PR URLs and `--from` / newest unlinked
-/// user request `R<n>`. Returns the resulting `W<n>` reference on success.
-fn auto_attach_thread_work_item(
+/// Auto-attaches a newly started local or remote coordinator thread to `--item W<n>` or creates
+/// (or reuses a matching `Later` item for) a fresh `moving` work item, linking `--link` / GitHub
+/// issue & PR URLs, `--from` / newest unlinked `R<n>`, and optional `--parent`, `--target`, and
+/// `--done-when`. Returns the resulting `W<n>` reference on success.
+pub(super) fn auto_attach_thread_work_item(
     db: &Connection,
     coordinator: &SessionKey,
+    remote_server_id: Option<&str>,
     thread_key: &SessionKey,
     thread_title: &str,
     task: &str,
@@ -1777,13 +1811,34 @@ fn auto_attach_thread_work_item(
             links.push(url);
         }
     }
+    let parent_ref = text(raw_params, "parent");
+    let target_val = text(raw_params, "target");
+    let done_when_val = text(raw_params, "doneWhen");
+    let put_thread = |p: &mut Map<String, Value>| {
+        if let Some(srv) = remote_server_id.filter(|s| !s.trim().is_empty()) {
+            p.insert("threadServerId".into(), json!(srv));
+        }
+        p.insert("threadProjectId".into(), json!(thread_key.0));
+        p.insert("threadSessionId".into(), json!(thread_key.1));
+    };
+    let put_outcome = |p: &mut Map<String, Value>| {
+        if let Some(ref parent) = parent_ref {
+            p.insert("parent".into(), json!(parent));
+        }
+        if let Some(ref target) = target_val {
+            p.insert("target".into(), json!(target));
+        }
+        if let Some(ref dw) = done_when_val {
+            p.insert("doneWhen".into(), json!(dw));
+        }
+    };
     // Attach to an explicit `--item W<n>` when provided.
     if let Some(explicit_item) = text(raw_params, "item") {
         let mut p = Map::new();
         p.insert("op".into(), json!("edit"));
         p.insert("item".into(), json!(explicit_item));
-        p.insert("threadProjectId".into(), json!(thread_key.0));
-        p.insert("threadSessionId".into(), json!(thread_key.1));
+        put_thread(&mut p);
+        put_outcome(&mut p);
         if !links.is_empty() {
             p.insert("links".into(), json!(links));
         }
@@ -1800,7 +1855,14 @@ fn auto_attach_thread_work_item(
     if let Some(found) = existing.iter().find(|item| {
         item.dropped_at.is_none()
             && item.finished_at.is_none()
-            && item.has_thread(&thread_key.0, &thread_key.1)
+            && match remote_server_id.filter(|s| !s.trim().is_empty()) {
+                Some(srv) => item.threads.iter().any(|t| {
+                    t.server_id.eq_ignore_ascii_case(srv)
+                        && t.project_id == thread_key.0
+                        && t.session_id == thread_key.1
+                }),
+                None => item.has_thread(&thread_key.0, &thread_key.1),
+            }
     }) {
         return Some(found.reference());
     }
@@ -1845,8 +1907,8 @@ fn auto_attach_thread_work_item(
         let mut p = Map::new();
         p.insert("op".into(), json!("edit"));
         p.insert("item".into(), json!(matched_ref.clone()));
-        p.insert("threadProjectId".into(), json!(thread_key.0));
-        p.insert("threadSessionId".into(), json!(thread_key.1));
+        put_thread(&mut p);
+        put_outcome(&mut p);
         if !links.is_empty() {
             p.insert("links".into(), json!(links));
         }
@@ -1882,8 +1944,8 @@ fn auto_attach_thread_work_item(
     let mut p = Map::new();
     p.insert("op".into(), json!("add"));
     p.insert("title".into(), json!(title));
-    p.insert("threadProjectId".into(), json!(thread_key.0));
-    p.insert("threadSessionId".into(), json!(thread_key.1));
+    put_thread(&mut p);
+    put_outcome(&mut p);
     if !links.is_empty() {
         p.insert("links".into(), json!(links));
     }

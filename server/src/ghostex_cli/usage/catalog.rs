@@ -276,7 +276,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computer-code [--once] [--json] [--copy]",
-            "Print this computer's pairing code (the one Connect a Computer shows) to paste into Connect a Computer on another computer; a computer that uses it waits for your Approve in Ghostex on a computer or phone that owns this one, which this command names; on a computer with no owner yet, or whose only owner is its own Ghostex app, approve it here when its three words match; --copy also puts the code on the clipboard; works on a server without the app; run it in your own terminal, not in a Ghostex session",
+            "Print this computer's pairing code (the one Connect a Computer shows) to paste into Connect a Computer on another computer; a computer that uses it waits for your Approve in Ghostex on a computer or phone that owns this one, which this command names; on a computer with no owner yet, or whose only owner is its own Ghostex app, approve it here when its PIN matches; --copy also puts the code on the clipboard; works on a server without the app; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
             "computers [--json]",
@@ -317,6 +317,10 @@ pub fn usage() -> String {
         format_help_command(
             "secret guide",
             "How to ask the user for a secret and use it without printing it (a sudo password, 1Password)",
+        ),
+        format_help_command(
+            "image peek <path> [--size auto|small|medium|large|native] [--max-edge px] [--region name] [--crop x,y,w,h] [--text-only] [--no-ocr] [--no-trim] [--format auto|webp|jpeg|png] [--json]",
+            "Create a cached, readable token-budgeted copy of a local screenshot or image (plus OCR text, source guess, and token estimate) so a coordinator or agent can inspect and route without reading full-Retina pixels",
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
@@ -363,8 +367,8 @@ pub fn usage() -> String {
             "Publish a Live page (once called a Ghostex page or gx page): repairs safe mechanical slips, then runs the full six-size check (360, 600, 900 and 1280px, plus 360 and 900px at 130% text) along with generic-title and question-placement guards BEFORE publishing, and refuses before printing the ```visual card while overflow, overlap, unpickable cards, repeated lists, generic titles or bunched questions remain (--no-check is refused; for a rare emergency pass --allow-broken --reason \"<why>\"). Pass --replaces <page-id|url|file.html> (repeatable) to retire an earlier Live page published from a different file (including a worker thread replacing a page held by its parent coordinator). Pass --purpose only when the page truly is that, so a Finished card linking it names it: request (where the user asked for the work: View original request), approved-design (the mockup the user chose: View approved design), preview (screenshots of the finished implementation: Preview changes) or report (findings or results: View report); leave it out otherwise and the card says Open Live page. The same checks run locally for --computer <name> pages too. Once published, prints the ```visual block that shows the page as a card in chat; questions written as <gx-questions> (or ghostex.submit(answers)) send the reader's answers back as a message. Ghostex paints the page's backdrop and glass cards itself; follow `ghostex visual guide pages` and `ghostex visual guide example`",
         ),
         format_help_command(
-            "page retire <page|url|file.html>... [--json]",
-            "Retire Live pages you published and then replaced or no longer need: each page (its id, its address, or its HTML file path) and its open questions stop waiting on the reader in every chat that shows it (also one that printed its block after yours), so they leave the dock, the ? pill, the board's Needs you and the sidebar's dot on every computer and phone; the page still opens. Active worker threads may retire Live pages held by their own parent coordinator (including imported pages). A newer ghostex show of the same file already retires its older pages by itself, in every chat that shows them",
+            "page retire <page|url|file.html>... [--discard-answers] [--json]",
+            "Retire Live pages you published and then replaced or no longer need: each page (its id, its address, or its HTML file path) and its open questions stop waiting on the reader in every chat that shows it (also one that printed its block after yours), so they leave the dock, the ? pill, the board's Needs you and the sidebar's dot on every computer and phone; the page still opens. Active worker threads may retire Live pages held by their own parent coordinator (including imported pages). A newer ghostex show of the same file already retires its older pages by itself, in every chat that shows them. A page where the reader typed answers they have not sent stays in their Inbox; pass --discard-answers to retire it anyway and drop those answers",
         ),
         format_help_command(
             "visual check <file.json|-|page.html> [--width N] [--text-scale P] [--light] [--out file.png]",
@@ -413,6 +417,10 @@ pub fn usage() -> String {
         format_help_command(
             "rename-project (--project-id id|--path path|--name name) <new name> [--computer name] [--json]",
             "Change a project's name in Ghostex; its id, folder, sessions, history, groups, board and settings stay. The folder on disk keeps its name. A worktree is renamed with Rename Worktree in the sidebar instead",
+        ),
+        format_help_command(
+            "project-folder <add|remove|main> <folder> (--project-id id|--path path|--name name) [--json]",
+            "A project's extra folders beside its main folder: add one (this computer only), remove one (nothing on disk changes) or make one the main folder, where chats start. Claude and Codex get extra folders as --add-dir, Gemini as --include-directories, other agents are told the paths; Changes and Files cover every folder. Running chats keep their folders until they restart",
         ),
         format_help_command(
             "move-project-folder (--project-id id|--path path|--name name) <new folder path> [--dry-run] [--force-open-files] [--json]",
@@ -544,6 +552,10 @@ pub fn usage() -> String {
             "Apply a settings export here through the running desktop app and list what changed",
         ),
         format_help_command(
+            "broadcast [on|off|status] [--json]",
+            "Turn Broadcast mode on or off (it hides keys, emails, IPs and account names on screen while the user streams), or print whether it is on; while it is on, never print keys, tokens, emails or IPs in full",
+        ),
+        format_help_command(
             "theme [read|set <key>=<value> ...|undo|redo|history] [--json]",
             "Read the look settings, change several as one change, undo or redo it, list the last 20 changes",
         ),
@@ -552,6 +564,10 @@ pub fn usage() -> String {
             "Print the built-in Ghostex guide, or one chapter of it",
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
+        format_help_command(
+            "docs [search <words>|read <page>[#section]|open [<page>[#section]]]",
+            "List, search and read the Ghostex docs (ghostex.dev/docs), or open a page in the Docs window",
+        ),
         format_help_command(
             "agent-guide",
             "Print what an agent running in Ghostex can do: Live pages, Ghostex forms and visuals in the chat, the browser, other agents, secrets, and the guide to read for each job",
@@ -616,11 +632,13 @@ pub fn usage() -> String {
         format_help_command("set-session-chat-draft <selector> --content '<text>' --client-id <id>", "Sync the unsent composer draft; empty content clears it"),
         format_help_command("export-transcript <selector> [--project-id id] [--include-commands true|false] [--include-patches true|false] [--include-reasoning true|false] [--last-turns n] [--json]", "Export the session's agent transcript to a markdown file and print its path"),
         format_help_command("count-transcript-turns <selector> [--project-id id] [--include-commands true|false] [--include-patches true|false] [--include-reasoning true|false] [--json]", "Count the transcript's turns and the export's size for each last N turns, without writing a file"),
+        format_help_command("wait --for <duration> <reason> -- <program> [args...]", "Run a background task in your thread or GBot chat and pause quiet reminders for up to 8h. End it with ghostex wait cancel"),
         format_help_command("wait-for-text <selector> <regex> [--timeout-seconds n] [--interval-seconds n] [--lines n] [--json]", "Poll a session until a scrollback line matches the regex; exits 1 on timeout or dead session"),
         format_help_command("rename-session <sessionId> <title> [--json]", "Rename a session"),
         format_help_command("rename-session --session-id <id> --title <title> [--json]", "Flag form used by Android SSH actions"),
         format_help_command("rename-command <selector> <title>", "Rename a session through its agent's own rename command, waking a sleeping session to deliver it"),
         format_help_command("clear-command <selector> [--timeout <seconds>] [--no-wait] [--json]", "Start a Claude Code or Codex session's conversation over (its own /clear) in the same session, and print the new conversation id; refused while it works, waits on you or has queued messages"),
+        format_help_command("compact-command <selector> [--timeout <seconds>] [--no-wait] [--json]", "Compact a Claude Code or Codex session's conversation (its own /compact) and wait for it to finish; same refusals as clear-command"),
         format_help_command("session-note read --session-id <id> [--project-id id] [--json]", "Read the note attached to the session's agent conversation (needs Session notes on in Settings > Extensions)"),
         format_help_command("session-note save --session-id <id> [--project-id id] --note '<text>' [--json]", "Attach a note to the session's agent conversation; an empty note clears it"),
     ]
@@ -695,6 +713,10 @@ pub fn usage() -> String {
             "List this computer's workspaces and their projects, read a workspace's instructions, or change workspaces. Creating, renaming, deleting, moving projects, and setting or clearing instructions only work in Settings > Workspaces, on your phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes are refused); a workspace is named by id or name",
         ),
         format_help_command(
+            "tools allowed [--project-id id] [--json] | forget <number>|--all --project-id id",
+            "List what each project's Native chats may always run through Ghostex's own tools (what you picked with Always allow in this project on a card), or take it back so they ask again",
+        ),
+        format_help_command(
             "connectors how <service> | setup <service> [--via server|composio|gh] [--name <name>] [--wait [minutes]] | check [<service>] | open [map|services|composio|executor|cli|rules] | guide",
             "Connect a service for the user the best way: how says where it stands and the best way in this workspace (Slack, Google, GitHub, Linear, Notion, Jira…), setup does it (the user signs in on the service's own page; inside a chat that step shows above the chat box as a to-do with the link, and --wait waits for it, then clears it), check says what works and the command that fixes the rest, open opens Settings > Connectors at that section for what only the user may do, and guide prints the Connectors chapter (which way for which service, and why). Inside a chat the workspace is the chat's own",
         ),
@@ -711,8 +733,8 @@ pub fn usage() -> String {
             "What a workspace does when an agent's connector call would send, post, change or delete something: ask on a card in the session (the default), allow it, or never run it, for every call or one tool",
         ),
         format_help_command(
-            "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
-            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself. Agents may only sign in to executor.sh; the rest is the user's, in Settings > Connectors",
+            "connectors executor [status] | setup --server-id <id> [--local | --hosted] [--cancel <request-id>] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
+            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself. On the main computer for connectors, setup alone asks for installation only if missing. Use --local for a separate owner-approved switch to this hub’s local apps without signing out. Only --hosted offers executor.sh login. No custom host or command",
         ),
         format_help_command(
             "connectors main [auto|this|<computer>]",
@@ -853,6 +875,18 @@ pub fn usage() -> String {
         format_help_command(
             "coordinator --help",
             "Run a coordinator: one agent you talk to that starts, supervises, and reports on thread sessions",
+        ),
+        format_help_command(
+            "lead --help",
+            "Run a hands-on area lead with linked worker agents (unlocked via the *Lead Boost or explicit request)",
+        ),
+        format_help_command(
+            "role --help",
+            "Register, resolve, and point stable role addresses (role:...) for coordinators, Chiefs, and GBots",
+        ),
+        format_help_command(
+            "cleanup --help",
+            "Preview safe disk and chat cleanup, manage owner-granted archive scopes, and restore archived chats",
         ),
         format_help_command(
             "agentbox status | list | url <session> [--screen] [--json]",

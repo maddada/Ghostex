@@ -75,6 +75,8 @@ const SECTION_HEIGHT: f32 = 24.0;
 const ROW_HEIGHT: f32 = 46.0;
 /// A row with nothing on its second line.
 const ONE_LINE_ROW_HEIGHT: f32 = 30.0;
+/// The watch line under a PR's row ("Watching · told the agent 5 min ago", issue #1736).
+const WATCH_LINE_HEIGHT: f32 = 15.0;
 /// Every button a row carries; it sits 6px under the row's top, so it fits a one-line row.
 const BUTTON_HEIGHT: f32 = 20.0;
 const ROW_TOP_PADDING: f32 = 6.0;
@@ -269,13 +271,28 @@ pub(crate) fn session_links_max_height(window_height: f32) -> f32 {
     (window_height / 2.0).max(80.0)
 }
 
-/// An entry's row: two lines, or one when its second line has nothing to say.
+/// An entry's row: two lines, or one when its second line has nothing to say, and the watch line
+/// under them when the PR is watched here or elsewhere.
 fn entry_height(link: &SessionLink) -> f32 {
-    if link.detail_line().is_empty() {
+    let lines = if link.detail_line().is_empty() {
         ONE_LINE_ROW_HEIGHT
     } else {
         ROW_HEIGHT
+    };
+    match link.watch_line(watch_clock_ms()) {
+        // An error wraps to a second line, so the command that fixes it is never cut off.
+        Some((_, true)) => lines + 2.0 * WATCH_LINE_HEIGHT,
+        Some(_) => lines + WATCH_LINE_HEIGHT,
+        None => lines,
     }
+}
+
+/// Now, for the watch line's "told the agent 5 min ago" (web_time, so the web build has a clock).
+fn watch_clock_ms() -> i64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or_default()
 }
 
 /// The link groups in list order: id and title. Pinned leads (CDXC:SessionLinks 2026-10-24 in
@@ -953,14 +970,18 @@ impl SessionLinksList {
         let red = session_link_tone_color(SessionLinkTone::Closed);
         let open = open_session_link_command(link, &self.key.to_sidebar_session_id());
         let loading = link.loading && link.title.is_none();
+        // A PR, issue or ticket's title, label and second line are the forge's text (a title or
+        // a failing check can hold a host, a path or a key): masked while drawn, like their hover
+        // card; opening and copying the link use the real one (CDXC:ScreenshotMode).
         let title = if loading {
             "Loading…".to_string()
         } else {
-            link.title.clone().unwrap_or_default()
+            crate::app::screenshot_mode::masked_string(link.title.clone().unwrap_or_default())
         };
-        let detail = link.detail_line();
+        let detail = crate::app::screenshot_mode::masked_string(link.detail_line());
         let failing = link.detail_is_bad();
         let watched = link.watched;
+        let watch_line = link.watch_line(watch_clock_ms());
         let row_key = link.key.clone();
         let card_text = link.hover_card_text();
         let row_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -1049,7 +1070,9 @@ impl SessionLinksList {
                                 div()
                                     .flex_shrink_0()
                                     .text_color(chrome_ink().opacity(0.96))
-                                    .child(link.label.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        link.label.clone(),
+                                    )),
                             )
                             // A watched PR (Q5912): a small eye after its number.
                             .when(watched, |line| {
@@ -1100,6 +1123,29 @@ impl SessionLinksList {
                                     chrome_ink().opacity(0.55).into()
                                 })
                                 .child(detail),
+                        )
+                    })
+                    // Issue #1736: whether Watch checks it and when the agent last heard, why
+                    // checking fails, or which other session watches it.
+                    .when_some(watch_line, |lines, (text, bad)| {
+                        // No eye of its own: the watched eye already follows the number.
+                        lines.child(
+                            div()
+                                .map(|line| {
+                                    if bad {
+                                        line.line_clamp(2).text_ellipsis()
+                                    } else {
+                                        line.truncate()
+                                    }
+                                })
+                                .text_size(px(11.0))
+                                .line_height(px(WATCH_LINE_HEIGHT))
+                                .text_color(if bad {
+                                    red
+                                } else {
+                                    chrome_ink().opacity(0.5).into()
+                                })
+                                .child(text),
                         )
                     }),
             )
@@ -1776,14 +1822,16 @@ impl SessionLinksList {
                             .truncate()
                             .text_size(px(12.5))
                             .text_color(chrome_ink().opacity(0.92))
-                            .child(worktree.branch.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                worktree.branch.clone(),
+                            )),
                     )
                     .child(
                         div()
                             .truncate()
                             .text_size(px(11.5))
                             .text_color(chrome_ink().opacity(0.55))
-                            .child(detail),
+                            .child(crate::app::screenshot_mode::masked_string(detail)),
                     ),
             )
             .when(hovered, |row| {
@@ -1938,9 +1986,15 @@ impl Render for SessionLinksList {
         // web page sizes its card from `fitted_height` as it draws.
         #[cfg(not(ghostex_web))]
         {
+            // Drawn inside the main window, its hover cards draw there and it takes its height
+            // there; it never resizes this window, the main window (titlebar/in_window_popup.rs).
+            let in_main_window =
+                crate::app::titlebar::in_window_popup::drawn_in_main_window(window);
             // Its rows' hover cards are often taller than this window, so they draw in the tooltip
             // host window rather than inside it (window/frosted_host.rs).
-            crate::app::window::frosted_host::host_window_tooltips_always(window, cx);
+            if !in_main_window {
+                crate::app::window::frosted_host::host_window_tooltips_always(window, cx);
+            }
             let fitted = self.fitted_height();
             if self.fitted_height != Some(fitted) {
                 self.fitted_height = Some(fitted);
@@ -1963,7 +2017,7 @@ impl Render for SessionLinksList {
                         && main_app
                             .update(cx, |app, cx| app.fit_session_links_popup(fitted, cx))
                             .unwrap_or(false);
-                    if !anchored {
+                    if !anchored && !in_main_window {
                         let _ = handle.update(cx, |_, window, _| {
                             window.resize(gpui::size(window.bounds().size.width, px(fitted)))
                         });

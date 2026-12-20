@@ -29,7 +29,9 @@ pub(crate) mod native_beads;
 pub(crate) mod native_changes;
 pub(crate) mod native_chat;
 pub(crate) mod native_kanban;
+pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;
+pub(crate) mod native_storage;
 pub(crate) mod notice_modal_host;
 /// A stand-in: the page has no owner key (`owner_security.rs`).
 pub(crate) mod owner_security;
@@ -55,6 +57,7 @@ pub(crate) mod project_views {
     include!(concat!(env!("OUT_DIR"), "/project_views.rs"));
 }
 mod add_session_link_modal_lifecycle;
+pub(crate) mod broadcast_known_values;
 mod coordinator_details_modal_lifecycle;
 mod create_linear_ticket_modal_lifecycle;
 /// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).

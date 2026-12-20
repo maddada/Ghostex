@@ -309,6 +309,8 @@ pub struct GroupCore {
     pub summary: GroupSummary,
     pub collapsed: bool,
     pub hover_actions_expanded: bool,
+    /// The project's folder rows are unfolded under its header (the folder count chip).
+    pub folders_expanded: bool,
     pub sections: Vec<SectionView>,
     /// Every row of the group that passes the tag filter, in display order.
     pub sessions: Vec<SessionView>,
@@ -415,6 +417,11 @@ pub struct ProjectContextView {
     /// The names of the repos the project's folder covers when it covers several (a folder of
     /// repos, a `.code-workspace`, a repo with submodules); empty for a single repo.
     pub repos: Vec<String>,
+    /// The project's extra folders beside its main folder `path`, in order
+    /// (server/src/domain/project_folders.rs); empty for a one-folder project.
+    pub extra_folders: Vec<String>,
+    /// The extra folders its gxserver found gone (server/src/project_folder_problem.rs).
+    pub missing_extra_folders: Vec<String>,
     /// The project's git origin, when the daemon has probed one. Absent and an explicit `null`
     /// read the same here, because the one reader (the project menu's Copy Remote URL) tests it
     /// for truthiness.
@@ -1118,6 +1125,9 @@ pub struct SessionRow {
     pub machine_name: Option<String>,
     /// That machine's short name (`machine_short_names.rs`), which the badge draws.
     pub machine_short_name: Option<String>,
+    /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
+    /// another project (`thread_fold.rs`): the row's project line.
+    pub thread_project: Option<String>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,

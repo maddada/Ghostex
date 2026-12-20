@@ -107,6 +107,7 @@ fn build_after(
     let working = is_working(state);
     let summary = settled.key.summary;
     let grouped = settled.key.grouped_work && !summary;
+    let coordinator = crate::transcript::quiet_view::is_coordinator_chat(state);
     // The side-question card above the composer hides the newest row asking its question; while
     // it is open nothing joins the prefix, so that row is in the stretch or already settled.
     let live_side_question = crate::transcript::side_question::live_side_question(state);
@@ -144,14 +145,14 @@ fn build_after(
         }
     }
     // A turn closed after the running turn's chunks: they go, and the turn joins whole below.
-    if settled.has_active() && !seams(&stretch, summary, grouped).is_empty() {
+    if settled.has_active() && !seams(&stretch, summary, grouped, coordinator).is_empty() {
         settled.drop_active();
         stretch = rows_after(settled);
         if !settled.can_follow(&stretch) {
             return None;
         }
     }
-    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
     // A prompt or a wake after them restarts the response, which folds what came before it.
     if settled.has_active() && restarts_response(&tail.0) {
         settled.drop_active();
@@ -159,7 +160,7 @@ fn build_after(
         if !settled.can_follow(&stretch) {
             return None;
         }
-        tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+        tail = project_chat_segment(&stretch, working, &settled.redone, grouped, coordinator);
     }
     let later = settled.later_scans(order, &stretch);
     let scans = later.as_ref().unwrap_or(&settled.prefix_scans);
@@ -192,23 +193,45 @@ fn build_after(
         hides_live_calls: true,
         quiet_finished_before,
         picture_digests: &view.picture_digests,
-        seen_pictures: std::cell::OnceCell::new(),
+        seen_pictures: std::cell::OnceCell::from(
+            crate::transcript::read_images::SeenPictures::from_prefix_and_tail(
+                &settled.prefix_seen_picture_paths,
+                &stretch,
+                &view.picture_digests,
+            ),
+        ),
+        page_answers: std::cell::OnceCell::from(page_answers.clone()),
+        timeline_index: std::cell::OnceCell::new(),
+        timeline_lookups: std::cell::Cell::new(0),
+        running_turn: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
-        coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
+        coordinator,
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
     };
 
     // Turns a newer accepted prompt has closed since the prefix was settled join it, one chunk
     // each, so the stretch built below is only the newest turn.
     let mut fresh: Vec<Unresolved> = Vec::new();
-    while let Some(&next) = seams(&stretch, summary, grouped)
+    while let Some(&next) = seams(&stretch, summary, grouped, coordinator)
         .first()
         .filter(|_| live_side_question.is_none())
     {
-        let rest = project_chat_segment(&stretch[next..], working, &settled.redone, grouped);
-        let (projection, own_redone) =
-            project_chat_segment(&stretch[..next], false, &settled.redone, grouped);
+        let rest = project_chat_segment(
+            &stretch[next..],
+            working,
+            &settled.redone,
+            grouped,
+            coordinator,
+        );
+        let (projection, own_redone) = project_chat_segment(
+            &stretch[..next],
+            false,
+            &settled.redone,
+            grouped,
+            coordinator,
+        );
         if !own_redone.is_empty() {
             break;
         }
@@ -280,7 +303,7 @@ fn build_after(
             .find(|cut| **cut <= keep)
         {
             let (projection, own_redone) =
-                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped);
+                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped, coordinator);
             if own_redone.is_empty() && !asks_resend(&stretch[..cut]) {
                 let start = settled.messages.len();
                 let eager_from = (settled.render_count() + render_len(&tail.0, summary))
@@ -306,7 +329,13 @@ fn build_after(
                     if !settled.can_follow(&stretch) {
                         return None;
                     }
-                    tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+                    tail = project_chat_segment(
+                        &stretch,
+                        working,
+                        &settled.redone,
+                        grouped,
+                        coordinator,
+                    );
                 }
             }
         }
@@ -323,6 +352,7 @@ fn build_after(
                 &settled.redone,
                 Some(question),
                 grouped,
+                coordinator,
             );
             let settled_asks = settled.chunks.iter().any(|chunk| {
                 chunk
@@ -420,7 +450,7 @@ fn build_after(
     let tail_queued = std::mem::take(&mut builder.backfill);
     let tail_used = std::mem::take(&mut builder.used);
     drop(builder);
-    drop_hidden_rows(&mut items, &projection.hidden_rows);
+    drop_hidden_rows(&mut items, &projection, scope.coordinator);
     let tail_learned = learn_names(&items);
     settled.name_chunks(
         fresh,

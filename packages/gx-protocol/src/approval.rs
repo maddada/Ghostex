@@ -77,6 +77,10 @@ open_string_enum! {
         /// Let a GBot run its chats on another computer or a Cloud Box, in a new folder there, or
         /// use the screen and apps (the target is the GBot's id).
         GbotsSetComputer => "gbotsSetComputer",
+        /// One per-user installation on the named connectors computer.
+        InstallExecutor => "installExecutor",
+        /// Route this hub's workspaces to its local Executor, keeping hosted credentials.
+        UseLocalExecutor => "useLocalExecutor",
         // Settings
         /// Change a setting marked security-relaxing (the target is the setting key).
         SettingsWeakenSecurity => "settingsWeakenSecurity",
@@ -98,6 +102,10 @@ open_string_enum! {
         /// (the target is the component's name, such as `collab`). Updating an installed one,
         /// turning it off and uninstalling it never ask.
         InstallExtensionComponent => "installExtensionComponent",
+        /// Another computer (through its relay) or an agent deleting files on this computer
+        /// through Storage, or installing its disk scanner here (the target is `storage`). Your
+        /// own devices never ask: the Storage page confirms its own deletes.
+        StorageFromAnotherComputer => "storageFromAnotherComputer",
         // Other projects (#495 follow-up). `reachOtherProject` (11.1.1 and 11.1.2: an agent's
         // first message to, or new session in, another project) is retired: agents reach any
         // project freely, and an old audit entry naming it reads as `Other`.
@@ -135,6 +143,16 @@ User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only
 /// Settings > Permissions shows for it.
 pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
+        SensitiveAction::UseLocalExecutor,
+        AsksWhen::Always,
+        "A request to use this computer’s local Executor for all workspaces",
+    ),
+    (
+        SensitiveAction::InstallExecutor,
+        AsksWhen::Always,
+        "A request to install Executor for your account on this computer",
+    ),
+    (
         SensitiveAction::PairingApproveDevice,
         AsksWhen::Always,
         "A phone or computer asking to pair with this computer",
@@ -163,6 +181,15 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         SensitiveAction::CollabEnableSendMode,
         AsksWhen::AgentAsks,
         "An agent letting a share's guests send messages without your approval",
+    ),
+    /*
+    CDXC:Storage 2026-12-16 DECISION:
+    User, on Storage removing folders on another computer ("Yes, to that computer's Trash", then Q1694 "Delete for real, safe items only"): a removal or a scanner install that reaches this computer through another computer's relay needs the owner's signed approval; your own devices' Storage page confirms its own deletes and never asks. This adds one line to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::StorageFromAnotherComputer,
+        AsksWhen::AgentAsks,
+        "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
     ),
 ];
 
@@ -283,6 +310,10 @@ pub struct ApprovalRequest {
     /// An app that sent nothing showed gxserver's older wording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided_understanding: Vec<String>,
+    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837). Optional on
+    /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -420,6 +451,43 @@ pub fn approval_signing_payload(
     Ok(payload.into_bytes())
 }
 
+impl SensitiveAction {
+    /// Both actions require a live, single-use card signed after device authentication.
+    pub fn is_executor_setup(&self) -> bool {
+        matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
+    }
+}
+
+/// CDXC:Connectors 2026-12-13 DECISION:
+/// The user wants to ask from chat and approve one installation on the trusted device. Sign the card text too, in a separate domain so a pre-update client's ordinary approval can never authorize the install.
+/// SEE-ALSO: phone src/security/approvalPayload.ts.
+pub fn executor_setup_payload(
+    server_id: &str,
+    request: &ApprovalRequest,
+) -> Result<Vec<u8>, SigningPayloadError> {
+    if !request.action.is_executor_setup() || request.target.as_deref() != Some(server_id) {
+        return Err(SigningPayloadError { field: "target" });
+    }
+    // A signed installation must never authorize changing where tool calls go.
+    let mut payload = match request.action {
+        SensitiveAction::InstallExecutor => b"ghostex-executor-install-v1\n".to_vec(),
+        SensitiveAction::UseLocalExecutor => b"ghostex-executor-local-v1\n".to_vec(),
+        _ => return Err(SigningPayloadError { field: "action" }),
+    };
+    payload.extend(approval_signing_payload(server_id, request)?);
+    for line in [
+        request.summary.as_str(),
+        request.detail.as_deref().unwrap_or_default(),
+    ] {
+        if line.is_empty() || line.contains(['\n', '\r']) {
+            return Err(SigningPayloadError { field: "card" });
+        }
+        payload.push(b'\n');
+        payload.extend_from_slice(line.as_bytes());
+    }
+    Ok(payload)
+}
+
 /// First line of the payload the desktop's owner key signs to open an owner session.
 pub const OWNER_SESSION_SIGNING_DOMAIN: &str = "ghostex-owner-session-v1";
 
@@ -456,8 +524,54 @@ pub struct OpenOwnerSessionParams {
 /// server/src/security/policy.rs). A key enrolled with it opens only such sessions.
 pub const OWNER_SCOPE_DOOR: &str = "door";
 
-/// First line of what [`owner_key_words`] hashes.
+/// First line of what [`owner_key_words`] hashes (legacy pre-PIN apps).
 pub const OWNER_KEY_WORDS_DOMAIN: &str = "ghostex-owner-key-words-v1";
+/// First line of what [`owner_key_pin`] hashes (CDXC:Security 2026-12-17, Q1837).
+pub const OWNER_KEY_PIN_DOMAIN: &str = "ghostex-owner-key-pin-v1";
+
+/// What an "act as you" request's 4-character PIN comes from: the request's own `nonce` and the
+/// key's `keyId`. Hash with SHA-256 and pass the digest to [`owner_key_pin`].
+pub fn owner_key_pin_input(request_nonce: &str, key_id: &str) -> Vec<u8> {
+    format!("{OWNER_KEY_PIN_DOMAIN}\n{request_nonce}\n{key_id}").into_bytes()
+}
+
+/// The 4-character PIN of an "act as you" request, from the SHA-256 digest of
+/// [`owner_key_pin_input`].
+pub fn owner_key_pin(digest: &[u8]) -> String {
+    crate::pairing::pairing_match_pin(digest)
+}
+
+/// First line of the payload a trusted paired computer signs with its pairing device key to enroll
+/// its own door-only manager key headlessly on a computer it is already paired with
+/// (CDXC:Security 2026-12-17 DECISION, W593 Q1836).
+pub const MANAGER_ENROLL_SIGNING_DOMAIN: &str = "ghostex-manager-enroll-v1";
+
+/// The exact bytes a paired computer signs with its pairing device key to enroll `new_key_id` for
+/// door-only sessions on gxserver `server_id`:
+/// `ghostex-manager-enroll-v1\n<server id>\n<new key id>\n<timestampMs>\ndoor`.
+pub fn manager_enroll_signing_payload(
+    server_id: &str,
+    new_key_id: &str,
+    timestamp_ms: u64,
+) -> Result<Vec<u8>, SigningPayloadError> {
+    let ts = timestamp_ms.to_string();
+    let fields: [(&'static str, &str); 3] = [
+        ("serverId", server_id),
+        ("newKeyId", new_key_id),
+        ("timestampMs", &ts),
+    ];
+    let mut payload = String::from(MANAGER_ENROLL_SIGNING_DOMAIN);
+    for (field, value) in fields {
+        if value.is_empty() || value.contains(['\n', '\r']) {
+            return Err(SigningPayloadError { field });
+        }
+        payload.push('\n');
+        payload.push_str(value);
+    }
+    payload.push('\n');
+    payload.push_str(OWNER_SCOPE_DOOR);
+    Ok(payload.into_bytes())
+}
 
 /// What the "act as you" card's words come from: the request's own `nonce` (random, made
 /// by gxserver for that request) and the key's `keyId`. Hash it with SHA-256 and pass the digest

@@ -469,7 +469,7 @@ impl NativeChatView {
                         .truncate()
                         .text_size(px(12.0 * s))
                         .text_color(p.muted)
-                        .child(branch),
+                        .child(crate::app::screenshot_mode::masked_string(branch)),
                 )
             })
             .when(!age.is_empty(), |line| {

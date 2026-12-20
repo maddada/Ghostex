@@ -248,7 +248,7 @@ impl std::error::Error for TailcatRefusal {}
 
 /// The refusal for a key added while Easy Connect is off.
 pub const EASY_CONNECT_OFF_REFUSAL: &str =
-    "Easy Connect is off on this computer, so no device can be added to it. Turn it on in Ghostex Settings › Remote first.";
+    "Easy Connect is off on this computer, so no device can be added to it. Turn it on in Ghostex Settings › Devices first.";
 
 /// Whether `next` holds a key `saved` does not (the `none` placeholder is no key).
 fn adds_client_key(saved: &[String], next: &[String]) -> bool {

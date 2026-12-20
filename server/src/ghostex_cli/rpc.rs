@@ -365,7 +365,7 @@ pub(crate) fn where_to_approve(status: &Value) -> Option<String> {
 CDXC:Security 2026-11-08 WHY:
 An agent or the user's own terminal can only ask for a sensitive action (GitHub #495): gxserver answers `approvalRequired` and shows the request on the computer and phone. The CLI says so on stderr, waits for the answer (`--no-wait` returns at once), and repeats the same call with the approval id, which gxserver spends only on that exact change.
 */
-fn wait_for_approval(
+pub(super) fn wait_for_approval(
     target: &Target,
     message: &str,
     response: &Value,
@@ -384,6 +384,10 @@ fn wait_for_approval(
         .pointer("/approval/summary")
         .and_then(Value::as_str)
         .unwrap_or("this change");
+    let executor_setup = matches!(
+        response.pointer("/approval/action").and_then(Value::as_str),
+        Some("installExecutor" | "useLocalExecutor")
+    );
     let status = request_gxserver_envelope(
         target,
         crate::security::SECURITY_STATUS_ENDPOINT,
@@ -393,6 +397,7 @@ fn wait_for_approval(
     .ok()
     .and_then(|envelope| envelope.get("result").cloned());
     match status.as_ref().and_then(where_to_approve) {
+        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer. {summary} Ctrl+C only stops waiting."),
         Some(place) => eprintln!(
             "Waiting for your approval: {summary}. Approve it {place}, where it shows as a card while Ghostex is open. (Ctrl+C to stop waiting.)"
         ),
@@ -414,6 +419,16 @@ fn wait_for_approval(
             .unwrap_or_default();
         match status {
             "approved" => return Ok(id),
+            "denied" if executor_setup => {
+                return Err(CliError::Other(
+                    "The Executor request was denied or cancelled.".into(),
+                ))
+            }
+            "consumed" if executor_setup => {
+                return Err(CliError::Other(
+                    "This Executor request was already used. Check status.".into(),
+                ))
+            }
             "denied" => return Err(CliError::Other(format!("You denied this: {summary}."))),
             "expired" | "consumed" => {
                 return Err(CliError::Other(format!(
@@ -549,11 +564,14 @@ fn send_gxserver_envelope(
                     .header("authorization", format!("Bearer {}", target.token))
                     .header("content-type", "application/json")
                     .header("x-request-id", &request_id)
-                    .header(REQUEST_ONCE_HEADER, &request_id)
                     .header(
                         GXSERVER_PROTOCOL_HEADER,
                         GXSERVER_PROTOCOL_VERSION.to_string(),
                     );
+                // Its card goes away with its caller, so it doesn't run on without one.
+                if pathname != "/api/callGhostexTool" {
+                    request = request.header(REQUEST_ONCE_HEADER, &request_id);
+                }
                 if let Some(session) = &caller_session {
                     request = request.header(crate::audit::CALLER_SESSION_HEADER, session.as_str());
                 }
@@ -610,6 +628,9 @@ fn send_gxserver_envelope(
         .map(|body| body.get("ok") == Some(&Value::Bool(false)))
         .unwrap_or(false);
     if !status_ok || body_not_ok {
+        if let Some(copy) = other_copy_that_refused(target, status) {
+            return Err(rpc_error(copy));
+        }
         return Err(rpc_error(response_body.unwrap_or_else(|| {
             json!({
                 "error": format!("http-{status}"),
@@ -619,6 +640,20 @@ fn send_gxserver_envelope(
         })));
     }
     Ok(response_body.unwrap_or_else(|| json!({})))
+}
+
+/// The error when another copy of Ghostex, which has this one's port, refused this one's token.
+fn other_copy_that_refused(target: &Target, status: u16) -> Option<Value> {
+    if status != 401 || target.kind != "local" {
+        return None;
+    }
+    let port = url::Url::parse(&target.base_url).ok()?.port()?;
+    let copy = ghostex_paths::port_conflict::other_copy(port)?;
+    Some(json!({
+        "error": ghostex_paths::port_conflict::OTHER_COPY_CODE,
+        "message": copy.to_string(),
+        "ok": false,
+    }))
 }
 
 type EnvelopeOutcome = Result<(bool, u16, Option<Value>), ureq::Error>;
@@ -820,20 +855,6 @@ pub(super) fn append_send_retry_hint(message: &mut String, pathname: &str, body:
     }
 }
 
-/// Whether this command runs inside a Codex sandbox that has the network off: Codex marks the
-/// commands it sandboxes with these variables.
-///
-/// CDXC:AgentSandbox 2026-11-26 WHY:
-/// GitHub #755: in a Native Codex's `workspace-write` sandbox, `ghostex needs-you add` failed with
-/// "Could not connect to local gxserver … Start it with gx server start", while gxserver was up.
-/// Codex's Ghostex rule (agent_folder_trust/codex_ghostex_rule.rs) runs only a command that starts
-/// with `ghostex` outside the sandbox, so `cd <folder> && ghostex …` stayed inside it (reproduced
-/// on a test copy, 26 Nov). The error now says what cut it off and the shape that gets through,
-/// instead of sending the agent to start a server that is running.
-fn in_codex_sandbox_without_network() -> bool {
-    std::env::var("CODEX_SANDBOX_NETWORK_DISABLED").is_ok_and(|value| value.trim() == "1")
-}
-
 fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
     let message = if target.kind == "tailcat" {
         format!(
@@ -852,11 +873,8 @@ fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
             target.profile_suffix(),
             target.base_url
         )
-    } else if is_local_gxserver_target(target) && in_codex_sandbox_without_network() {
-        format!(
-            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
-            target.base_url
-        )
+    } else if is_local_gxserver_target(target) && super::codex_shell::in_sandbox_without_network() {
+        super::codex_shell::sandbox_error(&target.base_url)
     } else if is_local_gxserver_target(target) {
         format!(
             "Could not connect to local gxserver at {}. Start it with \"gx server start\" and retry.",
@@ -972,7 +990,7 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
         }
         let Some(profile) = find_gxserver_connection_profile_by_server_id(&server_id) else {
             return Err(CliError::Other(format!(
-                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
+                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
             )));
         };
         return resolve_gxserver_profile_target(&profile, flags);
@@ -1764,7 +1782,7 @@ fn start_gxserver_tailcat_tunnel(
 
 fn tailcat_missing_error(target: &Target) -> CliError {
     CliError::Connection(format!(
-        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Remote › Easy Connect, or point GHOSTEX_TAILCAT_BIN at one.",
+        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Easy Connect, or point GHOSTEX_TAILCAT_BIN at one.",
         target.profile_suffix(),
         ghostex_paths::tailcat::TAILCAT_MIN_VERSION
     ))

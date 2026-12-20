@@ -256,6 +256,18 @@ impl GhostexGpuiApp {
                     );
                 });
             }
+            GpuiAppToastAction::OpenPasswordTerminal {
+                machine_id,
+                project_id,
+                session_id,
+            } => {
+                self.gx_store_focus_shown_command_terminal(
+                    machine_id.as_deref(),
+                    project_id,
+                    session_id,
+                    cx,
+                );
+            }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
@@ -321,6 +333,9 @@ impl GhostexGpuiApp {
             }
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
                 crate::app::project_file_trust::answer(ask_id, true);
+            }
+            GpuiAppToastAction::WindowlessRestart { turn_on, .. } => {
+                self.windowless_save_and_restart(*turn_on, cx);
             }
             GpuiAppToastAction::RemoteScreenApproval {
                 approval_id,

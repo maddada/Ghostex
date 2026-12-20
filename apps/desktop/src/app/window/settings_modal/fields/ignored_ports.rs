@@ -241,7 +241,7 @@ pub(crate) fn ignored_ports_field<V: SettingsPage>(
             div()
                 .text_size(px(14.0))
                 .text_color(hsla(p.destructive))
-                .child(error)
+                .child(crate::app::screenshot_mode::masked_string(error))
         }))
         .into_any_element();
     setting_row(p, KEY, spec.wide(), on_reset, control, cx)

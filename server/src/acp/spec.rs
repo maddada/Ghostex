@@ -327,6 +327,9 @@ pub struct AcpLaunchProfile {
     pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
+    /// The project's extra folders (server/src/agents/extra_folders.rs): writable roots for every
+    /// agent, and Claude's own `--add-dir` as well.
+    pub project_extra_folders: Vec<String>,
     /// The `CLAUDE_CONFIG_DIR` in front of the owner's Claude command, as typed
     /// (claude_config_dir.rs).
     pub claude_config_dir: Option<String>,
@@ -413,12 +416,18 @@ fn build_acp_host_launch_command_for_platform(
         parts.push("--approval-level".to_string());
         parts.push(quote_acp_launch_arg(level.as_str(), windows));
     }
-    for root in writable_roots
+    let mut roots: Vec<&str> = writable_roots
         .iter()
         .map(String::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
+        .collect();
+    for folder in profile.project_extra_folders.iter().map(|f| f.trim()) {
+        if !folder.is_empty() && !roots.contains(&folder) {
+            roots.push(folder);
+        }
+    }
+    for root in roots {
         parts.push("--writable-root".to_string());
         parts.push(quote_acp_launch_arg(root, windows));
     }
@@ -518,7 +527,13 @@ fn build_acp_host_launch_command_for_platform(
         parts.push(quote_acp_launch_arg(agent, windows));
     }
     if family == "claude" {
-        for folder in &profile.claude_add_dirs {
+        let mut add_dirs: Vec<&String> = profile.claude_add_dirs.iter().collect();
+        for folder in &profile.project_extra_folders {
+            if !add_dirs.contains(&folder) {
+                add_dirs.push(folder);
+            }
+        }
+        for folder in add_dirs {
             parts.push("--add-dir".to_string());
             parts.push(quote_acp_launch_arg(folder, windows));
         }
@@ -1239,8 +1254,17 @@ pub fn build_acp_server_argv(
     let (default_prog, acp_args) = spec.acp_argv.split_first()?;
     // A custom agent's own Command, then the agent's Native arguments (acp/custom_command.rs).
     if let Some(id) = profile.custom_agent.as_deref() {
-        let (envs, program, mut args) = super::custom_command::command_argv(id)?;
+        let (mut envs, program, mut args) = super::custom_command::command_argv(id)?;
         args.extend(acp_args.iter().map(|s| (*s).to_string()));
+        // A wrapper's Claude is still a Native Claude (agent_hooks/nested_agent.rs), whatever
+        // entrypoint the Command sets.
+        if spec.family == "claude" {
+            envs.retain(|(key, _)| key != "CLAUDE_CODE_ENTRYPOINT");
+            envs.push((
+                "CLAUDE_CODE_ENTRYPOINT".to_string(),
+                GHOSTEX_CLAUDE_ENTRYPOINT.to_string(),
+            ));
+        }
         return Some((envs, program, args));
     }
 
@@ -1382,6 +1406,21 @@ fn xswap_real_codex_bin() -> Option<String> {
         }
     }
     crate::zmx::find_real_codex_on_path().map(|path| path.to_string_lossy().into_owned())
+}
+
+/// The `codex` a saved account's `xswap run` starts for a Native session: the one the user chose
+/// for xswap, else the real one on PATH.
+pub(super) fn account_codex_bin() -> Option<String> {
+    xswap_real_codex_bin().or_else(|| {
+        std::env::var("XSWAP_CODEX_BIN")
+            .ok()
+            .filter(|chosen| !chosen.trim().is_empty())
+            .or_else(|| {
+                let home = crate::accounts::launch::home().ok()?;
+                let registry = crate::accounts::launch::xswap_root(&home).join("accounts.json");
+                read_xswap_codex_bin_from_registry(&registry)
+            })
+    })
 }
 
 /// The full path of `name`'s `.cmd` or `.bat` launcher on Windows, when that is what the PATH has.

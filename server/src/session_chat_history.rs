@@ -19,6 +19,30 @@ use crate::session_chat_fork_stitch::{
 };
 use crate::session_chat_tail::SessionChatTailPage;
 
+/// Phones back to 11.2.1 can predate system blocks. Remove only the tagged update
+/// before folding or streaming rows, never the rest of the turn or the raw agent input.
+pub(crate) fn hide_version_updates(messages: &mut Vec<SessionChatMessage>) {
+    messages.retain_mut(|message| {
+        if message.role != SessionChatRole::User {
+            return true;
+        }
+        let mut removed = false;
+        message.blocks.retain_mut(|block| {
+            if let SessionChatBlock::Text { text } = block {
+                if let Some(rest) = crate::coordinators::after_version_update(text) {
+                    removed = true;
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    *text = rest.to_owned();
+                }
+            }
+            true
+        });
+        !removed || !message.blocks.is_empty()
+    });
+}
+
 /// CDXC:SessionChat 2026-09-15 DECISION:
 /// User: older history should arrive collapsed on desktop, web and mobile; fetch the middle work only when expanded, instead of displaying pages of tools before their user prompt arrives.
 /// Scan in bounded chunks and retain summaries while crossing a long turn, so omitted tool payloads do not accumulate in the history response.
@@ -49,9 +73,11 @@ pub(crate) fn read_history(
                     crate::session_chat_local_command::select_session_chat_local_commands(
                         archived, &messages, false, has_more,
                     );
-                let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
-                    messages, &commands,
-                );
+                let mut messages =
+                    crate::session_chat_local_command::merge_session_chat_local_commands(
+                        messages, &commands,
+                    );
+                hide_version_updates(&mut messages);
                 page_value(
                     messages.iter().map(|message| json!(message)).collect(),
                     has_more,
@@ -86,9 +112,10 @@ pub(crate) fn read_history(
             false,
             has_more,
         );
-        let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
+        let mut messages = crate::session_chat_local_command::merge_session_chat_local_commands(
             messages, &commands,
         );
+        hide_version_updates(&mut messages);
         let (mut hop, _) = decode_stitched_cursor(before_offset);
         let mut cursors = Vec::with_capacity(messages.len());
         for message in &messages {
@@ -292,8 +319,9 @@ fn unanchored_work(
             false,
             has_more,
         );
-        let chunk =
+        let mut chunk =
             crate::session_chat_local_command::merge_session_chat_local_commands(chunk, &commands);
+        hide_version_updates(&mut chunk);
         for message in chunk.into_iter().rev() {
             if Some(&message.id) == turn.end_id.as_ref() {
                 found = true;

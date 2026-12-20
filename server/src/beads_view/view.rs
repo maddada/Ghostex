@@ -128,12 +128,24 @@ pub(crate) async fn generate_bead_title(
 ) -> Result<String, TypedOperationError> {
     let (cwd, prompt) = generate_bead_title_scope(params, projects)?;
     let settings = crate::session_chat_catch_up::read_settings(&state.paths);
-    let (agent, command) = crate::session_chat_catch_up::summary_agent(&settings, &json!({}))
-        .map_err(|error| TypedOperationError::bad_request(error.message))?;
+    if !crate::server::title_generation::background_job_enabled(
+        &settings,
+        crate::server::title_generation::BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY,
+    ) {
+        return Err(TypedOperationError::bad_request(
+            "Naming untitled board items is off. Turn it on in Settings > Background model.",
+        ));
+    }
+    let resolved = crate::server::title_generation::resolve_background_model_for_state(
+        state,
+        &settings,
+        &json!({}),
+    )
+    .map_err(TypedOperationError::bad_request)?;
     let generator = json!({
         "runtimeSettings": {
-            "firstPromptTitleGenerationAgent": agent,
-            "firstPromptTitleGenerationCommand": command,
+            "firstPromptTitleGenerationAgent": resolved.agent,
+            "firstPromptTitleGenerationCommand": resolved.command,
         }
     });
     crate::server::title_generation::generate_task_title(

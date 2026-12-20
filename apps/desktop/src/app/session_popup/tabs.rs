@@ -132,7 +132,7 @@ impl GhostexGpuiApp {
                         .text_size(px(11.5))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(titlebar_inactive_text_color())
-                        .child(project),
+                        .child(crate::app::screenshot_mode::masked_string(project)),
                 )
             })
             .child(
@@ -320,7 +320,7 @@ impl GhostexGpuiApp {
                 })
                 .hover(|close| close.bg(titlebar_button_hover_color()))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Bring Back").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Bring Back").build(window, cx)
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -590,7 +590,7 @@ impl GhostexGpuiApp {
             }
             SessionPopupTarget::New(frame) => {
                 self.session_popup_save_open_list();
-                self.open_session_popup_window(vec![key], Some(frame), true, cx);
+                self.open_session_popup_window(vec![key], Some(frame), true, false, cx);
             }
         }
     }

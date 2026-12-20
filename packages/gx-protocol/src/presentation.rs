@@ -5,6 +5,8 @@
 //! the delayed-send trio) and clear themselves by being absent from the next whole-object upsert.
 //! A store must therefore replace a session, never merge into it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +59,11 @@ pub struct PresentationSnapshot {
     /// none is on and on an older daemon; read entry by entry (`ChatExtensions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_extensions: Option<crate::chat_extension::ChatExtensions>,
+    /// Deduplicated map of `discoveredIconRef` -> `discoveredIconDataUrl`, sent only when a
+    /// WebSocket client opts in (`iconRefs=1` or `iconRefs: true` on `subscribePresentation`).
+    /// Absent on legacy responses and older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icons_by_ref: Option<BTreeMap<String, String>>,
 }
 
 impl PresentationSnapshot {
@@ -338,6 +345,21 @@ pub struct PresentationProject {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The project's extra folders beside its main folder `path`, in order
+    /// (server/src/domain/project_folders.rs). Absent when it has none and from an older daemon.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extra_folders: Vec<String>,
+    /// The extra folders the folder watch found gone (server/src/project_folder_problem.rs).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub missing_extra_folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_state: Option<PathState>,
     /// Why the folder is missing (server/src/project_folder_problem.rs): what the header's mark
@@ -377,6 +399,9 @@ pub struct PresentationProject {
     pub git_repository_root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovered_icon_data_url: Option<String>,
+    /// Content ref into `PresentationSnapshot::icons_by_ref` when `iconRefs` was opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered_icon_ref: Option<String>,
     /// Copied verbatim from the domain row; kept loose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Value>,
@@ -660,6 +685,10 @@ pub struct AttentionState {
     /// daemon, where a client decides from the row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<bool>,
+    /// Short plain-text excerpt of the agent's final reply for desktop completion banners
+    /// (GitHub #1609). Absent when no reply text is available or on an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_preview: Option<String>,
 }
 
 /// Health of the zmx title watcher.
@@ -1096,6 +1125,26 @@ pub struct PresentationSessionLink {
         skip_serializing_if = "is_false"
     )]
     pub watched: bool,
+    /// Watch was turned on by itself (`autoWatchPullRequests`), not by a person (issue #1736).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub watch_auto: bool,
+    /// When a watched PR last told the agent about a change (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_sent_at: Option<String>,
+    /// Why checking a watched PR fails right now (`gh` or `glab` missing or signed out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
+    /// The other sessions that watch this PR, by name, when this one does not.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub watched_in: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1567,6 +1616,7 @@ mod tests {
             "kind": "finished",
             "workingStartedAt": STARTED_AT,
             "notificationId": "row-1",
+            "replyPreview": "Fixed the redirect.",
         })
     }
 
@@ -1581,6 +1631,7 @@ mod tests {
         assert_eq!(attention.kind, None);
         assert_eq!(attention.working_started_at, None);
         assert_eq!(attention.notification_id, None);
+        assert_eq!(attention.reply_preview, None);
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             older_attention,
@@ -1603,6 +1654,10 @@ mod tests {
         assert_eq!(attention.kind, Some(AttentionKind::Finished));
         assert_eq!(attention.working_started_at.as_deref(), Some(STARTED_AT));
         assert_eq!(attention.notification_id.as_deref(), Some("row-1"));
+        assert_eq!(
+            attention.reply_preview.as_deref(),
+            Some("Fixed the redirect.")
+        );
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             full_attention()

@@ -39,6 +39,10 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "openAutopilotSettings" {
             #[cfg(not(ghostex_web))]
             self.open_gpui_settings_tab("autopilot", Some(window), cx);
+        } else if action.command["type"] == "openNoProjectSettings" {
+            // No project's Configure row (gx-core sidebar_menu/project.rs).
+            #[cfg(not(ghostex_web))]
+            self.open_gpui_settings_no_project(cx);
         } else if action.command["type"] == "openNotifications" {
             // The sidebar menu carries Notifications only while the bell is out of the row, so the
             // dropdown hangs from the menu button instead of the bell's last painted spot. The
@@ -209,10 +213,28 @@ impl GhostexGpuiApp {
             self.clone_project_on_machine(&command, cx);
             return;
         }
-        // A machine tab's Open Screen item (app/remote_screen_state.rs).
+        // A computer tile's Open screen, and its card's Turn on Remote screen
+        // (app/remote_screen_state.rs).
         if command["type"] == "openRemoteScreen" {
             if let Some(machine_id) = command["machineId"].as_str() {
                 self.remote_screen_open(machine_id.to_string(), cx);
+            }
+            return;
+        }
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        if command["type"] == "remoteScreenSettings" {
+            self.route_remote(
+                crate::app::window::settings_modal::SettingsOpenRequest {
+                    initial_remote_section: Some("remoteScreen".into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
+        if command["type"] == "turnOnRemoteScreen" {
+            if let Some(machine_id) = command["machineId"].as_str() {
+                self.remote_screen_turn_on(machine_id.to_string(), cx);
             }
             return;
         }
@@ -254,6 +276,10 @@ impl GhostexGpuiApp {
             return;
         }
         // A project's Advanced > Autopilot row (gx_store/autopilot.rs).
+        // A project's Folders › rows and folder rows (gx_store/project_folders.rs).
+        if self.gx_store_run_project_folders(&command, cx) {
+            return;
+        }
         if self.gx_store_run_autopilot(&command, cx) {
             return;
         }

@@ -704,6 +704,7 @@ pub const SESSION_CHAT_THEME_OPTIONS: &[Opt] = &[
 /// The values are sidebar agent ids, not executables, because settings and gxserver resolve the command through the sidebar agent registry.
 /// SEE-ALSO: server/src/server/title_generation/title_command.rs (normalize_title_generation_agent, build_title_generation_command).
 pub const SESSION_TITLE_GENERATION_AGENT_OPTIONS: &[Opt] = &[
+    opt("Automatic", "auto"),
     opt("Codex", "codex"),
     opt("Claude", "claude"),
     opt("Grok Build", "grok"),
@@ -740,6 +741,23 @@ pub const PROJECT_SESSION_ORDER_OPTIONS: &[Opt] = &[
 
 /// Park idle sessions after (session_auto_park.rs in gxserver). CDXC:Sessions 2026-12-03 DECISION in
 /// server/src/server/session_auto_park.rs.
+/// How long an unmerged worktree Ghostex made stays unused before Auto clean worktrees takes it
+/// (Settings > Storage, `storageWorktreeIdleDays`).
+pub const STORAGE_WORKTREE_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+    opt("60 days", "60"),
+    opt("90 days", "90"),
+];
+
+/// How long a worktree stays unopened before its build output is cleared (Settings > Storage,
+/// `storageBuildOutputIdleDays`).
+pub const STORAGE_BUILD_OUTPUT_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("7 days", "7"),
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+];
+
 pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
     opt("Never", "never"),
     opt("3 days", "3"),
@@ -885,6 +903,14 @@ pub const SIDEBAR_SESSION_LINKS_OPTIONS: &[Opt] = &[
 pub const SESSION_LINK_OPEN_TARGET_OPTIONS: &[Opt] = &[
     opt("Internal Browser", "embedded"),
     opt("System Default Browser", "external"),
+];
+
+/// Who watches a PR or merge request by itself (`autoWatchPullRequests`, issue #1736;
+/// server/src/server/session_links_auto_watch.rs).
+pub const AUTO_WATCH_PULL_REQUESTS_OPTIONS: &[Opt] = &[
+    opt("Off", "off"),
+    opt("Owning session", "session"),
+    opt("Its coordinator", "coordinator"),
 ];
 
 /// How Windows blurs Desktop and windows behind the glass; Windows draws that blur and has no radius to set.

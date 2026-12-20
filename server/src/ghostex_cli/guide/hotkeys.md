@@ -17,6 +17,15 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Previous Item | `up` |  | none |  | While the Session Inbox has keyboard focus, move to the previous item. | `inboxPreviousItem` |
 | Inbox: Open Item | `enter` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item. | `inboxOpenItem` |
 | Inbox: Snooze Item | `s` |  | none |  | While the Session Inbox has keyboard focus, open the Snooze menu for the highlighted item. | `inboxSnooze` |
+| Inbox: Reply | `r` |  | none |  | While the Session Inbox has keyboard focus, reply to the highlighted item. | `inboxReply` |
+| Inbox: Open Link | `o` |  | none |  | While the Session Inbox has keyboard focus, open the highlighted item's link (an issue, a pull request or a page). | `inboxOpenLink` |
+| Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
+| Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
+| Catch up: Read | `right` |  | none |  | While Catch up is open, mark the current item read and go on. | `catchUpRead` |
+| Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
+| Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |
+| Catch up: Details | `d` |  | none |  | While Catch up is open, show or hide the current item's details. | `catchUpDetails` |
+| Catch up: Undo | `z` |  | none |  | While Catch up is open, undo the last Read or Later. | `catchUpUndo` |
 | Next Waiting Page or Question | `ctrl+alt+n` | `cmd+alt+shift+n` | none |  | Open the next page or form waiting in the Session Inbox, then step through its questions, then Anything else?, then Send. Works in a page's window too. | `nextWaitingQuestion` |
 | Previous Question | `ctrl+alt+b` | `cmd+alt+shift+b` | none |  | In a page or form you are stepping through, go back to the question before. | `previousWaitingQuestion` |
 | Answer Above | `ctrl+alt+up` | `cmd+alt+shift+up` | none |  | In a page or form you are stepping through, move to the answer above. | `questionAnswerUp` |
@@ -39,7 +48,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Open Usage | unassigned |  | unassigned |  | Show Usage in the main window: Claude and Codex usage from all your computers, with its cost at API prices and your accounts' limits. Press it again to go back. | `toggleUsageWindow` |
 | Session: Voice Call | unassigned |  | unassigned |  | Start a voice call about the session you are looking at, or move the open call to it. | `voiceCallAboutSession` |
 | Hold to Talk | unassigned |  | unassigned |  | During a voice call, hold to talk to the voice agent and let go to send; in a muted Regular call, hold to unmute. Works even while you're typing. | `holdToTalk` |
-| Dictate | `ctrl+alt+space` |  | none |  | Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Voice > Hotkey mode). | `toggleDictation` |
+| Dictate | `ctrl+alt+space` |  | none |  | Dictate into the chat box of the chat session you are in. Tap to start and tap again to stop, or hold it and it stops when you let go (Settings > Dictation > Hotkey mode). | `toggleDictation` |
 | Read Last Reply Aloud | unassigned |  | none |  | Read the agent's newest reply in the chat you are looking at aloud, from the start. | `readAloudLastReply` |
 | Stop Reading | unassigned |  | unassigned |  | Stop Read aloud, whichever reply it is reading. | `readAloudStop` |
 | New Session | `cmd+n` |  | `cmd+n` | `cmd+shift+d` | Start a new chat draft in the active project (or No project). | `createAgentSession` |
@@ -54,7 +63,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Open Settings | `cmd+,` |  | `cmd+,` |  | Open app settings. | `openSettings` |
 | Open Extensions | unassigned |  | unassigned |  | Open Settings > Extensions to manage built-in features and installed extensions. | `openExtensions` |
 | Ask Ghostex Help | unassigned |  | unassigned |  | Open the Ghostex Help menu: sample questions an agent can answer and settings it can change for you. | `openGhostexHelp` |
-| Toggle Screenshot Mode | unassigned |  | unassigned |  | Hide account names and emails, the account tiles and your other workspaces for screenshots, or show them again. | `toggleScreenshotMode` |
+| Toggle Broadcast Mode | unassigned |  | unassigned |  | Hide emails, keys, IPs, hosts, account names and web pages on screen while you stream or record, or show them again. | `toggleScreenshotMode` |
 | Open File | unassigned |  | unassigned |  | Open the Files view with its search box ready: type a file name, or paste the path of any file on this computer, and press Enter. | `openFileInFiles` |
 | Hotkeys | `cmd+/` |  | `cmd+/` | `cmd+alt+/` | Open app hotkeys. | `openHotkeys` |
 | Toggle Sidebar | `cmd+b` |  | `cmd+b` | `cmd+shift+b` | Collapse or expand the sidebar. | `toggleSidebarCollapsed` |

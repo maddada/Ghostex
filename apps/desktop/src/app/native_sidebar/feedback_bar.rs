@@ -8,10 +8,9 @@
 use super::appearance::SidebarAppearance;
 use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px,
 };
-use gpui_component::h_flex;
 use std::sync::Mutex;
 
 /// What the menu row says when the bar's × points it out.
@@ -73,84 +72,55 @@ impl GhostexGpuiApp {
             return None;
         }
         let scale = appearance.scale;
-        let insets = self.native_sidebar_side_insets(scale);
         Some(
-            h_flex()
-                .id("native-sidebar-feedback-bar")
-                .flex_shrink_0()
-                .ml(px(insets.left))
-                .mr(px(insets.right))
-                .mt(px(2.0 * scale))
-                .mb(px(4.0 * scale))
-                .h(px(28.0 * scale))
-                .pl(px(8.0 * scale))
-                .pr(px(4.0 * scale))
-                .gap(px(7.0 * scale))
-                .items_center()
-                .rounded(px(7.0 * scale))
-                .text_size(px(12.0 * scale))
-                .text_color(appearance.muted)
-                .cursor_pointer()
-                .hover(|row| row.bg(appearance.hover))
-                .occlude()
-                .role(gpui::Role::Button)
-                .aria_label("Report a bug or feedback")
-                .on_click(cx.listener(|app, _, _, cx| {
-                    cx.stop_propagation();
-                    // The same `feedback` action the ☰ menu's Send Bug / Feedback row runs.
-                    app.dispatch_native_sidebar_ui(
-                        serde_json::json!({ "type": "sidebarAction", "action": "feedback" }),
-                        cx,
-                    );
-                }))
-                .child(titlebar_svg_icon(
-                    "titlebar/message-circle.svg",
-                    13.0 * scale,
-                    appearance.muted,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Report a bug or feedback"),
-                )
-                .child(
-                    div()
-                        .id("native-sidebar-feedback-bar-hide")
-                        .size(px(20.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(appearance.hover))
-                        .role(gpui::Role::Button)
-                        .aria_label("Hide (still in the ☰ menu)")
-                        .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Hide (still in the ☰ menu)")
-                                .build(window, cx)
-                        })
-                        .on_click(
-                            cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                dismiss();
-                                app.point_out_feedback_menu_row(
-                                    event.position(),
-                                    scale,
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            }),
-                        )
-                        .child(titlebar_svg_icon(
-                            "titlebar/x.svg",
-                            11.0 * scale,
-                            appearance.muted,
-                        )),
-                ),
+            self.native_sidebar_bottom_bar_row(
+                "native-sidebar-feedback-bar",
+                "titlebar/message-circle.svg",
+                "Report a bug or feedback",
+                2.0,
+                true,
+                appearance,
+            )
+            .role(gpui::Role::Button)
+            .aria_label("Report a bug or feedback")
+            .on_click(cx.listener(|app, _, _, cx| {
+                cx.stop_propagation();
+                // The same `feedback` action the ☰ menu's Send Bug / Feedback row runs.
+                app.dispatch_native_sidebar_ui(
+                    serde_json::json!({ "type": "sidebarAction", "action": "feedback" }),
+                    cx,
+                );
+            }))
+            .child(
+                div()
+                    .id("native-sidebar-feedback-bar-hide")
+                    .size(px(20.0 * scale))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                    .cursor_pointer()
+                    .hover(|button| button.bg(appearance.hover))
+                    .role(gpui::Role::Button)
+                    .aria_label("Hide (still in the ☰ menu)")
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
+                            .build(window, cx)
+                    })
+                    .on_click(
+                        cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            dismiss();
+                            app.point_out_feedback_menu_row(event.position(), scale, window, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(titlebar_svg_icon(
+                        "titlebar/x.svg",
+                        11.0 * scale,
+                        appearance.muted,
+                    )),
+            ),
         )
         .map(IntoElement::into_any_element)
     }

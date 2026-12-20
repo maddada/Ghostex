@@ -242,7 +242,7 @@ impl GhostexGpuiApp {
     /// place on screen or are switched off are left out.
     ///
     /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User (main menu page, Q2502): Add Project leaves the menu, since its button sits in the top row beside the menu, and comes back as the menu's first row while the sidebar is too narrow for that button (`add_project_in_row` is the top row's own answer, `top_row_fit`). The rows of Tools and Help that open one of the app's panels are listed only while that panel is offered (its Settings switch, and for Dev servers and Extensions the project's scope: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
+    /// User (main menu page, Q2502): Add Project leaves the menu, since its button sits in the top row beside the menu, and comes back as the menu's first row while the sidebar is too narrow for that button (`add_project_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
     /// The Commands row carries its hotkey (`commands_shortcut`, as the settings have it now) as
     /// its hint.
     pub(crate) fn native_sidebar_more_menu_now(
@@ -542,6 +542,8 @@ impl GhostexGpuiApp {
                     if rail {
                         app.hold_sidebar_rail_reveal_for_menu(cx);
                     }
+                    #[cfg(not(ghostex_web))]
+                    app.gx_store_poll_menu_host(true, cx);
                     if let Some(command) = on_open {
                         app.dispatch_native_sidebar_ui(command, cx);
                     }
@@ -1311,8 +1313,7 @@ impl GhostexGpuiApp {
                         .gap(px(4.0 * scale))
                         .pb(px(6.0 * scale));
                     for (button_index, button) in buttons.iter().enumerate() {
-                        let label = ghostex_i18n::tr(button["label"].as_str().unwrap_or_default())
-                            .to_owned();
+                        let label = menu_text(button["label"].as_str().unwrap_or_default());
                         let aria_label = button["ariaLabel"]
                             .as_str()
                             .map_or_else(|| label.clone(), str::to_owned);
@@ -1372,12 +1373,11 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 // An armed row asks in its own place, its icon kept (gx-core confirm_in_place.rs).
-                let label = ghostex_i18n::tr(if panel.row_confirm_is_armed(item) {
+                let label = menu_text(if panel.row_confirm_is_armed(item) {
                     ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
                 } else {
                     item["label"].as_str().unwrap_or_default()
-                })
-                .to_owned();
+                });
                 let icon = item["icon"]
                     .as_str()
                     .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
@@ -1410,6 +1410,14 @@ impl GhostexGpuiApp {
                 let icon = icon.filter(|_| !badge);
                 let disabled = item["disabled"] == true;
                 let heading = item["heading"] == true;
+                // A menu's main action (a computer tile's Open screen, machines.rs) is filled in
+                // the menu's text colour with its words and icon in the menu's own colour.
+                let primary = item["primary"] == true;
+                let primary_ink = gpui::Hsla {
+                    a: 1.0,
+                    ..background
+                };
+                let icon_color = if primary { primary_ink } else { icon_color };
                 let selected = panel.selected == Some(item_index);
                 // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
                 // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
@@ -1442,7 +1450,7 @@ impl GhostexGpuiApp {
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
                 let accessible_label = (!heading).then(|| match item["suffix"].as_str() {
-                    Some(suffix) => format!("{label} {suffix}"),
+                    Some(suffix) => format!("{label} {}", menu_text(suffix)),
                     None => label.clone(),
                 });
                 content = content.child(
@@ -1485,6 +1493,14 @@ impl GhostexGpuiApp {
                         .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
+                        .when(primary, |row| {
+                            let fill = foreground;
+                            row.bg(fill)
+                                .text_color(primary_ink)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .when(selected || current, |row| row.opacity(0.9))
+                                .when(!disabled, |row| row.hover(move |row| row.bg(gpui::Hsla { a: 0.88, ..fill })))
+                        })
                         .when(item["danger"] == true, |row| {
                             row.text_color(chrome_color(0xff7b72, 0xd32f2f))
                         })
@@ -1498,7 +1514,15 @@ impl GhostexGpuiApp {
                             )
                         })
                         .when_some(image, |row, image| {
-                            row.child(gpui::img(image).size(px(16.0 * scale)).flex_shrink_0())
+                            row.child(
+                                gpui::img(image)
+                                    .size(px(16.0 * scale))
+                                    .flex_shrink_0()
+                                    // A Space logo keeps its tile's rounded corners (selectors.rs).
+                                    .when(item["imageRounded"] == true, |image| {
+                                        image.rounded(px(3.0 * scale))
+                                    }),
+                            )
                         })
                         .when_some(color, |row, color| {
                             if badge {
@@ -1568,7 +1592,7 @@ impl GhostexGpuiApp {
                                                     .text_ellipsis()
                                                     .opacity(if order_value { 0.8 } else { 0.6 })
                                                     .when(!order_value, |hint| hint.text_size(px(11.0 * scale)))
-                                                    .child(suffix.to_owned()),
+                                                    .child(menu_text(suffix)),
                                             )
                                         }),
                                 )
@@ -1592,7 +1616,7 @@ impl GhostexGpuiApp {
                                                         .text_size(px(11.0 * scale))
                                                         .opacity(0.6)
                                                 })
-                                                .child(ghostex_i18n::tr(detail).to_owned()),
+                                                .child(menu_text(detail)),
                                         )
                                     },
                                 ),
@@ -1602,7 +1626,7 @@ impl GhostexGpuiApp {
                         .when_some(
                             item["info"]
                                 .as_str()
-                                .map(|info| ghostex_i18n::tr(info).to_owned()),
+                                .map(menu_text),
                             |row, info| {
                                 row.child(self.native_sidebar_menu_info_button(
                                     format!("native-menu-info-{panel_index}-{item_index}"),
@@ -1714,9 +1738,7 @@ impl GhostexGpuiApp {
                             )
                         })
                         .when_some(item.get("secondary"), |row, secondary| {
-                            let label =
-                                ghostex_i18n::tr(secondary["label"].as_str().unwrap_or_default())
-                                    .to_owned();
+                            let label = menu_text(secondary["label"].as_str().unwrap_or_default());
                             let icon_only = label.is_empty();
                             let icon_path =
                                 gpui_sidebar_command_icon_asset_path(secondary["icon"].as_str());
@@ -2187,4 +2209,16 @@ fn hide_sidebar_menu_hosts(from: usize, over: gpui::AnyWindowHandle, cx: &mut gp
     for level in from..usize::from(SIDEBAR_MENU_HOST_LEVELS) {
         hide_frosted_host_over(FrostedHostKind::SidebarMenu(level as u8), over, cx);
     }
+}
+
+/// A menu row's text as drawn: translated, then masked while Broadcast mode is on. Every native
+/// sidebar menu (session, project, Switch Account, Agent Launcher, Link to, Delete Worktree) draws
+/// its label, suffix, detail, quick buttons and (i) note through here; what a row does still uses
+/// the item's real data.
+///
+/// CDXC:ScreenshotMode 2026-12-19 WHY: the rows come from gx-core as data (account names, branch
+/// and worktree names, `@owner` suffixes, daemon errors) and were drawn as they came (eleventh
+/// review); masking at the one row builder covers every menu, including ones added later.
+fn menu_text(text: &str) -> String {
+    crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(text))
 }

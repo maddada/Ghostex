@@ -590,7 +590,7 @@ impl NativeChatView {
             .focus_visible(|style| style.border_color(p.ring))
             .block_mouse_except_scroll()
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                crate::app::screenshot_mode::tooltip(tooltip.clone())
                     .keys(shortcut.clone())
                     .build(window, cx)
             })

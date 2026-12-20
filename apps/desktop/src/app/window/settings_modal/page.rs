@@ -186,8 +186,16 @@ pub(crate) fn settings_page_pinned(
     cx: &mut App,
 ) -> AnyElement {
     let intro = page_intro(tab);
+    let mut blocks = blocks;
+    if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
+        blocks.insert(0, PageBlock::plain(followed_banner(p, text, offline)));
+    }
     let (blocks, header) = if pinned.is_some() {
         (blocks, Some(page_header(tab, p, intro)))
+    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview, the section renders only inside the Devices page's tabs, whose top
+        // bar already says Devices and the open tab. A second title there repeated it.
+        (blocks, None)
     } else if tab == SettingsTabId::Accounts && !blocks.is_empty() {
         // Accounts owns its title row. Focused tasks replace it with Back.
         let mut blocks = blocks;
@@ -438,5 +446,34 @@ pub(crate) fn page_separator(p: &SettingsPalette) -> AnyElement {
         .w_full()
         .h(px(1.0))
         .bg(hsla(p.hairline))
+        .into_any_element()
+}
+
+/// The one line a page shows about the main computer when some of its settings follow it
+/// (CDXC:SettingsSync 2026-12-19 in fields/row.rs).
+fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElement {
+    gpui_component::h_flex()
+        .w_full()
+        .gap(px(8.0))
+        .items_center()
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .child(super::fields::row::settings_icon(
+            "modals/settings/device-desktop.svg",
+            14.0,
+            p.muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(hsla(p.muted))
+                .child(SharedString::from(text)),
+        )
         .into_any_element()
 }

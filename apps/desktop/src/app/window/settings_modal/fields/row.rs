@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 use std::time::Duration;
@@ -219,7 +219,7 @@ fn settings_tooltip_bubble(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    Tooltip::new(text)
+    crate::app::screenshot_mode::tooltip(text)
         .when_some(max_width, |this, width| this.max_w(px(width)))
         .when(center, |this| this.text_center())
         .when_some(placement, |this, (placement, offset)| match placement {
@@ -437,7 +437,7 @@ pub(crate) fn setting_row<V: SettingsPage>(
         .map(|on_reset| bind_press_rc(cx, on_reset));
     let control = control.into();
     let id = id.into();
-    let from_primary = super::primary_line::primary_line(&id, cx);
+    let from_primary = super::primary_line::followed_marker(&id, cx);
     setting_row_bound(
         p,
         id,
@@ -466,8 +466,17 @@ fn setting_row_bound(
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
-    from_primary: Option<SharedString>,
+    from_primary: Option<super::primary_line::FollowedMarker>,
 ) -> AnyElement {
+    // Read-only while the main computer is offline: the control is dimmed and the row no longer
+    // toggles (fields/primary_line.rs; the store refuses the change too).
+    let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
+    let toggle = toggle.filter(|_| !read_only);
+    let control = if read_only {
+        div().opacity(0.4).child(control).into_any_element()
+    } else {
+        control
+    };
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
     let label = if spec.dependent {
@@ -530,7 +539,7 @@ fn setting_row_bound(
                         14.0,
                         p.muted,
                     )),
-                tr_text("Experimental Feature"),
+                tr_text("Beta feature"),
                 ManagedTooltipPlacement::Below,
                 6.0,
                 None,
@@ -550,36 +559,33 @@ fn setting_row_bound(
             tooltip,
         ));
     }
-    // CDXC:SettingsSync 2026-12-05 DECISION: User (Q487, the picked mockup): a setting that follows the primary computer shows "From <primary>" with a computer icon under its label on the other computers. The one line a row shows besides its label, an exception to the 2026-09-09 rule of no subtitle text that the user approved with that mockup.
-    let from_primary = from_primary.map(|from| {
-        h_flex()
-            .items_center()
-            .gap(px(5.0))
-            .min_w_0()
-            // Under a `↳` label the line starts where the label's words do.
-            .when(spec.dependent, |line| {
-                line.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(14.0))
-                        .text_color(gpui::transparent_black())
-                        .child("    \u{21b3}"),
-                )
-            })
-            .child(settings_icon(
-                "modals/settings/device-desktop.svg",
-                13.0,
-                p.muted,
-            ))
-            .child(
+    // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
+    if let Some(marker) = from_primary {
+        label_line = label_line.child(
+            placed_tooltip(
                 div()
-                    .min_w_0()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(hsla(p.muted))
-                    .child(from),
+                    .id(ElementId::Name(format!("{id}-from-main").into()))
+                    .flex_shrink_0()
+                    .ml(px(2.0))
+                    .size(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(settings_icon(
+                        "modals/settings/device-desktop.svg",
+                        13.0,
+                        p.muted,
+                    )),
+                tr_text(marker.tooltip),
+                ManagedTooltipPlacement::Below,
+                6.0,
+                None,
+                false,
+                true,
             )
-    });
+            .into_any_element(),
+        );
+    }
     // CDXC:Settings 2026-12-08 DECISION: the user picked mockups that show a hint on the row itself
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
     // 2026-09-09 rule of no subtitle text.
@@ -596,7 +602,6 @@ fn setting_row_bound(
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
-        .children(from_primary)
         .children(hint);
     let text = match spec.icon {
         Some(icon) => h_flex()
@@ -820,7 +825,9 @@ pub(crate) fn settings_section_heading(
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                title.to_string(),
+                            )),
                     )
                 })
                 .children(description.map(|description| {
@@ -997,7 +1004,9 @@ pub(crate) fn static_note(
         return div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child(tr_text(value))
+            .child(crate::app::screenshot_mode::masked_string(
+                tr_text(value).to_string(),
+            ))
             .into_any_element();
     }
     // A boxed note on the page (an error, a service it can't reach) is a one-row card: the
@@ -1012,7 +1021,9 @@ pub(crate) fn static_note(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(tr_text(value))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(value).to_string(),
+        ))
         .into_any_element()
 }
 

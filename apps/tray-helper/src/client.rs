@@ -176,6 +176,8 @@ pub fn fetch(hello: &Hello) -> Snapshot {
         projects: projects(&status),
         computers,
         start_at_login: status.get("startServerAtLogin").and_then(Value::as_bool),
+        // An older gxserver sends none: off.
+        broadcast_mode: status.get("broadcastMode").and_then(Value::as_bool) == Some(true),
         update: status
             .get("update")
             .and_then(Value::as_str)

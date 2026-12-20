@@ -134,6 +134,9 @@ fn print_chats(chats: &[Value]) {
             text(chat, "title"),
             text(chat, "openedBy")
         );
+        if let Some(wait) = chat["taskWait"].as_str() {
+            println!("  {wait}");
+        }
     }
 }
 

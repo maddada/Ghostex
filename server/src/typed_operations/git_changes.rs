@@ -679,6 +679,15 @@ fn parse_status_paths(stdout: &str) -> (Vec<String>, Vec<String>) {
     (changed, untracked)
 }
 
+async fn invalidate_git_polling_for_paths(paths: Vec<String>) {
+    let _ = tokio::task::spawn_blocking(move || {
+        for path in paths {
+            crate::session_git_status::invalidate_git_caches_for_path(&path, false);
+        }
+    })
+    .await;
+}
+
 pub(crate) async fn changes_diff(
     params: &Map<String, Value>,
     context: &TypedOperationContext,
@@ -687,9 +696,18 @@ pub(crate) async fn changes_diff(
     // them (multi_repo/changes.rs); `singleRepo` is that per-repo read.
     let single_repo = params.get("singleRepo").and_then(Value::as_bool) == Some(true);
     if !single_repo {
-        if let Some(set) = crate::multi_repo::multi_repo_set(&context.cwd) {
+        // With the project's extra folders' repos (multi_repo/extras.rs).
+        let key = crate::multi_repo::extras::key_for_cwd(&context.projects, &context.cwd);
+        if let Some(set) = crate::multi_repo::multi_repo_set(&key) {
+            // Opening/refreshing the Changes view resets polling backoff across every repo in the
+            // resolved multi-repo set so sidebar stats stay in sync with what the user inspects.
+            let mut paths = Vec::with_capacity(set.repos.len() + 1);
+            paths.push(context.cwd.clone());
+            paths.extend(set.repos.iter().map(|repo| repo.path.clone()));
+            invalidate_git_polling_for_paths(paths).await;
             return crate::multi_repo::changes::multi_repo_diff(params, context, &set).await;
         }
+        invalidate_git_polling_for_paths(vec![context.cwd.clone()]).await;
     }
     let scope = ChangesScope::read(params)?;
     let ignore_whitespace = params.get("ignoreWhitespace").and_then(Value::as_bool) == Some(true);
@@ -939,7 +957,9 @@ pub(crate) async fn changes_revert(
     context: &TypedOperationContext,
 ) -> Result<Value, TypedOperationError> {
     if params.get("singleRepo").and_then(Value::as_bool) != Some(true) {
-        if let Some(set) = crate::multi_repo::multi_repo_set(&context.cwd) {
+        // With the project's extra folders' repos (multi_repo/extras.rs).
+        let key = crate::multi_repo::extras::key_for_cwd(&context.projects, &context.cwd);
+        if let Some(set) = crate::multi_repo::multi_repo_set(&key) {
             return crate::multi_repo::changes::multi_repo_revert(params, context, &set).await;
         }
     }
@@ -1002,6 +1022,7 @@ pub(crate) async fn changes_revert(
             TypedOperationError::dependency_unavailable(format!("Could not delete {path}: {error}"))
         })?;
         invalidate_changes_diff_cache(&context.cwd);
+        invalidate_git_polling_for_paths(vec![context.cwd.clone()]).await;
         return Ok(json!({ "action": "changesRevert", "exitCode": 0, "deleted": true }));
     }
     let file_patch = git(
@@ -1041,30 +1062,38 @@ pub(crate) async fn changes_revert(
     let command = ProcessCommand::new("git", apply, context.cwd.as_str())
         .with_env("GIT_TERMINAL_PROMPT", "0")
         .with_stdin(patch);
-    let output = run_process_command(&command, context).await?;
-    if output.exit_code != 0 {
-        return Err(TypedOperationError::bad_request(format!(
-            "Git could not revert this change: {}",
-            output.stderr.lines().next().unwrap_or("the file changed")
-        )));
-    }
-    // A staged copy of the change would still be committed; put the index back to HEAD for this
-    // file (the working tree keeps everything else).
-    if tracked {
-        let staged = git(
-            context,
-            args(&["diff", "--cached", "--quiet", "--", &path]),
-            false,
-        )
-        .await?
-        .exit_code
-            != 0;
-        if staged {
-            git(context, args(&["reset", "-q", "--", &path]), false).await?;
+    let output = run_process_command(&command, context).await;
+    let result: Result<Value, TypedOperationError> = async {
+        let output = output?;
+        if output.exit_code != 0 {
+            return Err(TypedOperationError::bad_request(format!(
+                "Git could not revert this change: {}",
+                output.stderr.lines().next().unwrap_or("the file changed")
+            )));
         }
+        // A staged copy of the change would still be committed; put the index back to HEAD for
+        // this file (the working tree keeps everything else).
+        if tracked {
+            let staged = git(
+                context,
+                args(&["diff", "--cached", "--quiet", "--", &path]),
+                false,
+            )
+            .await?
+            .exit_code
+                != 0;
+            if staged {
+                git(context, args(&["reset", "-q", "--", &path]), false).await?;
+            }
+        }
+        Ok(json!({ "action": "changesRevert", "exitCode": 0, "deleted": false }))
     }
+    .await;
+    // Always invalidate the Changes diff cache and polling backoff for the target checkout once
+    // `git apply -R` has been invoked, including error returns after a partial modification.
     invalidate_changes_diff_cache(&context.cwd);
-    Ok(json!({ "action": "changesRevert", "exitCode": 0, "deleted": false }))
+    invalidate_git_polling_for_paths(vec![context.cwd.clone()]).await;
+    result
 }
 
 #[cfg(test)]

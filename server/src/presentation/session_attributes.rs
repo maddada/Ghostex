@@ -143,7 +143,10 @@ pub(crate) fn presentation_activity(session: &Value, generated_at: &str) -> Stri
     let running = effective_lifecycle_state(session) == "running";
     // CDXC:Connectors 2026-10-16 DECISION:
     // User (Q7): while Ghostex's connector card waits in a session, the session turns "waiting on you" in the sidebar. The agent is inside the tool call (its title still spins), so the card, not the stored activity, decides it, and the session is working again as soon as the card is answered.
-    if running && crate::connectors::waiting_connector_card(session).is_some() {
+    if running
+        && (crate::connectors::waiting_connector_card(session).is_some()
+            || crate::media::waiting_media_card(session).is_some())
+    {
         return "attention".to_string();
     }
     // CDXC:SessionStatus 2026-09-28 DECISION:
@@ -203,6 +206,14 @@ pub(crate) fn working_only_in_background(session: &Value, generated_at: &str) ->
 /// `kind` tells a finished turn from one that waits on the user without parsing text. A turn-complete attention is `finished` only while nothing waits on the user: no unanswered async question or open question form, no approval, no stored chat prompt and no connector card. Everything else (a bell, a prompt, a Stop landing on a still-standing prompt) is `needsInput`. The questions count also on a sleeping or stopped session, whose `pendingQuestionCount` (the pink dot and Auto Sleep's input) stays 0, because a turn that left questions unanswered did not finish for the user. It is decided from the live session each time, so it is not the Notifications row's kind: a bell row stays `bell`, and answering the last question of a turn-complete attention turns it `finished`. `workingStartedAt` is the start of the working stint this attention ended, so a client can show how long the turn took; the status state machine copies it only when the attention is entered from working (`ended_stint_start` in server/src/session_status/model.rs), so an attention entered from idle, such as a bell or Stop after an acknowledgement, has none. The top-level `workingStartedAt` still means a stint that is working now.
 /// SEE-ALSO: `AttentionState` in packages/gx-protocol/src/presentation.rs, packages/shared/gxserver-protocol-presentation.ts, `insert_attention_notification_id` in server/src/presentation/payload_inserts.rs (adds `notificationId`).
 pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
+    attention_state_with_local_lookups(session, generated_at, true)
+}
+
+pub(crate) fn attention_state_with_local_lookups(
+    session: &Value,
+    generated_at: &str,
+    allow_local_lookups: bool,
+) -> Value {
     let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
     let raw_activity = session
         .get("runtimeSettings")
@@ -215,7 +226,8 @@ pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
     let mut output = Map::new();
     // A waiting connector card is its own attention: never acknowledged, one event (and one
     // sound) per card.
-    let card = crate::connectors::waiting_connector_card(session);
+    let card = crate::connectors::waiting_connector_card(session)
+        .or_else(|| crate::media::waiting_media_card(session));
     output.insert(
         "acknowledged".to_string(),
         Value::Bool(
@@ -254,9 +266,22 @@ pub(crate) fn attention_state(session: &Value, generated_at: &str) -> Value {
         .or_else(|| activity.get("lastChangedAt"))
         .and_then(Value::as_str)
         .filter(|event| !event.trim().is_empty());
-    if let Some(event) = finished_event.filter(|_| finished) {
-        if super::handover_asks::handover_needs_you(session, event) {
-            output.insert("handoverNeedsYou".to_string(), Value::Bool(true));
+    if allow_local_lookups {
+        if let Some(event) = finished_event.filter(|_| finished) {
+            if super::handover_asks::handover_needs_you(session, event) {
+                output.insert("handoverNeedsYou".to_string(), Value::Bool(true));
+            }
+        }
+        let is_turn_complete =
+            attention_source == Some(crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE);
+        if let Some(event) = finished_event.filter(|_| {
+            is_turn_complete
+                && card.is_none()
+                && !crate::session_approval::session_awaits_reported_approval(session, generated_at)
+        }) {
+            if let Some(preview) = super::handover_asks::reply_preview(session, event) {
+                output.insert("replyPreview".to_string(), Value::String(preview));
+            }
         }
     }
     // A connector card can put an idle session in attention; its stored start belongs to an
@@ -296,6 +321,7 @@ pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> boo
         > 0
         || crate::session_approval::session_awaits_reported_approval(session, generated_at)
         || crate::connectors::waiting_connector_card(session).is_some()
+        || crate::media::waiting_media_card(session).is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
 }
 

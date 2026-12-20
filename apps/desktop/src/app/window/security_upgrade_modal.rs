@@ -88,7 +88,8 @@ pub(crate) struct SecurityNoticeRow {
     /// "iPhone · used 2 hours ago", "Mac · connected today".
     pub(crate) detail: String,
     pub(crate) status: SecurityNoticeRowStatus,
-    /// A `Pending` phone's three words, and its approval request.
+    /// A `Pending` phone's 4-character PIN (or legacy words), and its approval request.
+    pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     pub(crate) approval_id: Option<String>,
 }
@@ -120,8 +121,9 @@ pub(crate) enum SecurityNoticeCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NoticeComputerPairing {
     Starting,
-    /// Waiting for the owner to approve on the other computer, with the words it shows.
+    /// Waiting for the owner to approve on the other computer, with the PIN/words it shows.
     Waiting {
+        pin: Option<String>,
         words: Vec<String>,
         computer: String,
     },
@@ -141,7 +143,7 @@ pub(crate) struct SecurityUpgradeModalState {
     pub(crate) code: SecurityNoticeCode,
     /// The live code as text, for Copy Easy Connect code (with its one-time secret).
     pub(crate) code_text: Option<String>,
-    /// Each Easy Connect computer's pairing in progress, by its Settings > Remote id.
+    /// Each Easy Connect computer's pairing in progress, by its Settings > Devices id.
     pub(crate) computer_pairing: Vec<(String, NoticeComputerPairing)>,
 }
 
@@ -203,7 +205,7 @@ pub(crate) enum SecurityUpgradeModalCommand {
         machine_id: String,
         code: String,
     },
-    /// Settings > Remote, to turn on Easy Connect when no code can be made.
+    /// Settings > Devices, to turn on Easy Connect when no code can be made.
     OpenRemoteSettings,
     /// A phone's page is open: make the live pairing code and keep it fresh.
     ShowCode,
@@ -387,7 +389,11 @@ impl GpuiSecurityUpgradeModalWindow {
             .text_size(px(size))
             .line_height(px(line))
             .text_color(hsla(color))
-            .child(text.into())
+            .child(crate::app::screenshot_mode::masked_string(Into::<
+                SharedString,
+            >::into(
+                text
+            )))
     }
 
     // ---- the list -------------------------------------------------------------------------------
@@ -533,7 +539,7 @@ impl GpuiSecurityUpgradeModalWindow {
 
     /*
     CDXC:Security 2026-11-09 DECISION:
-    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". An old pairing nobody can or needs to pair again (never used, an older pairing of the same phone, a phone that signs in over SSH now) is a `Leftover` row: not counted in Settings > Remote's line, and its row offers Forget, which asks "Forget …?" in the row (as Paired devices' Remove does) and then drops that old record from the notice only.
+    User (9 Nov): "please why do i see 9 devices here??? i don't have 9 devices connected even, there's something wrong". An old pairing nobody can or needs to pair again (never used, an older pairing of the same phone, a phone that signs in over SSH now) is a `Leftover` row: not counted in Settings > Devices's line, and its row offers Forget, which asks "Forget …?" in the row (as Paired devices' Remove does) and then drops that old record from the notice only.
     */
     fn render_forget(&self, row: &SecurityNoticeRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
@@ -699,13 +705,12 @@ impl GpuiSecurityUpgradeModalWindow {
             .text_center()
     }
 
-    fn words_block(&self, words: &[String]) -> gpui::Div {
-        self.text(22.0, 28.0, self.palette.foreground, words.join(" \u{b7} "))
-            .font_weight(FontWeight::BOLD)
-            .text_center()
+    /// The pairing PIN (or legacy words), dots while Broadcast mode is on as in `pairing_code_boxes`.
+    fn code_block(&self, pin: Option<&str>, words: &[String]) -> AnyElement {
+        pairing_code_boxes(&self.palette, pin, words, false)
     }
 
-    /// The words and Deny / Approve of a device waiting for the owner.
+    /// The PIN/words and Deny / Approve of a device waiting for the owner.
     fn render_approve(
         &self,
         row: &SecurityNoticeRow,
@@ -717,7 +722,7 @@ impl GpuiSecurityUpgradeModalWindow {
         let pending = row.pending_id.clone().unwrap_or_default();
         self.panel()
             .child(self.centered(ask))
-            .child(self.words_block(&row.words))
+            .child(self.code_block(row.pin.as_deref(), &row.words))
             .child(
                 h_flex()
                     .gap(px(8.0))
@@ -754,7 +759,6 @@ impl GpuiSecurityUpgradeModalWindow {
                         cx,
                     ))),
             )
-            .child(self.note("Approving asks for Touch ID."))
             .into_any_element()
     }
 
@@ -806,7 +810,7 @@ impl GpuiSecurityUpgradeModalWindow {
                     ))
                 })
                 .child(self.note(
-                    "No camera? Paste the copied code on the phone instead. The code works once, for 5 minutes, and only while this page is open.",
+                    "No camera? Paste the copied code on the phone instead. The code works once, for 3 minutes, and only while this page is open.",
                 ))
                 .into_any_element(),
             SecurityNoticeCode::Unavailable(reason) => panel
@@ -814,7 +818,7 @@ impl GpuiSecurityUpgradeModalWindow {
                 .child(small_button(
                     &p,
                     "security-upgrade-open-remote",
-                    "Open Remote settings",
+                    "Open Devices",
                     |this: &mut Self, window, cx| {
                         this.send(SecurityUpgradeModalCommand::OpenRemoteSettings, window, cx)
                     },
@@ -841,13 +845,22 @@ impl GpuiSecurityUpgradeModalWindow {
     ) -> AnyElement {
         let p = self.palette;
         match self.state.computer_pairing(&row.id) {
-            Some(NoticeComputerPairing::Waiting { words, computer }) => {
+            Some(NoticeComputerPairing::Waiting {
+                pin,
+                words,
+                computer,
+            }) => {
+                let code_label = if pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()) {
+                    "this PIN"
+                } else {
+                    "these words"
+                };
                 return self
                     .panel()
                     .child(self.centered(format!(
-                        "Approve this computer on {computer}, in Settings \u{203a} Remote \u{203a} Paired devices, if it shows these words:"
+                        "Approve this computer on {computer}, in Settings \u{203a} Devices \u{203a} Pairing & access, if it shows {code_label}:"
                     )))
-                    .child(self.words_block(words))
+                    .child(self.code_block(pin.as_deref(), words))
                     .child(self.note(format!("Waiting for approval on {computer}\u{2026}")))
                     .into_any_element();
             }
@@ -900,7 +913,7 @@ impl GpuiSecurityUpgradeModalWindow {
                     19.0,
                     p.foreground,
                     format!(
-                        "On {}, open Settings \u{203a} Remote \u{203a} Connect a Computer \u{203a} Copy the code.",
+                        "On {}, open Settings \u{203a} Devices \u{203a} Connect a Computer \u{203a} Copy the code.",
                         row.name
                     ),
                 )
@@ -950,7 +963,7 @@ impl GpuiSecurityUpgradeModalWindow {
                 17.0,
                 p.muted,
                 format!(
-                    "The code works once, for 5 minutes. This computer keeps signing in to {} with its SSH login.",
+                    "The code works once, for 3 minutes. This computer keeps signing in to {} with its SSH login.",
                     row.name
                 ),
             ))
@@ -972,32 +985,54 @@ impl GpuiSecurityUpgradeModalWindow {
                 "It connects with its own key from now on.",
                 cx,
             ),
-            NoticeDevice::EasyConnectPhone if pending => self.render_approve(
-                row,
-                format!(
-                    "The {} scanned the code. Approve it only if it shows these words:",
-                    row.name
-                ),
-                cx,
-            ),
+            NoticeDevice::EasyConnectPhone if pending => {
+                let code_label = if row
+                    .pin
+                    .as_deref()
+                    .is_some_and(|pin| !pin.trim().is_empty())
+                {
+                    "this PIN"
+                } else {
+                    "these words"
+                };
+                self.render_approve(
+                    row,
+                    format!(
+                        "The {} scanned the code. Approve it only if it shows {code_label}:",
+                        row.name
+                    ),
+                    cx,
+                )
+            }
             NoticeDevice::EasyConnectPhone => self.render_phone_code(row, cx),
             NoticeDevice::SshPhone if paired => self.render_paired(
                 format!("{} is paired", row.name),
                 "Its answers, Stop and typing go through without asking.",
                 cx,
             ),
-            NoticeDevice::SshPhone if pending => self.render_approve(
-                row,
-                format!(
-                    "The {} asked to pair. Approve it only if it shows these words:",
-                    row.name
-                ),
-                cx,
-            ),
+            NoticeDevice::SshPhone if pending => {
+                let code_label = if row
+                    .pin
+                    .as_deref()
+                    .is_some_and(|pin| !pin.trim().is_empty())
+                {
+                    "this PIN"
+                } else {
+                    "these words"
+                };
+                self.render_approve(
+                    row,
+                    format!(
+                        "The {} asked to pair. Approve it only if it shows {code_label}:",
+                        row.name
+                    ),
+                    cx,
+                )
+            }
             NoticeDevice::SshPhone => self
                 .panel()
                 .child(self.centered(
-                    "Open Ghostex on the phone. It asks to pair with this computer and shows three words.",
+                    "Open Ghostex on the phone. It asks to pair with this computer and shows a 4-character PIN.",
                 ))
                 .child(self.note("Waiting for the phone\u{2026}"))
                 .child(self.note(

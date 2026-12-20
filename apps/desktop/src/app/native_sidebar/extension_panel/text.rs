@@ -165,7 +165,9 @@ fn render_span(
                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                 .text_size(px(11.5 * scale))
         })
-        .child(span.text.clone());
+        .child(crate::app::screenshot_mode::masked_string(
+            span.text.clone(),
+        ));
     match &span.link {
         Some(url) => {
             let url = url.clone();

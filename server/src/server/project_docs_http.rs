@@ -95,7 +95,7 @@ pub(super) async fn handle(
     let task_request_id = request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        handle_domain_http(
+        handle_domain_http_blocking(
             &task_state,
             task_path,
             task_request_id,

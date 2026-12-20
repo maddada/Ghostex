@@ -1,15 +1,130 @@
-/// Caps glibc's malloc arenas before any thread starts.
+/// Rust global allocator: mimalloc on Linux (glibc), system allocator elsewhere.
 ///
-/// CDXC:Memory 2026-12-08 WHY: glibc gives each thread that meets a busy arena a new 64 MiB one, up
-/// to eight per core, and freed memory mostly stays in the arena it came from. With ~110 Tokio
-/// worker and blocking threads the user's gxserver sat at 3.9 GB RSS an hour after starting, 2.6 GB
-/// of it in 42 full 64 MiB arenas. Under the same Live page load (48 clients, release build, test
-/// server) four arenas held 300 MB instead of 500 to 540 MB at no measurable cost in speed. mimalloc
-/// as the Rust allocator was tried and held 509 MB, no better than glibc's default, so it was
-/// dropped. `MALLOC_ARENA_MAX` in the environment still wins, for tuning without a rebuild.
+/// CDXC:Memory 2026-12-16 WHY: Even with `M_ARENA_MAX = 4` (2026-12-08), glibc's ptmalloc2 lets
+/// each non-main arena grow multiple 64 MiB sub-heaps under burst load and never returns freed
+/// interior pages to the OS (`MADV_DONTNEED`), leaving a long-lived 32-core Linux gxserver at
+/// ~1 GiB RSS across 10+ 64 MiB anonymous mappings. Using `mimalloc` (without `override`, with
+/// `no_thp`) for Rust allocations on Linux GNU lets unused pages purge back to the OS while C
+/// libraries (bundled `libsqlite3`, `rquickjs`) stay on glibc malloc, capped separately by
+/// `cap_malloc_arenas()`.
+///
+/// CDXC:Memory 2026-12-17 WHY: macOS stays on system `libmalloc`: live Mac16 (`aarch64-apple-darwin`)
+/// `vmmap` + `footprint` on rebuild-787 (`202c5e0dac`) proved mimalloc v3 regressed `phys_footprint`
+/// from 320 MB to 805-817 MB (+485 MB / +152%) and RSS from 739 MB to 1,145-1,158 MB (+406 MB /
+/// +55%), because mimalloc's coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB
+/// dirty across 47 active `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page
+/// reclamation (vs. 220 MB dirty / 325 MB reclaimable on system `libmalloc`). macOS, Linux musl
+/// (static remote builds), and Windows all stay on `System`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod allocator_tuning {
+    use std::cell::Cell;
+    use std::ffi::{c_int, c_long};
+    use std::time::{Duration, Instant};
+
+    // Option ordinals from mimalloc v3 (`libmimalloc-sys` 0.1.49 `v3/include/mimalloc.h`).
+    // Guarded by `mi_version() / 10_000 == 3` (`MI_MALLOC_VERSION` encodes major * 10_000 +
+    // minor * 100 + patch, e.g. 30302) so a future major mimalloc bump cannot mis-index them.
+    const MI_OPTION_PURGE_DELAY: c_int = 15;
+    const MI_OPTION_PAGE_RECLAIM_ON_FREE: c_int = 35;
+    const MI_OPTION_PAGE_FULL_RETAIN: c_int = 36;
+
+    extern "C" {
+        fn mi_version() -> c_int;
+        fn mi_option_set_default(option: c_int, value: c_long);
+        fn mi_collect(force: bool);
+    }
+
+    thread_local! {
+        static LAST_COLLECT: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    /// Configures mimalloc v3 defaults before worker threads start while still letting explicit
+    /// `MIMALLOC_*` environment variables win (`mi_option_set_default` leaves initialized options
+    /// untouched).
+    ///
+    /// CDXC:Memory 2026-12-16 WHY: mimalloc v3 defaults (`purge_delay = 1000 ms`,
+    /// `page_full_retain = 2`, `page_reclaim_on_free = 0`) held 2.5x more RSS than glibc under a
+    /// 64-client gxserver burst because 30+ Tokio worker/blocking threads each retained full
+    /// per-thread pages and cross-thread freed blocks. Matching mimalloc v2's 10 ms purge delay,
+    /// disabling empty-page hoarding per thread, and enabling cross-thread page reclaim on free —
+    /// paired with throttled `mi_collect(true)` when Tokio workers park — lets freed memory return
+    /// to the OS (`MADV_DONTNEED` on Linux) while improving tail latency.
+    pub(super) fn configure_mimalloc() {
+        // SAFETY: `mi_version` and `mi_option_set_default` are thread-safe C entry points called
+        // once at process startup before worker threads exist.
+        unsafe {
+            if mi_version() / 10_000 == 3 {
+                mi_option_set_default(MI_OPTION_PURGE_DELAY, 10);
+                mi_option_set_default(MI_OPTION_PAGE_RECLAIM_ON_FREE, 1);
+                mi_option_set_default(MI_OPTION_PAGE_FULL_RETAIN, 0);
+            }
+        }
+    }
+
+    fn maybe_trim_glibc_heap(now: Instant) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::OnceLock;
+
+        const GLIBC_TRIM_INTERVAL_SECS: u64 = 30;
+        static START: OnceLock<Instant> = OnceLock::new();
+        static LAST_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
+
+        let elapsed_secs = now
+            .saturating_duration_since(*START.get_or_init(|| now))
+            .as_secs();
+        let last = LAST_TRIM_SECS.load(Ordering::Relaxed);
+        if elapsed_secs.saturating_sub(last) >= GLIBC_TRIM_INTERVAL_SECS
+            && LAST_TRIM_SECS
+                .compare_exchange(last, elapsed_secs, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            // SAFETY: `malloc_trim(0)` is thread-safe in glibc and releases unused pages from C
+            // library allocations (bundled `libsqlite3`, `rquickjs`) back to the OS.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
+    }
+
+    /// Reclaims cross-thread freed blocks and purges unused mimalloc pages when a Tokio worker
+    /// thread parks, throttled per thread so burst throughput stays uncontended.
+    pub(super) fn collect_on_thread_park() {
+        const COLLECT_INTERVAL: Duration = Duration::from_secs(3);
+        let now = Instant::now();
+        let should_collect = LAST_COLLECT.with(|last| match last.get() {
+            Some(prev) if now.saturating_duration_since(prev) < COLLECT_INTERVAL => false,
+            _ => {
+                last.set(Some(now));
+                true
+            }
+        });
+        if should_collect {
+            // SAFETY: `mi_collect` operates on the current thread's mimalloc heap.
+            unsafe {
+                mi_collect(true);
+            }
+            maybe_trim_glibc_heap(now);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+mod allocator_tuning {
+    pub(super) fn configure_mimalloc() {}
+    pub(super) fn collect_on_thread_park() {}
+}
+
+/// Caps glibc's malloc arenas before any thread starts so C libraries (bundled `libsqlite3`,
+/// `rquickjs`) do not spawn 64 MiB per-thread arenas while Rust allocations use mimalloc.
+///
+/// `MALLOC_ARENA_MAX` in the environment still wins, for tuning without a rebuild.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn cap_malloc_arenas() {
-    const GXSERVER_MALLOC_ARENAS: libc::c_int = 4;
+    const GXSERVER_MALLOC_ARENAS: libc::c_int = 2;
     if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
         // SAFETY: mallopt only changes glibc's allocator settings; called once, before other threads exist.
         unsafe {
@@ -21,8 +136,22 @@ fn cap_malloc_arenas() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn cap_malloc_arenas() {}
 
+/// Parses an optional positive integer environment override, clamping to `[min, max]`.
+fn env_usize_clamped(name: &str, min: usize, max: usize) -> Option<usize> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.clamp(min, max))
+}
+
 fn main() {
     cap_malloc_arenas();
+    allocator_tuning::configure_mimalloc();
+    // A worker's `codex`, whose arguments are Codex's own (codex_workers/exec.rs).
+    if let Some(code) = gxserver::codex_workers::run_if_requested() {
+        std::process::exit(code);
+    }
     // Before the CLI check: the `ghostex` link and gxserver are one program, and the child must
     // start with nothing else running (server/src/ghostex_apps/icon.rs).
     if std::env::args_os().nth(1).as_deref()
@@ -52,10 +181,37 @@ fn main() {
     // Before the runtime starts any thread: PATH is process-wide state.
     gxserver::prepare_process_environment();
     raise_open_file_limit();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("start the gxserver runtime");
+    let is_daemon = matches!(
+        args.first().map(String::as_str),
+        None | Some("--foreground")
+    );
+    let runtime = if is_daemon {
+        let workers = env_usize_clamped("GXSERVER_TOKIO_WORKERS", 2, 64).unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(4)
+                .clamp(4, 12)
+        });
+        let max_blocking_threads =
+            env_usize_clamped("GXSERVER_TOKIO_MAX_BLOCKING_THREADS", 16, 512).unwrap_or(72);
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            // Long-lived PTY I/O lives on dedicated threads (`terminal_ws.rs`), so this pool only
+            // serves bounded blocking tasks (`http_dispatch::MAX_BLOCKED_SECTIONS = 64` plus
+            // headroom for git/zmx/fs `spawn_blocking` calls); idle threads reap quickly after bursts.
+            .max_blocking_threads(max_blocking_threads)
+            .thread_keep_alive(std::time::Duration::from_secs(10))
+            .on_thread_park(allocator_tuning::collect_on_thread_park)
+            .enable_all()
+            .build()
+            .expect("start the gxserver runtime")
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(4)
+            .enable_all()
+            .build()
+            .expect("start the gxserver command runtime")
+    };
     runtime.block_on(async {
         if let Err(error) = gxserver::cli::run(args).await {
             // With its causes ("read gxserver config: Permission denied"): the desktop app quotes this line when gxserver stops right after starting.

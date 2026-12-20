@@ -399,7 +399,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeSettingsSyncComputer"
         | "/api/restoreSettingsSyncComputer"
         | "/api/deleteSyncedProjectGroup"
-        | "/api/setSettingsSyncPrimary" => remote_allowed(path),
+        | "/api/setSettingsSyncPrimary"
+        | "/api/answerSettingsSyncOffer"
+        | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
         // Settings > Agents' Title Generation Agent picker, which only projects the model picker
@@ -412,6 +414,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
+        // CDXC:GhostexDocs 2026-12-18 WHY: the public docs' page list, search and text (docs_site/mod.rs); a desktop or phone connected to this computer reads them like the desktop does.
+        crate::docs_site::DOCS_ENDPOINT => remote_allowed(path),
         // CDXC:RemoteScreen 2026-11-26 WHY: a viewer reaches this computer's screen through its own tunnel to the local listener (the desktop's SSH or Easy Connect link, the phone's); another computer's agents on the way-back listener never start one.
         p if crate::remote_screen::REMOTE_SCREEN_ENDPOINTS.contains(&p) => full_local(path),
         // Ghostex Collab: the owner's shares (the phone stops and approves them too), and the
@@ -446,6 +450,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/control/stop" | "/api/control/stopAll" => remote_blocked(path),
         // CDXC:Projects 2026-11-19 WHY: moving a project's folder renames a folder on disk, so only this computer's own CLI may ask for it until the move has been proven (docs/2026-11-19/project-move-folder/PLAN.md, risk 14); it is not on the peer allowlist either.
         "/api/moveProjectFolder" => remote_blocked(path),
+        // CDXC:Projects 2026-12-15 WHY: adding an extra folder names a new folder every agent of the project may then read and write, so only this computer's own app and CLI may ask for it (the phone and other computers have no folder picker for it either).
+        "/api/addProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
         // The "How Ghostex works" Live page this computer's app opens after onboarding
@@ -646,7 +652,15 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/linkCoordinatorThread"
         | "/api/unlinkCoordinatorThread"
         | "/api/setCoordinatorThreadResolved"
+        | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | "/api/renameRemoteSession"
+        // Stable role addresses, resumable verified handoffs, and safe archive/cleanup previews
+        // (GitHub #1604).
+        | "/api/roleAddresses"
+        | "/api/roleHandoff"
+        | "/api/cleanup"
+        | "/api/cleanupGrants"
         // A thread's card and wait, for its coordinator on another computer (coordinators/
         // remote_relay.rs): ids, bounded card text and the saved accounts' names.
         | "/api/readRemoteThreadWait"
@@ -688,6 +702,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Its Thread models pickers (server/coordinator_work_menu.rs): a kind, the picker's view
         // and a pick, which it saves as `setCoordinatorSettings` does.
         | "/api/coordinatorWorkMenu"
+        // Copy from <main> (coordinators/copy_from.rs): an op, and the other computer's
+        // copyable setup and Playbook switches (picks, a percentage and five settings values).
+        | "/api/copyCoordinatorSettings"
+        // Settings > Permissions with this computer picked on another (server/machine_settings.rs):
+        // an op and a patch of the Permissions keys, checked as every API settings write is.
+        | "/api/machineSettings"
         | "/api/tellCoordinatorReread"
         | "/api/resolveCoordinatorThread"
         // CDXC:SessionChat 2026-10-14 WHY: `ghostex agents send` hands gxserver a message it left waiting so the sender's chat card can say when it arrived (agent_message_deliveries.rs); like `linkCoordinatorThread` it carries project/session ids, a send id and the message text.
@@ -851,6 +871,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeProject"
         // Like updateProject: a sidebar showing another computer's projects renames one there, and `ghostex rename-project --computer` relays it. Display name only; the caller names a project, never a folder.
         | "/api/renameProject"
+        // A project's extra folders from a sidebar or phone showing that computer: take one out or
+        // make one the main folder. Both only reorder the project's own list; adding a folder
+        // names a new path for agents, so it stays with the computer's own clients.
+        | "/api/removeProjectFolder"
+        | "/api/setProjectMainFolder"
         | "/api/deleteWorktreeProject"
         /*
         CDXC:Worktrees 2026-08-09-18:40:
@@ -1095,7 +1120,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         }
         /*
         CDXC:VoiceMode 2026-10-20 WHY:
-        The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works), only this computer's clients may set one. Forgetting the remembered conversation is allowed from the phone, which shows it too.
+        The voice agent's keys are secrets kept on this computer: any client may ask which providers have one (the phone shows whether voice works). Forgetting the remembered conversation is allowed from the phone, which shows it too.
+        CDXC:VoiceMode 2026-12-17 DECISION: GitHub #1740: a computer that runs gxserver only has no Settings of its own, so its key (or "Use my ChatGPT sign-in") is given from the phone's Settings › Voice or from another computer's Settings › Voice Agent with it picked. `/api/setVoiceAgentKey` stays off the remote listener and the connected-computer list: the phone and the desktop's tunnel reach it on the local listener; the key is sent once, checked with the provider there and sealed on that computer, never sent back.
         */
         "/api/readVoiceAgent" | "/api/forgetVoiceAgentMemory" | "/api/setVoiceAgentSettings" => {
             remote_allowed(path)
@@ -1109,6 +1135,19 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
+        // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
+        "/api/dismissComputerLoad" => remote_allowed(path),
+        // Canonical per-session, build, app and `/tmp` memory snapshot and safe one-click relief
+        // actions (resources/mod.rs), shared across desktop, web, CLI, remote computers and phone.
+        "/api/readResources" | "/api/resourcesAction" => remote_allowed(path),
+        // The Storage page (storage_extension/http.rs), for any of the user's devices and through
+        // another computer's relay: removals from anyone but your own devices need the owner's
+        // signed approval, which the handler asks for.
+        ghostex_gx_protocol::storage_component::STORAGE_STATE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_SCAN_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_GHOSTEX_SPACE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_REMOVE_ENDPOINT
+        | ghostex_gx_protocol::storage_component::STORAGE_CLEAN_UP_ENDPOINT => remote_allowed(path),
         // The sign-ins choice and the Read chats from outside Ghostex switch, which the phone's
         // Accounts screen shows per computer (agent_data_access.rs); it changes them with
         // `updateSettingsPatch`.
@@ -1121,6 +1160,23 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // Media Gen (server/src/media/): image, image-edit, and video generation across OpenRouter,
+        // Google AI Studio, fal.ai, and official Antigravity/Codex subscription workers. Keys and
+        // gallery live on the main computer (`/api/mediaRemote` for peer gxserver-to-gxserver calls).
+        crate::media::READ_MEDIA_GEN_ENDPOINT
+        | crate::media::SET_MEDIA_GEN_CONFIG_ENDPOINT
+        | crate::media::SET_MEDIA_MAIN_COMPUTER_ENDPOINT
+        | crate::media::LIST_MEDIA_MODELS_ENDPOINT
+        | crate::media::GENERATE_MEDIA_ENDPOINT
+        | crate::media::LIST_MEDIA_HISTORY_ENDPOINT
+        | crate::media::DELETE_MEDIA_ITEM_ENDPOINT
+        | crate::media::READ_MEDIA_FILE_ENDPOINT
+        | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
+        // Freefall (freefall/): this computer's own clients only, since it acts on this computer's
+        // screen; install, start and keys are the user's alone (server/security_gates.rs).
+        "/api/readFreefall" | "/api/installFreefall" | "/api/startFreefall" | "/api/stopFreefall"
+        | "/api/setFreefallKey" => full_local(path),
         // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
         // the label keeps nobody out, so acp/command_check.rs checks the caller.
         crate::acp::command_check::CHECK_ENDPOINT => full_local(path),
@@ -1140,6 +1196,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/fireAutomationEvent" => full_local(path),
         // `ghostex clear-command` (server/session_clear_http.rs): this computer only.
         "/api/clearSessionConversation" => full_local(path),
+        // `ghostex compact-command`, the same route (server/session_clear_http.rs).
+        "/api/compactSessionConversation" => full_local(path),
         // The user's numbered messages, read by the `ghostex message` an agent runs on this
         // computer (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => full_local(path),
@@ -1159,6 +1217,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // nobody out (every request reaches the router as a local one), so machine_extensions.rs
         // checks the caller (CDXC:Extensions 2026-11-21 and 2026-12-03 there).
         crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT => remote_allowed(path),
+        // `ghostex accounts hub setup`: like machineExtensions above, reachable through a
+        // connected computer's relay; accounts/hub/setup/ checks the caller.
+        crate::accounts::hub::setup::ENDPOINT => remote_allowed(path),
+        // Turn on on a computer's card in Remote, and `ghostex screen enable --computer` through
+        // that computer's relay: like machineExtensions, remote_screen/switch.rs checks the caller
+        // (CDXC:RemoteScreen 2026-12-14 there).
+        crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so
@@ -1207,6 +1272,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/disconnectComposioApp"
         | "/api/listComposioTools"
         | "/api/callComposioTool"
+        | "/api/requestExecutorSetup"
         | "/api/executorSetup"
         | "/api/installExecutorCli"
         | "/api/signInExecutorCli"
@@ -1230,7 +1296,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshConnectorServer"
         // The Claude logins helper (connectors/claude_logins/): runs this computer's Claude logins.
         | "/api/checkClaudeLoginConnectors"
-        | "/api/addServerToClaudeLogin" => full_local(path),
+        | "/api/addServerToClaudeLogin"
+        // Ghostex's own tools (crate::ghostex_tools): a chat's agent runs on this computer.
+        | "/api/callGhostexTool"
+        | "/api/cancelGhostexToolCall"
+        | "/api/ghostexToolRules" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
         /*
@@ -1398,7 +1468,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/cancelComputerPairing"
         // CDXC:RemotePairing 2026-11-14 WHY: Connect both ways (remote_access/connect_back.rs): this computer signs its ask with its pairing key, and the computer it connected to takes the ask from its desktop's connection; the ask is checked against that computer's paired computers, so the token alone can't start one.
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
+        | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         /*
         CDXC:RemotePairing 2026-11-06 WHY:
         A paired phone asks for this computer's Easy Connect addresses with its device token, through the tunnel, which lands on the local listener; the addresses dial this computer, so like the tailcat status they never reach the remote listener.
@@ -1430,6 +1502,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         crate::feedback::FEEDBACK_COMMENT_ENDPOINT => full_local(path),
         // CDXC:Feedback 2026-11-21 WHY: `ghostex feedback brief` writes a report folder on this computer for an agent here (Ask Ghostex AI) to file an issue from; like the feedback calls above, only this computer's own clients reach it.
         crate::feedback::FEEDBACK_BRIEF_ENDPOINT => full_local(path),
+        // CDXC:Feedback 2026-12-16 WHY: the agent list Start Agent offers; it reaches only the clients that may start the feedback agent.
+        crate::feedback::FEEDBACK_AGENT_OPTIONS_ENDPOINT => full_local(path),
         // CDXC:Chief 2026-11-08 WHY: another computer's Chief finds this computer's Chief through `status` (`ghostex chief send --computer`), and the desktop reaches a connected computer's Chief through its tunnel. Creating or moving Chief stays with this computer's own app, phone and terminal: the handler refuses peers and sessions (chief/endpoint.rs `may_change_chief`).
         crate::chief::CHIEF_ENDPOINT => remote_allowed(path),
         // CDXC:GBots 2026-11-09 WHY: a GBot's chat on a connected computer reads its brief and keeps its memory on the GBot's home computer; that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, for a session it started there as that GBot's chat (gbots/computer/home.rs).
@@ -1439,6 +1513,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         `ghostex show` publishes a page an agent on this computer wrote, so only the loopback listener accepts it; the remote listener must not let another machine store pages that this gxserver then serves.
         */
         "/api/publishVisualPage" => full_local(path),
+        // CDXC:AgentSandbox 2026-12-18 WHY: a page check starts a browser on this computer (visual_page_check/request.rs), so like publishing it only the loopback listener takes it.
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT => full_local(path),
         // CDXC:GhostexApps 2026-11-25 WHY: like `ghostex show`, apps are published, opened and allowed powers only on this computer's own loopback listener, never by another machine through the remote one.
         crate::ghostex_apps::PUBLISH_GHOSTEX_APP_ENDPOINT
         | crate::ghostex_apps::LIST_GHOSTEX_APPS_ENDPOINT

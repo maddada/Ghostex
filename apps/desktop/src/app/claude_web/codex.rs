@@ -8,12 +8,10 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
+use gpui::Action;
 use gpui::prelude::FluentBuilder;
-use gpui::{Action, SharedString};
 use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 use serde_json::{Value, json};
 
 use super::place::WebPlace;
@@ -48,6 +46,8 @@ pub(crate) struct CodexWebAccount {
     pub(crate) name: String,
     /// Lowercased; empty when the account's login did not report one.
     pub(crate) email: String,
+    /// The account's slot in Settings > Accounts (`selector`), its name in Broadcast mode.
+    pub(crate) slot: String,
 }
 
 struct CodexAccountList {
@@ -130,6 +130,11 @@ fn parse_codex_accounts(state: &Value) -> CodexAccountList {
                 id: account["id"].as_str()?.to_string(),
                 name,
                 email,
+                slot: match &account["selector"] {
+                    Value::String(slot) => slot.clone(),
+                    Value::Number(slot) => slot.to_string(),
+                    _ => String::new(),
+                },
             })
         })
         .collect();
@@ -168,6 +173,7 @@ fn choose_account(picked: Option<String>, list: Option<&CodexAccountList>) -> Ac
                 id,
                 name: String::new(),
                 email: String::new(),
+                slot: String::new(),
             }),
             None => AccountChoice::Waiting,
         };
@@ -346,7 +352,6 @@ impl GhostexGpuiApp {
     /// The bar above the Codex Web page: the account picker on the left (logo, name, email) and
     /// Reload on the right.
     pub(crate) fn render_codex_web_account_bar(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
-        let mode = WebPlace::Codex.mode();
         let muted: Hsla = chrome_color(0xb7b7b7, 0x525252).into();
         let choice = account_choice();
         let waiting = choice == AccountChoice::Waiting;
@@ -359,7 +364,10 @@ impl GhostexGpuiApp {
             AccountChoice::Account(account) => {
                 // A pick made before the list loaded has no name yet.
                 let account = known_account(&account.id).unwrap_or(account);
-                let email = if account.email.is_empty() || account.email == account.name {
+                let email = if account.email.is_empty()
+                    || account.email == account.name
+                    || crate::app::screenshot_mode::screenshot_mode_on()
+                {
                     String::new()
                 } else {
                     account_display_text(&account.email)
@@ -367,7 +375,7 @@ impl GhostexGpuiApp {
                 let name = if account.name.is_empty() {
                     "Loading account…".to_string()
                 } else {
-                    account_display_text(&account.name)
+                    super::accounts::shown_account_name(&account.name, &account.slot)
                 };
                 (name, email)
             }
@@ -430,58 +438,21 @@ impl GhostexGpuiApp {
                     }
                 }),
             );
-        let reload = div()
-            .id("ghostex-gpui-codex-web-reload")
-            .role(gpui::Role::Button)
-            .aria_label("Reload")
-            .flex()
-            .flex_shrink_0()
-            .h(px(TITLEBAR_CONTROL_HEIGHT))
-            .w(px(30.0))
-            .items_center()
-            .justify_center()
-            .rounded(px(TITLEBAR_BUTTON_RADIUS))
-            .cursor_default()
-            .hover(|this| this.bg(titlebar_button_hover_color()))
-            .child(titlebar_svg_icon(
-                BROWSER_ICON_RELOAD,
-                14.0,
-                titlebar_icon_color(),
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.reload_titlebar_view(mode, window, cx);
-                }),
-            )
-            .managed_discrete_tooltip_with_placement(
-                ManagedTooltipPlacement::Auto,
-                Duration::from_millis(300),
-                |window, cx| titlebar_tooltip(ghostex_i18n::tr("Reload"), window, cx),
-            );
-        h_flex()
-            .id(SharedString::from("ghostex-gpui-codex-web-account-bar"))
-            .flex_shrink_0()
-            .h(px(BROWSER_TOOLBAR_HEIGHT))
-            .w_full()
-            .items_center()
-            .pl(px(BROWSER_TOOLBAR_LEADING_PADDING))
-            .pr(px(WORKAREA_HEADER_EDGE_PADDING + WORKAREA_HEADER_PINNED_GAP))
-            .gap(px(6.0))
-            .bg(browser_toolbar_background())
-            .border_b_1()
-            .border_color(chrome_color(0x252525, 0xd4d4d4))
-            .child(picker)
-            .child(div().flex_1())
-            .child(reload)
-            .into_any_element()
+        self.render_web_toolbar(
+            WebPlace::Codex,
+            "ghostex-gpui-codex-web-account-bar",
+            "ghostex-gpui-codex-web-reload",
+            picker.into_any_element(),
+            cx,
+        )
     }
 }
 
 /// "Name · email" in the menu, masked when Settings hides account emails.
 fn account_menu_label(account: &CodexWebAccount) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return super::accounts::shown_account_name(&account.name, &account.slot);
+    }
     if account.email.is_empty() || account.email == account.name {
         account_display_text(&account.name)
     } else {

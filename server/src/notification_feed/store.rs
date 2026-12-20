@@ -46,6 +46,23 @@ pub(crate) const SECURITY_NOTIFICATION_SESSION_PREFIX: &str = "security:";
 /// The `projectId` security rows are stored under.
 pub(crate) const SECURITY_NOTIFICATION_PROJECT_ID: &str = "security";
 
+/// CDXC:Storage 2026-12-16 WHY:
+/// The Storage notices (a computer low on space, what a cleanup freed) belong to no session. Their `sessionId` starts with the account prefix so the phones already installed treat them as rows with no session behind them: the Notifications list shows them, a tap only marks them read, and the low-space push (`ghostex://storage`, a link they ignore) shows as sent, with no phone update. They carry no `accountId`, so an older desktop opens no account, and `openView: "storage"` tells a newer one to open Storage. The low-space row is `custom`; the "Freed 12 GB" row is written read with no push and as [`NOTIFICATION_FEED_KIND_STORAGE`], a kind phones skip by design (user Q6: the phone shows only the low-space notice).
+pub(crate) const STORAGE_NOTIFICATION_SESSION_PREFIX: &str = "account:storage:";
+/// What a Storage cleanup freed: the desktop's bell only.
+pub(crate) const NOTIFICATION_FEED_KIND_STORAGE: &str = "storage";
+/// The `projectId` Storage rows are stored under.
+pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
+/// This computer running low on disk or memory (server/src/computer_load/notice.rs): one row per
+/// episode under `COMPUTER_LOAD_NOTIFICATION_SESSION_ID`, which names no session, so the orphan
+/// sweep keeps it; it carries `computerLoad: true`, and a click starts a No project session with
+/// the fix message (`/api/readComputerLoad`'s `fixDraft`) typed but not sent.
+pub(crate) const NOTIFICATION_FEED_KIND_COMPUTER_LOAD: &str = "computerLoad";
+pub(crate) const COMPUTER_NOTIFICATION_SESSION_PREFIX: &str = "computer:";
+pub(crate) const COMPUTER_LOAD_NOTIFICATION_SESSION_ID: &str = "computer:load";
+/// The `projectId` computer rows are stored under.
+pub(crate) const COMPUTER_NOTIFICATION_PROJECT_ID: &str = "computer";
+
 pub(crate) fn account_notification_session_id(account_id: &str) -> String {
     format!("{ACCOUNT_NOTIFICATION_SESSION_PREFIX}{account_id}")
 }
@@ -227,11 +244,44 @@ fn prune_notification_feed(db: &Connection) -> DomainResult<()> {
 /// Rows whose session was deleted have nothing to open; drop them before listing.
 fn drop_orphaned_notification_feed_rows(db: &Connection) -> DomainResult<()> {
     db.execute(
-        "DELETE FROM notification_feed WHERE sessionId NOT IN (SELECT sessionId FROM sessions) AND substr(sessionId, 1, length(?1)) <> ?1 AND substr(sessionId, 1, length(?2)) <> ?2 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
-        params![ACCOUNT_NOTIFICATION_SESSION_PREFIX, SECURITY_NOTIFICATION_SESSION_PREFIX],
+        "DELETE FROM notification_feed WHERE sessionId NOT IN (SELECT sessionId FROM sessions) AND substr(sessionId, 1, length(?1)) <> ?1 AND substr(sessionId, 1, length(?2)) <> ?2 AND substr(sessionId, 1, length(?3)) <> ?3 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
+        params![
+            ACCOUNT_NOTIFICATION_SESSION_PREFIX,
+            SECURITY_NOTIFICATION_SESSION_PREFIX,
+            COMPUTER_NOTIFICATION_SESSION_PREFIX
+        ],
     )
     .map_err(sql_error)?;
     Ok(())
+}
+
+/// Deletes the unread computer-load row once nothing is low any more, so it does not linger.
+pub(crate) fn delete_unread_computer_load_rows(db: &Connection) -> DomainResult<usize> {
+    db.execute(
+        "DELETE FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL",
+        params![COMPUTER_LOAD_NOTIFICATION_SESSION_ID],
+    )
+    .map_err(sql_error)
+}
+
+/// Marks the unread computer-load row read, when the user dismisses the warning.
+pub(crate) fn mark_unread_computer_load_rows_read(db: &Connection) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?2 WHERE sessionId = ?1 AND readAt IS NULL",
+        params![COMPUTER_LOAD_NOTIFICATION_SESSION_ID, now_iso()],
+    )
+    .map_err(sql_error)
+}
+
+/// The `sessionId` of one row, if it exists.
+pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult<Option<String>> {
+    db.query_row(
+        "SELECT sessionId FROM notification_feed WHERE id = ?1",
+        params![id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql_error)
 }
 
 /// Mark the session's unread rows read. Automatic activity transitions preserve deferred rows; explicit acknowledgement includes them.
@@ -335,7 +385,7 @@ pub(crate) fn unread_notification_session_ids(
 ) -> DomainResult<Vec<String>> {
     let mut statement = db
         .prepare(
-            "SELECT DISTINCT sessionId FROM notification_feed WHERE readAt IS NULL AND (?1 IS NULL OR id = ?1) AND substr(sessionId, 1, length(?2)) <> ?2 AND substr(sessionId, 1, length(?3)) <> ?3",
+            "SELECT DISTINCT sessionId FROM notification_feed WHERE readAt IS NULL AND (?1 IS NULL OR id = ?1) AND substr(sessionId, 1, length(?2)) <> ?2 AND substr(sessionId, 1, length(?3)) <> ?3 AND substr(sessionId, 1, length(?4)) <> ?4",
         )
         .map_err(sql_error)?;
     let rows = statement
@@ -343,7 +393,8 @@ pub(crate) fn unread_notification_session_ids(
             params![
                 id,
                 ACCOUNT_NOTIFICATION_SESSION_PREFIX,
-                SECURITY_NOTIFICATION_SESSION_PREFIX
+                SECURITY_NOTIFICATION_SESSION_PREFIX,
+                COMPUTER_NOTIFICATION_SESSION_PREFIX
             ],
             |row| row.get::<_, String>(0),
         )
@@ -555,7 +606,12 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     if let Some(agent_name) = agent_name.filter(|value| !value.trim().is_empty()) {
         item["agentName"] = Value::String(agent_name);
     }
-    if let Some(account_id) = item["sessionId"]
+    if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(STORAGE_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("storage".to_string());
+    } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))
     {
@@ -567,6 +623,12 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .and_then(|seq| seq.parse::<u64>().ok())
     {
         item["securityEntry"] = Value::from(entry);
+    }
+    if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(COMPUTER_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["computerLoad"] = Value::Bool(true);
     }
     Ok(item)
 }

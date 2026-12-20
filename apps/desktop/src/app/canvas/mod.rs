@@ -45,8 +45,9 @@ pub(crate) const CANVAS_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "canvasViewTabHidde
 /// Where a project's drawings live, from its root.
 pub(crate) const CANVAS_DRAWINGS_RELATIVE_PATH: &str = ".ghostex/drawings";
 const DRAWING_EXTENSION: &str = ".excalidraw";
-/// The picker card's reason when there is no project to keep drawings in.
-pub(crate) const CANVAS_NO_PROJECT_REASON: &str = "Open a project on this computer to draw in it";
+/// What the picker card says instead of its description when the project is on another computer, or
+/// there is none: short enough for the card's one line.
+pub(crate) const CANVAS_NO_PROJECT_REASON: &str = "Only for projects on this computer";
 
 /// What `.ghostex/.gitignore` holds when Ghostex makes the folder.
 ///

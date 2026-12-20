@@ -322,6 +322,54 @@ impl SecurityState {
             .contains(key_id)
     }
 
+    /// Records that door-only owner key `key_id` was enrolled headlessly via paired computer
+    /// `device_id`, so removing `device_id` also withdraws this derived grant.
+    pub fn note_trusted_manager_key(&self, key_id: &str, device_id: &str) {
+        let mut map = self
+            .trusted_manager_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = map
+            .insert(key_id.to_string(), device_id.to_string())
+            .as_deref()
+            != Some(device_id);
+        drop(map);
+        if changed {
+            let _ = self.save();
+        }
+    }
+
+    /// Retires every door-only owner key enrolled headlessly via paired computer `device_id` and
+    /// immediately drops their active door sessions.
+    pub fn retire_trusted_manager_keys_for_device(&self, device_id: &str) -> usize {
+        let derived_key_ids: Vec<String> = {
+            let mut map = self
+                .trusted_manager_keys
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let matching: Vec<String> = map
+                .iter()
+                .filter_map(|(key_id, source_id)| (source_id == device_id).then(|| key_id.clone()))
+                .collect();
+            for key_id in &matching {
+                map.remove(key_id);
+            }
+            matching
+        };
+        let mut retired = 0;
+        for key_id in derived_key_ids {
+            if let Some(key) = self.owner_keys.get(&key_id) {
+                if self.retire_owner_key(&key) {
+                    retired += 1;
+                }
+            }
+        }
+        if retired == 0 {
+            let _ = self.save();
+        }
+        retired
+    }
+
     /// Whether owner key `key_id` was retired here (above).
     pub fn is_retired_owner_key(&self, key_id: &str) -> bool {
         self.retired_owner_keys

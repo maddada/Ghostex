@@ -690,11 +690,11 @@ impl GpuiImportChatsWindow {
             let selected = project["selected"] == true;
             let folder_gone = project["folderExists"] == false;
             let path = project["path"].as_str().unwrap_or_default().to_string();
-            let detail = if folder_gone {
+            let detail = crate::app::screenshot_mode::masked_string(if folder_gone {
                 format!("Folder gone, read-only \u{b7} {path}")
             } else {
                 path
-            };
+            });
             panel = panel.child(
                 h_flex()
                     .id(SharedString::from(format!("import-chats-project-{key}")))
@@ -732,9 +732,9 @@ impl GpuiImportChatsWindow {
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .child(
-                                        project["name"].as_str().unwrap_or_default().to_string(),
-                                    ),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        project["name"].as_str().unwrap_or_default(),
+                                    )),
                             )
                             .child(
                                 div()

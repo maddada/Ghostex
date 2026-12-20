@@ -30,6 +30,7 @@ export const NOTIFICATION_FEED_BODY_MAX_CHARS = 280;
  * failed: the agent's run ended on an error gxserver positively identified (a hook's failure event, account recovery giving up or its quick retries failing, a program's OSC 7501 error); the body is one fixed sentence.
  * resetExpiring / resetRedeemed: account rows about a saved account's banked usage reset; they carry `accountId`, and their `sessionId` names no session.
  * security: a sensitive action recorded in the security log (server/src/audit/notify.rs); it carries `securityEntry`, and its `sessionId` names no session.
+ * computerLoad: this computer is running low on disk or memory (server/src/computer_load/notice.rs); its `sessionId` is `computer:load`, it carries `computerLoad: true`, and a click starts a No project session with `/api/readComputerLoad`'s `fixDraft` typed but not sent.
  */
 export type NotificationFeedKind =
   | 'finished'
@@ -40,7 +41,8 @@ export type NotificationFeedKind =
   | 'failed'
   | 'resetExpiring'
   | 'resetRedeemed'
-  | 'security';
+  | 'security'
+  | 'computerLoad';
 
 export const NOTIFICATION_FEED_KINDS: readonly NotificationFeedKind[] = [
   'finished',
@@ -52,6 +54,7 @@ export const NOTIFICATION_FEED_KINDS: readonly NotificationFeedKind[] = [
   'resetExpiring',
   'resetRedeemed',
   'security',
+  'computerLoad',
 ];
 
 export type NotificationFeedItem = {
@@ -71,6 +74,8 @@ export type NotificationFeedItem = {
   accountId?: string;
   /** Set on security rows: the security log entry the row announces. */
   securityEntry?: number;
+  /** Set on computer-load rows (`sessionId` `computer:load`): this computer is low on disk or memory. */
+  computerLoad?: boolean;
   /** ISO timestamp. */
   createdAt: string;
   read: boolean;
@@ -167,6 +172,7 @@ export function normalizeNotificationFeedItem(value: unknown): NotificationFeedI
     read: raw.read === true,
     ...(typeof raw.seen === 'boolean' ? { seen: raw.seen } : {}),
     ...(typeof raw.securityEntry === 'number' ? { securityEntry: raw.securityEntry } : {}),
+    ...(raw.computerLoad === true ? { computerLoad: true } : {}),
     sessionId,
     subtitle: readString(raw.subtitle) ?? '',
     title: readString(raw.title) ?? '',
@@ -216,5 +222,7 @@ export function notificationFeedKindLabel(kind: NotificationFeedKind): string {
       return 'Reset used';
     case 'security':
       return 'Security';
+    case 'computerLoad':
+      return 'Low on space';
   }
 }

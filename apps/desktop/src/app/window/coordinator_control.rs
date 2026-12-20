@@ -82,6 +82,31 @@ fn summary(v: &Value) -> String {
         _ => v.to_string(),
     }
 }
+const STANDING_TRIGGERS: [(&str, &str); 6] = [
+    ("always", "Always"),
+    ("after-merge", "After merge to main"),
+    ("after-done", "After any task finishes"),
+    ("after-approval", "After your approval"),
+    ("before-done", "Before marking done"),
+    ("when-unowned", "When a task sits unowned"),
+];
+
+fn trigger_label(raw: &str) -> &'static str {
+    STANDING_TRIGGERS
+        .iter()
+        .find(|(k, _)| *k == raw)
+        .map(|(_, label)| *label)
+        .unwrap_or("Always")
+}
+
+fn next_trigger(raw: &str) -> &'static str {
+    let idx = STANDING_TRIGGERS
+        .iter()
+        .position(|(k, _)| *k == raw)
+        .unwrap_or(0);
+    STANDING_TRIGGERS[(idx + 1) % STANDING_TRIGGERS.len()].0
+}
+
 fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, String)>) {
     if a == b {
         return;
@@ -134,8 +159,50 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
             out,
         )
     } else {
+        let trimmed = path.trim();
+        if trimmed.contains("standingRules") {
+            if trimmed.ends_with("  id")
+                || trimmed.ends_with("  confirmTag")
+                || trimmed.ends_with("  createdAt")
+                || trimmed.ends_with("  confirmedAt")
+            {
+                return;
+            }
+            if trimmed.ends_with("  confirmed") {
+                if !a.is_boolean() || !b.is_boolean() {
+                    return;
+                }
+                let fmt_status = |v: &Value| {
+                    if v == &Value::Bool(true) {
+                        "Active".to_string()
+                    } else {
+                        "Pending confirm".to_string()
+                    }
+                };
+                let label = trimmed
+                    .replace("standingRules", "Standing rule")
+                    .replace("  confirmed", " · Status");
+                out.push((label, fmt_status(a), fmt_status(b)));
+                return;
+            }
+            let fmt = |v: &Value| {
+                if v.is_null() {
+                    "None".to_string()
+                } else if trimmed.ends_with("  when") {
+                    trigger_label(v.as_str().unwrap_or("always")).to_string()
+                } else {
+                    summary(v)
+                }
+            };
+            let label = trimmed
+                .replace("standingRules", "Standing rule")
+                .replace("  when", " · Trigger")
+                .replace("  text", " · Rule");
+            out.push((label, fmt(a), fmt(b)));
+            return;
+        }
         out.push((
-            path.trim().trim_start_matches("config  ").into(),
+            trimmed.trim_start_matches("config  ").into(),
             summary(a),
             summary(b),
         ))
@@ -759,7 +826,7 @@ impl ControlPanel {
         match self.screen {
             "saveAs" => return body.child("Profile name")
                   .child(self.field("@name",text(&self.aux["name"]),w,cx))
-                  .child(self.note("Copies rules, prompts and checks. Goal, instructions, memory and first message stay private."))
+                  .child(self.note("Copies rules, prompts and checks. Goal, instructions, standing rules, memory and first message stay private."))
                   .child(self.btn("save-profile","Save profile",true,|t,cx|t.request("saveProfile",cx),cx))
                   .into_any_element(),
             "ask" => {
@@ -811,9 +878,116 @@ impl ControlPanel {
                 ))
             }
             2 => {
-                body = body.child(
-                    self.note("Private to this coordinator. Profiles never include memory."),
-                );
+                // CDXC:Coordinators 2026-12-13 DECISION (W181, Live page `7b9c504139d87808eceab3da55adc9a1`):
+                // Standing rules live inside the existing Memory page (zero new Control panel tab).
+                body = body.child(self.note(
+                    "Private to this coordinator. Profiles never include standing rules or memory.",
+                ));
+                let mut rule_rows = Vec::new();
+                for (i, r) in rows(&self.draft["standingRules"].clone())
+                    .iter()
+                    .enumerate()
+                {
+                    let when_key = r["when"].as_str().unwrap_or("always").to_string();
+                    let pending = r["confirmed"] == false;
+                    let input =
+                        self.field(&format!("/standingRules/{i}/text"), text(&r["text"]), w, cx);
+                    let trigger_btn = fields::settings_button(
+                        &p,
+                        ("sr-when", i),
+                        format!("When: {}", trigger_label(&when_key)),
+                        None,
+                        ButtonVariant::Outline,
+                        self.busy,
+                        None,
+                        move |t: &mut Self, _, cx| {
+                            if let Some(arr) = t.draft["standingRules"].as_array_mut() {
+                                if let Some(obj) = arr.get_mut(i).and_then(Value::as_object_mut) {
+                                    let cur =
+                                        obj.get("when").and_then(Value::as_str).unwrap_or("always");
+                                    obj.insert("when".to_string(), json!(next_trigger(cur)));
+                                }
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    );
+                    let remove = fields::settings_icon_button(
+                        &p,
+                        ("delete-rule", i),
+                        fields::icon::TRASH,
+                        16.,
+                        32.,
+                        ButtonVariant::Ghost,
+                        Some("Remove standing rule".into()),
+                        self.busy,
+                        move |t: &mut Self, _, cx| {
+                            if let Some(arr) = t.draft["standingRules"].as_array_mut() {
+                                if i < arr.len() {
+                                    arr.remove(i);
+                                }
+                            }
+                            t.reset();
+                            cx.notify();
+                        },
+                        cx,
+                    );
+                    let header = h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(h_flex().items_center().gap_2().child(trigger_btn).when(
+                            pending,
+                            |d| {
+                                d.child(
+                                    div()
+                                        .rounded_sm()
+                                        .bg(hsla(p.raised))
+                                        .border_1()
+                                        .border_color(hsla(p.hairline))
+                                        .px_2()
+                                        .py(px(2.))
+                                        .text_size(px(11.))
+                                        .text_color(hsla(p.muted))
+                                        .child("Pending confirm"),
+                                )
+                            },
+                        ))
+                        .child(remove);
+                    rule_rows.push(fields::card_inset(
+                        v_flex().w_full().gap_2().child(header).child(input),
+                    ));
+                }
+                body = body.children(fields::settings_section(
+                    &p,
+                    "Standing rules",
+                    None,
+                    None,
+                    rule_rows,
+                ));
+                body = body
+                    .child(self.btn(
+                        "add-rule",
+                        "+ Add standing rule",
+                        false,
+                        |t, _| {
+                            if !t.draft["standingRules"].is_array() {
+                                t.draft["standingRules"] = json!([]);
+                            }
+                            t.draft["standingRules"].as_array_mut().unwrap().push(json!({
+                                "id": "",
+                                "when": "always",
+                                "text": "",
+                                "confirmed": true,
+                            }));
+                        },
+                        cx,
+                    ))
+                    .child(self.note(
+                        "Prompt your coordinator in chat to add rules at any time. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in checks, Autopilot draft-only) always stay enforced.",
+                    ));
+
                 let mut notes = Vec::new();
                 for (i, v) in rows(&self.draft["memory"].clone()).iter().enumerate() {
                     let input = self.field(&format!("/memory/{i}"), text(v), w, cx);
@@ -841,7 +1015,13 @@ impl ControlPanel {
                             .child(remove),
                     ));
                 }
-                body = body.children(fields::settings_section(&p, "", None, None, notes));
+                body = body.children(fields::settings_section(
+                    &p,
+                    "Memory notes",
+                    None,
+                    None,
+                    notes,
+                ));
                 body = body.child(self.btn(
                     "note",
                     "+ Add memory",
@@ -1088,6 +1268,24 @@ const PAGE_ICONS: [&str; 8] = [
 ];
 
 impl ControlPanel {
+    #[allow(dead_code)]
+    pub(crate) fn set_initial_tab(&mut self, index: usize) {
+        if let Some(group) = GROUPS
+            .iter()
+            .position(|(_, _, range)| range.contains(&index))
+        {
+            self.last_page[group] = index;
+            self.tab = index;
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn open_review_with_draft(&mut self, draft: Value, cx: &mut Context<Self>) {
+        self.draft = draft;
+        self.go("review");
+        cx.notify();
+    }
+
     fn navigate(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -1109,11 +1307,14 @@ impl ControlPanel {
     }
 
     fn page_label(&self, index: usize) -> String {
-        if index == 2 && !rows(&self.draft["memory"]).is_empty() {
-            format!("Memory ({})", rows(&self.draft["memory"]).len())
-        } else {
-            TABS[index].to_owned()
+        if index == 2 {
+            let count =
+                rows(&self.draft["memory"]).len() + rows(&self.draft["standingRules"]).len();
+            if count > 0 {
+                return format!("Memory ({count})");
+            }
         }
+        TABS[index].to_owned()
     }
 
     // CDXC:CoordinatorControl 2026-12-12 DECISION: "copy how settings looks" including the
@@ -1352,7 +1553,9 @@ impl Render for ControlPanel {
                             .min_w_0()
                             .flex_1()
                             .text_color(hsla(p.destructive))
-                            .child(self.error.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                self.error.clone(),
+                            )),
                     )
                     .child(self.btn(
                         "reload",

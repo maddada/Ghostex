@@ -26,6 +26,33 @@ Guides (each printed by this Ghostex, so it always matches it):
     .to_string()
 }
 
+pub fn lead_usage() -> String {
+    "Ghostex Lead - run a hands-on area lead with cross-harness worker agents
+
+Usage:
+  ghostex lead guide
+  ghostex lead start <agent-id> --title <title> [--task <text>|--body-file <path>]
+                     [--worktree [--base-branch <branch>]] [--computer <name>]
+                     [--project-id <id>|--path <folder>] [--model <m>] [--effort <e>]
+                     [--role <line>] [--report-marker <word>|--all-reports] [--chrome]
+                     [--allow-hidden] [--json]
+  ghostex lead link <session-ref> [--computer <name>] [--role <line>]
+                    [--report-marker <word>|--all-reports] [--json]
+  ghostex lead status [--all] [--json]
+  ghostex lead unlink <session-ref> [--json]
+  ghostex lead stop [--lead <session-ref>] [--json]
+  ghostex lead role set \"<line>\" [--session <ref>] | show [--session <ref>] | clear [--session <ref>] [--json]
+
+Behavior:
+  Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
+  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  build directly with the user while spinning up workers whose final results,
+  approvals, secret cards and Live pages route back to you.
+  `ghostex leads` is an alias for `ghostex lead`.
+"
+    .to_string()
+}
+
 pub fn extensions_usage() -> String {
     "Ghostex Extensions - browse, install, and manage gxserver extensions
 
@@ -341,8 +368,8 @@ pub fn board_usage() -> String {
             "How to work a bead with bd: link this session first, swimlanes, review beads",
         ),
         format_help_command(
-            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--json]",
-            "Dispatch a Project Board bead through gxserver",
+            "board start-work <bead-id> [--agent id [--allow-hidden]] [--model m] [--effort e] [--project-path path|--project-id id] [--coordinator] [--json]",
+            "Dispatch a Project Board bead through gxserver, or with --coordinator send it to the project's main coordinator",
         ),
         format_help_command(
             "board associate <bead-id> [--session-id id] [--project-id id] [--json]",
@@ -356,7 +383,7 @@ pub fn board_usage() -> String {
 
 Usage:
   ghostex board guide
-  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--json]
+  ghostex board start-work <bead-id> [--agent <agentId> [--allow-hidden]] [--model <model>] [--effort <level>] [--project-path <path>|--project-id <id>] [--coordinator] [--json]
   ghostex board associate <bead-id> [--session-id <alias|id|title>] [--project-id <id>] [--json]
   gx board start-work <bead-id>
   gx board associate <bead-id>
@@ -381,6 +408,8 @@ Behavior:
   about; the bead is still looked up on that project's board. Without either, the worker starts
   in the project whose own path is the Beads directory - the board itself - never in a sibling
   project that merely mounts the same board.
+  --coordinator sends the bead to the project's main coordinator instead of starting a new
+  worker; it needs --project-id or --project-path.
 
   associate is for an agent that was already asked to work a bead - by hand, or in a session
   someone else started - rather than dispatched from the card. It creates no session: it links the
@@ -688,7 +717,7 @@ pub fn visuals_usage() -> String {
 Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
-  gx visual check <page.html> [--width N] [--text-scale P] [--light] [--out file.png]
+  gx visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]
   gx visual build <spec.json> [--out page.html]
   gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
@@ -707,10 +736,10 @@ Guide:
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
   Options, Map it, Ask me in a form; Browser use, Computer use, Embedded
-  Browser use, Fix and prove, Second opinion; Triage, Plan with workers,
-  Swarm, Auto balance, Try it in a worktree, Ship it, Save to Docs, Steps
-  for me, Add to Pings, Inbox it!, Schedule it, Tell me when done; or their
-  own).
+  Browser use, Fix and prove, Second opinion; Triage, Image Gen, Video Gen,
+  Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Ship
+  it, Save to Docs, Steps for me, Add to Pings, Inbox it!, Schedule it,
+  Tell me when done; or their own).
   Ghostex adds its prompt under that message in a <ghostex-system> block; do
   what it asks in your answer, after reading the guide it names.
   `gx visual boosts` lists them and edits or resets their prompts.
@@ -814,8 +843,9 @@ check:
   \"skipped\", so move on and don't ask it again unless it blocks the work.
 
   Given a page (.html), check prepares it as `ghostex show` would and opens it
-  in headless Chrome (or Chromium, Edge, Brave; GHOSTEX_CHROME picks one) at
-  360px (a phone), 600px, 900px (a foldable or tablet) and 1280px (a
+  in headless Chrome (or Chromium, Edge, Brave), which Ghostex's server runs
+  (run check as a command of its own, so a sandbox lets it reach the server),
+  at 360px (a phone), 600px, 900px (a foldable or tablet) and 1280px (a
   computer), then at 360px and 900px with text at 130%, the way a phone's
   large font setting draws it (--width N for one width, --text-scale 130 for
   large text). It saves a full-page screenshot of each (in parts, -part2.png
@@ -947,23 +977,22 @@ Boundary:
 }
 
 pub fn resources_usage() -> String {
-    "Ghostex resources - print the desktop app's Resources panel
+    "Ghostex resources - print this computer's Resources breakdown
 
 Usage:
-  ghostex resources [--json] [--timeout-ms n]
+  ghostex resources [--json] [--fresh] [--timeout-ms n]
 
 Output:
-  Without --json, prints the same header totals, sections, and rows the
-  Resources panel in the desktop titlebar shows, followed by the per-process
-  sample every row was summed from (one line per pid).
-  With --json, prints the raw snapshot: header, sections[].rows[], and
-  processes[], with memoryMb as floating-point megabytes.
+  Without --json, prints the machine RAM/swap summary and the same grouped
+  sections the Resources panel shows (Temp files, Builds, Apps, Agents),
+  sorted heaviest-first.
+  With --json, prints the raw snapshot: machine, rows[], and processes[],
+  with memoryMb as floating-point megabytes.
 
 Notes:
-  The numbers come from the running desktop app, sampled when you run the
-  command, so the app must be open and connected to gxserver.
-  memoryMetric names the ledger memoryMb is read from (phys_footprint on macOS,
-  which is what Activity Monitor's Memory column shows)."
+  Sampled directly by gxserver (no desktop window required): resident PSS on
+  Linux, phys_footprint on macOS, and private working set on Windows. Pass
+  --fresh to skip the 8-second snapshot cache."
         .to_string()
 }
 
@@ -1022,10 +1051,37 @@ computer, any session but the agent's own. Each clear is in the activity log wit
         .to_string()
 }
 
+pub fn compact_command_usage() -> String {
+    r#"Usage:
+  ghostex compact-command <session> [--timeout <seconds>] [--no-wait] [--json]
+
+Compacts a session's conversation with its agent's own /compact (Claude Code and Codex, Native or
+Terminal-based), so its next turn reads a short summary instead of the whole conversation. A
+sleeping session is woken first (up to 120 seconds). Then it waits until the compaction's turn
+ends (up to 600 seconds; --timeout sets both, --no-wait skips the second) and prints the size the
+conversation had before. The compaction ends quietly, with no finished notice.
+
+Exit codes: 0 compacted (or sent with --no-wait); 2 sent, but the session was not seen working on
+it within 30 seconds, or it was still compacting when the wait ran out (JSON "status":
+"sentNotConfirmed" or "stillCompacting"); 1 not compacted: a refusal.
+
+Refused, with nothing typed, while the session is working, waits on you (a permission prompt, a
+question, a Needs you to-do), has queued messages or unsent text in its input box, or runs an
+agent other than Claude Code or Codex: the same checks as clear-command.
+
+Who can compact: you (from Ghostex, or from your own terminal outside Ghostex) and any agent on
+this computer, any session but the agent's own. Each compaction is in the activity log with who
+did it.
+
+<session> is an alias, id, ref or title, as for rename-command."#
+        .to_string()
+}
+
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<short headline>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1072,7 +1128,8 @@ done: you saw it happen yourself (the port answers now), so it leaves the user's
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).
 --session: the session the to-do belongs to. Without it the calling session is used, read from
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
-shell_environment_policy is inherit = "core"), from the Ghostex pane the agent runs in."#
+shell_environment_policy is inherit = "core"), from the Ghostex session the agent runs in, Native
+chats included."#
         .to_string()
 }
 
@@ -1129,7 +1186,8 @@ request: shows a private card in the calling session's chat (or --session's) ask
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
-The file is deleted after 24 hours. Use it only inside the command that needs it, e.g.
+The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
+which). Use it only inside the command that needs it, e.g.
   CLOUDFLARE_API_TOKEN="$(cat '<file>')" wrangler whoami
 For a sudo password: once `sudo -n <command>` fails for lack of a password, run
   sudo -k -S -p '' <command> < '<file>'
@@ -1151,10 +1209,49 @@ pub fn notify_usage() -> String {
   ghostex notify --title <text> [--body <text>] [--session-id <alias|id|title>] [--json]
   gx notify --title <text>
 
-Posts a notification to the Ghostex titlebar bell for a session. Without --session-id the
+Posts a notification to the Ghostex notification bell (in the sidebar's top row) for a session. Without --session-id the
 calling session is used, read from the Ghostex session environment every pane exports, or from
 the Ghostex pane the agent runs in when the agent hides that environment.
 The row shows the title, the session's project, and the body, and counts as unread until
 the session is opened or the row is marked read."#
+        .to_string()
+}
+
+pub fn image_usage() -> String {
+    r#"Usage:
+  ghostex image peek <path> [options]
+
+Create a cached, token-budgeted copy of a local screenshot or image so a coordinator or agent
+can see and route a screenshot without loading full-Retina pixels into long-lived context.
+Never modifies the original file; always pass the original path to worker threads.
+
+Options:
+  --size <auto|small|medium|large|native>
+      Long-edge cap preset (aligned to Claude's 28x28 patch grid; never upscales):
+        auto (default): 1904 px for wide high-DPI desktops (>= 2800 px), 1568 px for
+          windows/panels/phones/crops, 1120 px for sparse non-text photos
+        small:  1120 px (~900 Claude tokens)
+        medium: 1568 px (~1,500-2,350 Claude tokens)
+        large:  2044 px (~3,300 Claude tokens)
+        native: 2576 px (Claude high-res ceiling)
+  --max-edge <px>       Exact long-edge cap in pixels (128..=4096; overrides --size)
+  --region <name>       Zoom a region from the full original before resizing:
+                        top-left, top-right, bottom-left, bottom-right,
+                        top, bottom, left, right, center, sidebar
+  --crop <x,y,w,h>      Crop exact box from original (pixels, or 0..1 fractions)
+  --no-trim             Keep uniform outer borders instead of trimming them
+  --text-only           Print OCR words, source, and token estimate without writing a copy
+  --no-ocr              Skip local tesseract OCR
+  --format <auto|webp|jpeg|png>
+                        Output format (auto: WebP for Claude/Gemini/Antigravity with JPEG
+                        fallback above 1.5 MiB; JPEG for Codex and unknown agents)
+  --agent <name>        Override caller agent detection (claude, codex, gemini, antigravity)
+  --json                Output structured JSON
+
+Examples:
+  ghostex image peek ~/.local/share/ghostex/i/1797268387381.png
+  ghostex image peek shot.png --text-only
+  ghostex image peek shot.png --region bottom-left
+  ghostex image peek shot.png --size large --json"#
         .to_string()
 }

@@ -368,7 +368,7 @@ impl TitleGenerationSettings {
             .filter(|agent| {
                 matches!(
                     *agent,
-                    "codex" | "claude" | "grok" | "pi" | "empryo" | "custom"
+                    "auto" | "codex" | "claude" | "grok" | "pi" | "empryo" | "custom" | "off"
                 )
             })
             .unwrap_or("claude")

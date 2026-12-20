@@ -33,6 +33,32 @@ pub(crate) async fn handle_send_session_chat_message_from(
     // A coordinator's thread whose worktree was cleaned up can't run, so a message to it is refused
     // now, with what to do, instead of waiting in its queue for a wake that is refused every time
     // (CDXC:WorkMode 2026-11-20 at `cleaned_thread_wake_refusal` in work_mode/cleanup.rs).
+    // Route late messages sent to a retired/handed-off owner to its verified successor BEFORE
+    // `send_once` (so `sendRequestId` deduplicates against the successor) and refuse waking a
+    // closed retired copy. Interactive desktop/phone user typing into a still-open backup tab
+    // stays untouched.
+    let is_interactive_user_composer =
+        matches!(caller, Principal::Owner { .. } | Principal::Device { .. })
+            && body
+                .pointer("/params/via")
+                .and_then(Value::as_str)
+                .is_none();
+    let (effective_body, route_info) =
+        match resolve_handoff_send_body(state, body, is_interactive_user_composer) {
+            Ok(pair) => pair,
+            Err(error) => {
+                return crate::server::domain_error_response(endpoint_path, request_id, error);
+            }
+        };
+    let body = &effective_body;
+    if route_info.is_some() {
+        if let Some(refused) =
+            crate::server::check_routed_send(state, caller, &endpoint_path, &request_id, body)
+        {
+            return refused;
+        }
+    }
+
     if let Some(refusal) = target_key(body).and_then(|key| cleaned_thread_refusal(state, &key)) {
         return crate::server::domain_error_response(
             endpoint_path,
@@ -41,7 +67,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
         );
     }
     if let Some(held) = hold_with_next_response(state, caller, &endpoint_path, &request_id, body) {
-        return held;
+        return attach_send_route_info(held, route_info).await;
     }
     let started_ms = chrono::Utc::now().timestamp_millis();
     let attempt_caller = caller.clone();
@@ -106,6 +132,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                 }
             }
             if let Some(key) = &target {
+                crate::coordinators::task_wait::cancel(&key.0, &key.1);
                 crate::server::request_report_retry(key);
                 // A lead's message to a session linked to it: the turn it starts is owed a report
                 // (CDXC:LeadLinks 2026-11-20 in agents/lead_links/mod.rs).
@@ -122,7 +149,8 @@ pub(crate) async fn handle_send_session_chat_message_from(
         },
     )
     .await;
-    recover_replayed_reopen(state, caller, body, response).await
+    let final_response = recover_replayed_reopen(state, caller, body, response).await;
+    attach_send_route_info(final_response, route_info).await
 }
 
 /// CDXC:Coordinators 2026-11-10 WHY:

@@ -45,6 +45,8 @@ const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "manageAdditionalDocsFolders",
     "globalBeadsDirectory",
     "globalDocsDirectory",
+    "globalWorktreesFolder",
+    "noProjectChatsFolder",
     "windowsWslDistribution",
     "dictateMicrophone",
     "trustProjectFoldersAutomatically",

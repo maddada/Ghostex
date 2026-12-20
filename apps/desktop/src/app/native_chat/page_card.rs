@@ -238,6 +238,13 @@ impl NativeChatView {
         light: bool,
         cx: &Context<Self>,
     ) -> Option<(Arc<gpui::Image>, bool)> {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: a card's picture was taken from the page unmasked
+        // and is stored on gxserver, so while Broadcast mode is on no picture is drawn (or asked
+        // for) and none is taken (app/visual_page_thumbnails.rs); the card shows as it does
+        // before its first picture, and its pictures come back when Broadcast mode turns off.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return None;
+        }
         let key = (page_id.to_string(), answered, light);
         let mut entries = self.visual.page_thumbnails.entries.borrow_mut();
         // Keep the same-theme preview in place during the post-answer refresh.
@@ -280,10 +287,20 @@ impl NativeChatView {
         if page_id.is_empty() {
             return;
         }
+        let format_hint = params["format"].as_str();
         let image = params["png"]
             .as_str()
             .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok())
-            .map(|bytes| Arc::new(gpui::Image::from_bytes(ImageFormat::Png, bytes)));
+            .map(|bytes| {
+                let is_webp = format_hint == Some("webp")
+                    || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP");
+                let format = if is_webp {
+                    ImageFormat::Webp
+                } else {
+                    ImageFormat::Png
+                };
+                Arc::new(gpui::Image::from_bytes(format, bytes))
+            });
         let settled = params["settled"].as_bool().unwrap_or(true);
         let retry = params["retryInMs"].as_u64();
         let response_light = match params["theme"].as_str() {
@@ -365,10 +382,13 @@ impl NativeChatView {
     /// in the floating page window when the block asks for it).
     ///
     /// CDXC:SessionChat 2026-10-06 WHY: The page's address is a random capability URL on gxserver that tells the reader nothing, so the card names the file the agent published instead (`file`, printed by `ghostex show`); a block without one just says it is an interactive page.
+    /// `real_title` is the page's title in its message's real twin while Broadcast mode masked it:
+    /// Copy reference and Reference in chat name the page by it.
     pub(super) fn visual_page_card(
         &self,
         key: &str,
         page: gxv::PageRef,
+        real_title: Option<String>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -482,6 +502,7 @@ impl NativeChatView {
                 key,
                 fold_key,
                 page,
+                real_title,
                 page_id,
                 answered,
                 open_questions,
@@ -545,6 +566,7 @@ impl NativeChatView {
                 is_shared,
                 export_url.clone(),
                 &other_browser_url,
+                &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
             ),
             None => other_browser_row(&other_browser_url).into_iter().collect(),
         };
@@ -563,7 +585,10 @@ impl NativeChatView {
                 .text_color(p.muted)
                 .into_any_element(),
         });
-        let compact_menu = (resolved && !menu_rows.is_empty())
+        // CDXC:SessionChat 2026-12-15 DECISION:
+        // User, of the one-row finished cards: "i dont liek how the 3 dots shift the open and answered buttons ... show them only on hover for desktop", then picked "B: dots over title end on hover" on the Keep Inbox row buttons aligned page (Q1607). The row keeps no space for the ⋯: Open stays on the card's right edge like a waiting card's Open, and while the pointer is over the card the ⋯ appears at the end of the title, which ends short of it (the user's "fades out under it": a glass card is see-through, so the title is cut, never painted over). GPUI applies hover styles only when painting, so the view keeps the hovered card (`hovered_page_card`) to lay the title out again. Supersedes the ⋯ after Open.
+        let has_compact_menu = resolved && !menu_rows.is_empty();
+        let compact_menu = (has_compact_menu && self.hovered_page_card.as_deref() == Some(key))
             .then(|| page_menu_button(key, menu_rows.clone(), p, cx));
         let bar = div()
             .flex()
@@ -614,10 +639,17 @@ impl NativeChatView {
                     .when(collapsible, |this| {
                         let key = key.to_string();
                         let fold_key = collapse_btn_key.clone();
-                        this.child(collapse_button(&key, fold_key, p, cx))
+                        this.child(collapse_button(
+                            &key,
+                            fold_key,
+                            self.current_disclosure_row(),
+                            p,
+                            cx,
+                        ))
                     }),
             );
         let bar: AnyElement = if collapsible {
+            let disclosure_row = self.current_disclosure_row();
             bar.id(SharedString::from(format!("visual-page-bar:{key}")))
                 .role(gpui::Role::Button)
                 .aria_label("Collapse page preview")
@@ -625,7 +657,7 @@ impl NativeChatView {
                 .hover(move |style| style.bg(bar_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_disclosure(&collapse_key, cx);
+                    this.toggle_disclosure(&collapse_key, disclosure_row, cx);
                 }))
                 .into_any_element()
         } else {
@@ -719,12 +751,13 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(if resolved { 8.0 } else { 12.0 } * s))
-            .px(px(if resolved { 10.0 } else { v.footer_padding_x } * s))
+            .px(px(v.footer_padding_x * s))
             .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
             .children(compact_picture)
             .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -747,6 +780,7 @@ impl NativeChatView {
                         )
                     }),
             )
+            .children(compact_menu)
             .when_some(withdrawn, |this, (label, hint)| {
                 let hint = SharedString::from(hint);
                 this.child(
@@ -765,7 +799,7 @@ impl NativeChatView {
                         .role(gpui::Role::Status)
                         .aria_label(hint.clone())
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         })
                         .child(label),
                 )
@@ -857,8 +891,7 @@ impl NativeChatView {
                         open(cx)
                     })
                     .child(primary_button("Open", p)),
-            )
-            .children(compact_menu);
+            );
         div()
             .id(SharedString::from(format!("visual-page:{key}")))
             .group(CARD_GROUP)
@@ -876,6 +909,19 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.border_color(p.muted.opacity(0.6)))
             .on_click(move |_, _, cx| open_card(cx))
+            .when(has_compact_menu, |this| {
+                let hover_key = key.to_string();
+                this.on_hover(cx.listener(move |chat, hovered: &bool, _, cx| {
+                    let was = chat.hovered_page_card.as_deref() == Some(hover_key.as_str());
+                    if *hovered && !was {
+                        chat.hovered_page_card = Some(hover_key.clone());
+                        cx.notify();
+                    } else if !*hovered && was {
+                        chat.hovered_page_card = None;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(!card_menu_rows.is_empty(), |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Right,
@@ -904,6 +950,7 @@ impl NativeChatView {
         key: &str,
         fold_key: String,
         page: gxv::PageRef,
+        real_title: Option<String>,
         page_id: Option<String>,
         answered: bool,
         open_questions: usize,
@@ -918,7 +965,16 @@ impl NativeChatView {
         } = page;
         let page_title = title.clone();
         let expand_aria = format!("Expand page {title}");
-        let menu_rows: Vec<Value> = other_browser_row(&url).into_iter().collect();
+        let mut menu_rows: Vec<Value> = page_id
+            .as_deref()
+            .map(|page_id| {
+                page_reference_rows(
+                    page_id,
+                    &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
+                )
+            })
+            .unwrap_or_default();
+        menu_rows.extend(other_browser_row(&url));
         let opened_page = page_id.clone();
         let open = move |cx: &mut App| {
             let url = url.clone();
@@ -978,9 +1034,12 @@ impl NativeChatView {
             p,
         )
         .aria_label(expand_aria)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_disclosure(&fold_key, cx);
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_disclosure(&fold_key, row, cx);
+            })
+        })
         .when(!menu_rows.is_empty(), |this| {
             this.on_mouse_down(
                 gpui::MouseButton::Right,
@@ -1001,6 +1060,7 @@ impl NativeChatView {
 fn collapse_button(
     key: &str,
     fold_key: String,
+    row: Option<super::row_details::RowRef>,
     p: &ChatAppearance,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
@@ -1019,7 +1079,7 @@ fn collapse_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Collapse preview").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Collapse preview").build(window, cx)
         })
         .child(
             svg()
@@ -1029,7 +1089,7 @@ fn collapse_button(
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.toggle_disclosure(&fold_key, cx);
+            this.toggle_disclosure(&fold_key, row, cx);
         }))
         .into_any_element()
 }
@@ -1096,7 +1156,8 @@ pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
 /// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
 const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
-/// The rows of a page card's ⋯ menu: Star or Unstar, Share link (the desktop only) and Export.
+/// The rows of a page card's ⋯ menu: Star or Unstar, Copy reference and Reference in chat, Share
+/// link (the desktop only), Export and the other-browser row.
 ///
 /// CDXC:SessionChat 2026-12-09 DECISION:
 /// User, on the Answered Live page cards page (W167): "please move the share/export/favorite buttons to be in a 3 button menu on the top right of the card in the chat". The footer keeps Open and its state chips (Answered, Withdrawn, Shared, For later); a starred page keeps a small yellow star beside the ⋯ so the state still shows. The phone's ⋯ moved to the same corner (PageCard.tsx).
@@ -1107,12 +1168,14 @@ fn page_menu_rows(
     is_shared: bool,
     export_url: Option<String>,
     page_url: &str,
+    title: &str,
 ) -> Vec<Value> {
     let mut rows = vec![json!({
         "label": if starred { "Unstar page" } else { "Star page" },
         "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
         "command": {"type": "pageStar", "id": page_id, "starred": !starred},
     })];
+    rows.extend(page_reference_rows(page_id, title));
     #[cfg(not(ghostex_web))]
     if let Some((share_page_id, title)) = share_target {
         rows.push(json!({
@@ -1153,6 +1216,33 @@ fn page_menu_rows(
     }
     rows.extend(other_browser_row(page_url));
     rows
+}
+
+/// Copy reference and Reference in chat for a Live page: `[<label of its title>](page:<id>)` for
+/// both (gx-chat-core `item_references::page_link`), the pill gxserver quotes for the agent (the
+/// page's title, file and open questions, server/src/chat_item_quotes/page.rs). Empty when the id
+/// is not one a `page:` link can carry. The phone's page ⋯ has the same pair (`pageMenuRows` in
+/// CardMoreMenu.tsx).
+///
+/// CDXC:SessionChat 2026-12-13 DECISION:
+/// User, on a Live page card's ⋯ menu: "i can't reference a page in the chat box and can't copy a reference here, pls add those". The card's menu gets the one pair of names every surface uses (CDXC:SessionChat 2026-11-25 in item_references.rs), which the 2026-12-09 move of the card's buttons into the ⋯ menu had left out on the desktop.
+fn page_reference_rows(page_id: &str, title: &str) -> Vec<Value> {
+    let Some(link) = ghostex_gx_chat_core::transcript::item_references::page_link(title, page_id)
+    else {
+        return Vec::new();
+    };
+    vec![
+        json!({
+            "label": "Copy reference",
+            "iconPath": "titlebar/hash.svg",
+            "command": {"type": "copyText", "text": link},
+        }),
+        json!({
+            "label": "Reference in chat",
+            "iconPath": "titlebar/quote.svg",
+            "command": {"type": "appendToDraft", "text": link, "inline": true},
+        }),
+    ]
 }
 
 /// The one-time "open this page in the other browser" row of a page card's menu: Open in
@@ -1241,7 +1331,7 @@ fn page_menu_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("Star, share or export").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Star, share or export").build(window, cx)
         })
         .child(
             svg()

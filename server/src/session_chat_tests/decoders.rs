@@ -187,11 +187,11 @@ fn subagent_tail_lifecycle_stays_working_until_completion() {
             // Keep only one message to prove pagination cannot lose the active turn's start.
             let page = read_session_chat_tail_page(agent, &path, 1, None).expect("child page");
             fs::remove_file(path).expect("remove transcript");
-            let SessionChatTailPage::Page { lifecycle, .. } = page else {
+            let SessionChatTailPage::Page { lifecycle, .. } = &*page else {
                 panic!("missing child transcript");
             };
             assert_eq!(
-                lifecycle.expect("child lifecycle").state,
+                lifecycle.as_ref().expect("child lifecycle").state,
                 if count == lines.len() {
                     SessionChatTurnLifecycleState::Completed
                 } else {
@@ -784,7 +784,7 @@ fn pi_tail_reader_follows_the_current_branch() {
     ]);
     let tail = read_session_chat_tail_page(SessionChatTranscriptAgent::Pi, &path, 300, None)
         .expect("Pi tail");
-    let SessionChatTailPage::Page { messages, .. } = tail else {
+    let SessionChatTailPage::Page { messages, .. } = &*tail else {
         panic!("expected Pi transcript page");
     };
     assert_eq!(

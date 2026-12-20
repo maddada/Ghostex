@@ -277,6 +277,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 MAX_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT.to_json(),
             ),
             (
+                "MAX_NOTIFICATION_SOUND_VOLUME_PERCENT",
+                MAX_NOTIFICATION_SOUND_VOLUME_PERCENT.to_json(),
+            ),
+            (
                 "MAX_SESSION_CHAT_TEXT_STRENGTH_PERCENT",
                 MAX_SESSION_CHAT_TEXT_STRENGTH_PERCENT.to_json(),
             ),
@@ -359,6 +363,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             (
                 "MIN_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT",
                 MIN_MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT.to_json(),
+            ),
+            (
+                "MIN_NOTIFICATION_SOUND_VOLUME_PERCENT",
+                MIN_NOTIFICATION_SOUND_VOLUME_PERCENT.to_json(),
             ),
             (
                 "MIN_SESSION_CHAT_TEXT_STRENGTH_PERCENT",
@@ -454,6 +462,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 MARKED_HANDOVERS_HEADING_STRENGTH_PERCENT_STEP.to_json(),
             ),
             (
+                "NOTIFICATION_SOUND_VOLUME_PERCENT_STEP",
+                NOTIFICATION_SOUND_VOLUME_PERCENT_STEP.to_json(),
+            ),
+            (
                 "SESSION_CHAT_TEXT_STRENGTH_PERCENT_STEP",
                 SESSION_CHAT_TEXT_STRENGTH_PERCENT_STEP.to_json(),
             ),
@@ -488,6 +500,14 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             ("SIDEBAR_VIEW_OPTIONS", SIDEBAR_VIEW_OPTIONS.to_json()),
             ("LANGUAGE_OPTIONS", LANGUAGE_OPTIONS.to_json()),
             ("AUTO_PARK_IDLE_OPTIONS", AUTO_PARK_IDLE_OPTIONS.to_json()),
+            (
+                "STORAGE_WORKTREE_IDLE_DAYS_OPTIONS",
+                STORAGE_WORKTREE_IDLE_DAYS_OPTIONS.to_json(),
+            ),
+            (
+                "STORAGE_BUILD_OUTPUT_IDLE_DAYS_OPTIONS",
+                STORAGE_BUILD_OUTPUT_IDLE_DAYS_OPTIONS.to_json(),
+            ),
             (
                 "CONFIRM_SESSION_CLOSE_OPTIONS",
                 CONFIRM_SESSION_CLOSE_OPTIONS.to_json(),
@@ -588,6 +608,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
             (
                 "SESSION_LINK_OPEN_TARGET_OPTIONS",
                 SESSION_LINK_OPEN_TARGET_OPTIONS.to_json(),
+            ),
+            (
+                "AUTO_WATCH_PULL_REQUESTS_OPTIONS",
+                AUTO_WATCH_PULL_REQUESTS_OPTIONS.to_json(),
             ),
             (
                 "SIDEBAR_SESSION_LINKS_OPTIONS",

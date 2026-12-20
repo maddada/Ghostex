@@ -19,16 +19,17 @@ pub(crate) fn sync_zmx_provider_existence(
     let candidates = sessions
         .iter()
         .filter(|session| {
-            session.get("lifecycleState").and_then(Value::as_str) == Some("running")
-                && matches!(
-                    session
-                        .get("providerState")
-                        .and_then(Value::as_object)
-                        .and_then(|provider| provider.get("lifecycleState"))
-                        .and_then(Value::as_str),
-                    Some("exists" | "missing")
-                )
-                && read_session_persistence_provider(session).as_deref() == Some("zmx")
+            matches!(
+                session.get("lifecycleState").and_then(Value::as_str),
+                Some("running" | "sleeping")
+            ) && matches!(
+                session
+                    .get("providerState")
+                    .and_then(Value::as_object)
+                    .and_then(|provider| provider.get("lifecycleState"))
+                    .and_then(Value::as_str),
+                Some("exists" | "missing")
+            ) && read_session_persistence_provider(session).as_deref() == Some("zmx")
                 && session
                     .get("createdAt")
                     .and_then(Value::as_str)
@@ -110,12 +111,24 @@ pub(crate) fn sync_zmx_provider_existence(
                 let mut update = Map::new();
                 update.insert("projectId".to_string(), json!(candidate_project_id.clone()));
                 update.insert("sessionId".to_string(), json!(candidate_session_id.clone()));
+                /*
+                CDXC:SessionSleep 2026-12-17 WHY:
+                GitHub #1747: a row stored asleep whose daemon is listed and has its socket is
+                running (its agent and memory are there), yet only running rows were checked, so
+                Native chats a start brought back without updating their row read as asleep for
+                a day while their whole tree ran. Such a row turns running again here, like a
+                running row whose daemon came back.
+                */
+                let woke_under_sleeping_row = next_provider_state == "exists"
+                    && current.get("lifecycleState").and_then(Value::as_str) == Some("sleeping");
                 update.insert(
                     "lifecycleState".to_string(),
                     json!(if next_provider_state == "missing"
                         && current.get("surface").and_then(Value::as_str) == Some("commands")
                     {
                         "stopped"
+                    } else if woke_under_sleeping_row {
+                        "running"
                     } else {
                         current
                             .get("lifecycleState")

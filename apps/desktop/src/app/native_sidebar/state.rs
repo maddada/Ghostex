@@ -24,12 +24,11 @@ pub(crate) struct NativeSidebarState {
     /// Where the sidebar menu button was last painted, so its menu can drop down from it.
     pub(crate) more_button_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Chief's row (native_sidebar/chief.rs): where it was last painted, for its menus; whether
-    /// the other computers' Chiefs are unfolded under it; and the agents its Change Agent offers
-    /// with the one it runs on, from the last `/api/chief` status.
+    /// the other computers' Chiefs are unfolded under it; and, per computer, the agents its Change
+    /// Agent offers (chief_agents.rs).
     pub(crate) chief_row_bounds: super::menus::MenuOwner,
     pub(crate) chief_others_expanded: bool,
-    pub(crate) chief_agents: Vec<(String, String)>,
-    pub(crate) chief_agent_id: Option<String>,
+    pub(crate) chief_agents: std::collections::HashMap<String, super::chief_agents::ChiefAgents>,
     /// The trigger of the menu the last outside press dismissed, and where that press landed: a
     /// click on that trigger made by the same press is the closing half of a toggle (menus.rs).
     pub(crate) menu_dismissed_by_press: Option<(String, gpui::Point<gpui::Pixels>)>,
@@ -66,6 +65,12 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_panel_timing: super::extension_panel::timing::ExtensionPanelRedrawTiming,
     /// The checklist an Add item field is open on, by `<extension>|<surface>|<block>`.
     pub(crate) extension_add_item: Option<String>,
+    /// The panel below the Projects list (extension_panel/dock.rs): its line's drag, whether the
+    /// pointer is on the line, its own scroll, and the split's bounds as last drawn.
+    pub(crate) extension_dock_drag: Option<super::extension_panel::ExtensionDockDrag>,
+    pub(crate) extension_dock_rail_hovered: bool,
+    pub(crate) extension_dock_scroll: ScrollHandle,
+    pub(crate) extension_dock_area: super::menus::MenuOwner,
     /// The side panel view's width as last drawn, which decides a map's layout there.
     pub(crate) extension_side_panel_width: f32,
     /// The hover texts of panels' project and session items (gx_store/panel_refs.rs).

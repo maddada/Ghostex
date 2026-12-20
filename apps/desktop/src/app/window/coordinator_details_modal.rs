@@ -500,7 +500,7 @@ impl GpuiCoordinatorDetailsModalWindow {
                             .min_w_0()
                             .text_size(px(13.5))
                             .text_color(p.foreground)
-                            .child(note.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(note.clone())),
                     )
                     .child(
                         div()

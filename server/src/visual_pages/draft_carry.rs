@@ -161,6 +161,7 @@ fn edits_in(kit: &Map<String, Value>, questions: &[PageQuestion]) -> (Vec<Edit>,
         .iter()
         .filter(|(key, _)| !owned.iter().any(|own| own == *key))
         .filter_map(|(_, value)| string_of(Some(value)))
+        .filter(|text| text != SKIPPED)
         .collect();
     (edits, notes)
 }
@@ -294,6 +295,16 @@ pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
 
 fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
     if super::questions::answered_in(record) {
+        return false;
+    }
+    // A replaced page handed its draft on (and forwards late ones), so its answers wait on the
+    // replacement, not here.
+    if record
+        .get("replacedBy")
+        .and_then(|by| by.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|by| super::store::page_exists(gxserver_state_dir, by))
+    {
         return false;
     }
     let Some(draft) = record.get("draft").and_then(Value::as_object) else {
@@ -579,7 +590,21 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
         }
         carry(gxserver_state_dir, id, newest, Mode::Replace);
         note_replaced(gxserver_state_dir, id, newest);
+        discard_draft(gxserver_state_dir, id);
     }
+}
+
+/// Drops a page's unsent draft: after it moved to the replacement, or when the agent retires the
+/// page with `ghostex page retire --discard-answers`.
+///
+/// CDXC:SessionChat 2026-12-17 WHY:
+/// Issue #1751: replaced pages kept their full draft (and the `draftCarried` they had received), so `page retire` called them "Kept" forever while `show --replaces` said they were retired. The draft lives on the replacement now.
+pub(super) fn discard_draft(gxserver_state_dir: &Path, id: &str) {
+    update_record(gxserver_state_dir, id, |record| {
+        let object = record.as_object_mut()?;
+        let had = object.remove("draft").is_some() | object.remove("draftCarried").is_some();
+        had.then_some(())
+    });
 }
 
 /// A new page in a chat that asks some of the same questions (same tag or issue number) as

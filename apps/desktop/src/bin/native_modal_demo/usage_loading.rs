@@ -221,15 +221,18 @@ fn limits_accounts_fixture() -> Vec<Value> {
             "claude",
             "Personal",
             "Max",
-            json!([grant(
-                "grant_autumn",
-                2,
-                &["five_hour", "seven_day", "seven_day_overage_included"]
-            )]),
+            // GitHub #1656: the week used up, Fable not, and a reset that only covers Fable
+            // (gxserver labels it `scope: "Fable"`) beside one that covers all usage.
             json!([
-                window("sevenDay", 99.0, 604_800, 1_049),
-                fable(100.0, 1_049)
+                json!({"id": "grant_fable", "expiresAt": at(2 * 1_440 + 250),
+                       "clears": ["seven_day_overage_included"], "scope": "Fable"}),
+                grant(
+                    "grant_autumn",
+                    5,
+                    &["five_hour", "seven_day", "seven_day_overage_included"]
+                )
             ]),
+            json!([window("sevenDay", 100.0, 604_800, 1_049), fable(0.0, 1_049)]),
         ),
     ]
 }
@@ -536,7 +539,7 @@ impl UsageWindowRoot {
         eprintln!("ask {id} again");
     }
 
-    /// The app reads this from Settings > Remote's update state; the preview's older computer has
+    /// The app reads this from Settings > Devices's update state; the preview's older computer has
     /// an update waiting.
     pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
         (!computer.this_computer).then(|| UpdateButton {
