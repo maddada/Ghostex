@@ -57,7 +57,7 @@ fn page_intro(tab: SettingsTabId) -> Option<String> {
 }
 
 /// A drawn preview a page keeps in view while only its rows scroll: above the rows across the
-/// page (Chat Box, Chat Transcript, Experience) or on the left beside them (Sidebar).
+/// page (Chat Box, Chat Transcript, small Experience windows) or on the left (Sidebar, Experience).
 ///
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User: "please make the settings all below the chat box demo / and also please make the below part scroll while the chat box demo stays shown up top sticky / do same thing in experience and in sidebar thing also (sidebar can stay on the left tho but only settings scorll)". The preview and the page title sit outside the scroll area, so only the rows (and the Power User Flags fold) scroll. Supersedes the same day's preview that slid along beside the rows (look_preview.rs, deleted).
