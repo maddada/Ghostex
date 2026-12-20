@@ -72,6 +72,14 @@ pub fn reference_menu_rows(href: &str) -> Vec<ReferenceMenuRow> {
     let LinkTarget::File(path) = target else {
         return Vec::new();
     };
+    if crate::composer::links::private_secret_file(&path) {
+        return vec![ReferenceMenuRow {
+            command: ordered! { "text": path, "type": "copyText" },
+            icon_path: "titlebar/copy.svg".into(),
+            label: "Copy private file path".into(),
+            disabled: None,
+        }];
+    }
     let position = file_position_from_href(href);
     let mut rows = Vec::new();
     let noun = path_noun(&path);

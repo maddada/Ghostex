@@ -133,6 +133,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let secret = self.can_attach_secret();
         match action {
             "moreActions" => self.show_actions(position, window, cx),
             "maximizeComposer" => self.toggle_maximized(window, cx),
@@ -140,15 +141,25 @@ impl NativeChatView {
             "transcribePreviousDictation" => self.transcribe_previous_dictation(window, cx),
             "dictationHistory" => self.open_dictation_history(cx),
             "attachPath"
-                if cfg!(target_os = "linux")
+                if (cfg!(target_os = "linux") || secret)
                     && self.chat_menu_toggled_shut(ATTACH_PATH_TRIGGER, cx) => {}
-            "attachPath" if cfg!(target_os = "linux") => {
+            "attachPath" if cfg!(target_os = "linux") || secret => {
                 self.menu_side = Some(super::option_menu::MenuSide::Right);
                 let trigger = button_trigger(self.composer_button_bounds.attach.get(), position);
-                self.show_chat_menu(vec![
-                    json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"files"}}),
-                    json!({"label":"Folders…","iconPath":"titlebar/folder.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"folders"}}),
-                ], trigger, 200.0, window, cx)
+                let mut rows = if cfg!(target_os = "linux") {
+                    vec![
+                        json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"files"}}),
+                        json!({"label":"Folders…","iconPath":"titlebar/folder.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"folders"}}),
+                    ]
+                } else {
+                    vec![
+                        json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments"}}),
+                    ]
+                };
+                if secret {
+                    rows.push(json!({"label":"Secret","iconPath":"titlebar/lock.svg","command":{"type":"answerSecretRequest","requestId":"composer-secret","open":true}}));
+                }
+                self.show_chat_menu(rows, trigger, 200.0, window, cx)
             }
             "attachPath" => self.host(
                 "pickAttachments",

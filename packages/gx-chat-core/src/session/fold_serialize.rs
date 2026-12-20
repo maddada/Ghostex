@@ -303,6 +303,7 @@ pub(crate) mod tests {
             coordinator_threads_patch: some(tag, "coordinatorThreadsPatch"),
             side_chats: some(tag, "sideChats"),
             side_chat_of: some(tag, "sideChatOf"),
+            can_attach_secret: Some(flag),
             secret_requests: some(tag, "secretRequests"),
             needs_you: some(tag, "needsYou"),
             branch_change: some(tag, "branchChange"),

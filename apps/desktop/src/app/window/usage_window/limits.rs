@@ -139,7 +139,7 @@ impl UsageWindowRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let now = chrono::Utc::now().timestamp_millis();
-        let accounts = super::limits_accounts::limits_accounts(&self.accounts, now);
+        let accounts = super::limits_accounts::limits_accounts(&self.accounts);
         if accounts.is_empty() {
             use crate::app::window::native_modal_kit::{
                 NoticeAction, NoticeCard, NoticeColors, bind_press,

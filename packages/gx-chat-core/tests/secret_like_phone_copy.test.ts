@@ -65,3 +65,26 @@ test('the phone copy flags what the core flags', async () => {
   expect(keys.length).toBe(fixture.generated.formats.length * fixture.generated.count);
   for (const key of keys) expect(looksLikeSecret(key), `missed a generated key: ${key}`).toBe(true);
 });
+
+test('a complete key gets one private offer and cannot enter a phone SSH command', async () => {
+  const load = async (name: string) => {
+    const source = readFileSync(path.join(here, '../../../apps/mobile/app/src/chat/rust', name), 'utf8');
+    // Only call pure functions. Leave native device dependencies out of the Node process.
+    const { transform } = await import('esbuild');
+    const { code: js } = await transform(source.replace(/^import .*;$/gm, ''), { loader: 'ts', format: 'esm' });
+    return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+  };
+  const { privatePaste } = await load('secretLike.ts');
+  const marker = joined('ghp_{}Invented707{}Marker123456789');
+  expect(privatePaste(marker)).toBe(true);
+  expect(privatePaste('-----BEGIN PRIVATE ' + 'KEY-----\ndemo\n-----END PRIVATE KEY-----')).toBe(true);
+  expect(privatePaste('https://example.org/' + marker)).toBe(false);
+  expect(privatePaste('ordinary text')).toBe(false);
+  const { sessionChatRpcCommand } = await load('transport.ts');
+  for (const type of ['attach', 'save']) {
+    expect(() => sessionChatRpcCommand('answerSecretRequest', { answer: { type, secret: marker } })).toThrow(
+      'This request needs a private chat link.'
+    );
+  }
+  expect(sessionChatRpcCommand('answerSecretRequest', { answer: { type: 'decline' } })).toContain('session-chat-rpc');
+});

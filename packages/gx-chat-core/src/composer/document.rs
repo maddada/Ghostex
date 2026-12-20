@@ -417,6 +417,9 @@ fn send_gate(state: &ChatState) -> SendGate {
 
 /// Why a send is refused outright, or `None`; a send that is only blocked is held instead.
 pub fn send_refused(state: &ChatState) -> Option<String> {
+    if crate::extras::secret_requests::saving_attachment(state) {
+        return Some("Wait for the secret to finish saving, then send again.".into());
+    }
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     send_refused_reason(&SendGate {
         can_send: true,

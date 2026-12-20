@@ -265,6 +265,8 @@ pub fn thread_brief_with_custom(
             "\n\nYou work in your own git worktree. Ghostex renames its temporary ghostex/<id> branch after this thread's title once you start; that is expected, so keep working on whichever branch is checked out.",
         );
     }
+    brief.push_str("\n\n");
+    brief.push_str(crate::agents::PRIVATE_LINK_NOTE);
     if custom.custom_mode {
         let rules = if custom.worker_rules.trim().is_empty() {
             super::customize::MINIMAL_CUSTOM_WORKER_STARTER

@@ -353,6 +353,7 @@ pub struct Document {
     /// The private secret request cards above the composer (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
+    pub can_attach_secret: Tri<bool>,
     /// The cards above the composer the core makes itself (`extras::composer_cards::project`):
     /// Agent not responding, Branch changed, and Coordinators v2 rollout cards. Family f.
     pub composer_cards: Tri<Value>,

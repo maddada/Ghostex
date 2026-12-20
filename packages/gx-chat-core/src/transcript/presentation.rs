@@ -283,7 +283,11 @@ fn project_message_quoting(
     // the message still gives the full blocks.
     // A quote of an earlier message's words shows as the quote pill it was sent from
     // (`quote_pills.rs`), linked to that message.
-    let displayed_body = if let Some(markdown) = &user_markdown {
+    let (words, secrets) = crate::extras::secret_requests::split_attachments(
+        user_markdown.as_deref().unwrap_or_default(),
+    );
+    let displayed_body = if is_user {
+        let markdown = words.as_ref();
         let comments = crate::composer::review_comments::collapse_review_comments(markdown);
         crate::composer::quote_pills::collapse_quotes(
             &comments,
@@ -365,6 +369,10 @@ fn project_message_quoting(
         }));
 
     let mut projected = message_keys(message);
+    let has_secrets = !secrets.is_empty();
+    if has_secrets {
+        projected.insert("secretAttachments".into(), Value::Array(secrets));
+    }
     projected.insert("text".to_string(), marked_body.into());
     projected.insert("copyText".to_string(), copy_text.clone().into());
     projected.insert(
@@ -548,6 +556,7 @@ fn project_message_quoting(
         "slashCommand".to_string(),
         (is_user
             && suppressed.is_null()
+            && !has_secrets
             && crate::transcript::local_command::is_slash_command_line(&copy_text))
         .into(),
     );
