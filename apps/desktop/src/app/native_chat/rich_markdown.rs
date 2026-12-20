@@ -1211,6 +1211,17 @@ fn code_wrap_default(id: &str, transcript_default: bool) -> bool {
     inbox_markdown(id) || transcript_default
 }
 
+#[test]
+fn inbox_code_wrap_is_independent_of_the_transcript() {
+    for id in ["ask-markdown:dock-ask:q1", "ask-markdown:status-details:s1"] {
+        assert!(code_wrap_default(id, false));
+        assert!(inbox_markdown(&format!("{id}:17")));
+    }
+    assert!(!code_wrap_default("message:1", false));
+    assert!(code_wrap_default("message:1", true));
+    assert!(!code_wrap_default("ask-markdown:queued-prompt:1", false));
+}
+
 impl NativeChatView {
     /// Whether this view (or its retained chat core) holds an unrecorded send that must not be
     /// dropped by warm-pool eviction (GitHub #1050).
@@ -2218,17 +2229,6 @@ impl NativeChatView {
 mod tests {
     use super::*;
     use gpui::{Render, TestAppContext, VisualTestContext};
-
-    #[test]
-    fn inbox_code_wrap_is_independent_of_the_transcript() {
-        for id in ["ask-markdown:dock-ask:q1", "ask-markdown:status-details:s1"] {
-            assert!(code_wrap_default(id, false));
-            assert!(inbox_markdown(&format!("{id}:17")));
-        }
-        assert!(!code_wrap_default("message:1", false));
-        assert!(code_wrap_default("message:1", true));
-        assert!(!code_wrap_default("ask-markdown:queued-prompt:1", false));
-    }
 
     thread_local! {
         /// How often [`seeded_text_view_state`] did not find the state the view parsed.
