@@ -138,7 +138,8 @@ pub(crate) struct SessionChatQueuePresentationCounts {
 impl SessionChatQueuePresentationCounts {
     fn add(&mut self, text: &str, state: &str) {
         self.total += 1;
-        self.failed += u64::from(state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED);
+        self.failed +=
+            u64::from(state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED);
         // CDXC:Sidebar 2026-12-20 DECISION: Count only user prompts on the row.
         // A startup send can also be the user's own message, so use the sender
         // envelope and the bare notices emitted by the coordinator runtime.
@@ -171,9 +172,9 @@ pub(crate) fn read_session_chat_queue_counts(
     db: &Connection,
 ) -> HashMap<(String, String), SessionChatQueuePresentationCounts> {
     let mut counts = HashMap::new();
-    let Ok(mut statement) = db.prepare(
-        "SELECT projectId, sessionId, text, state FROM session_chat_queued_prompts",
-    ) else {
+    let Ok(mut statement) =
+        db.prepare("SELECT projectId, sessionId, text, state FROM session_chat_queued_prompts")
+    else {
         return counts;
     };
     let Ok(mut rows) = statement.query([]) else {
@@ -186,7 +187,10 @@ pub(crate) fn read_session_chat_queue_counts(
             row.get_ref(2).ok().and_then(|v| v.as_str().ok()),
             row.get_ref(3).ok().and_then(|v| v.as_str().ok()),
         ) {
-            counts.entry((project, session)).or_default().add(text, state);
+            counts
+                .entry((project, session))
+                .or_default()
+                .add(text, state);
         }
     }
     counts

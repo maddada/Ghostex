@@ -205,7 +205,11 @@ pub(super) fn to_cli_session(
      * means "no queue" / "nothing failed", which is also what a daemon that
      * predates the queue publishes.
      */
-    insert_js(&mut map, "queuedUserPromptCount", &[p("queuedUserPromptCount")]);
+    insert_js(
+        &mut map,
+        "queuedUserPromptCount",
+        &[p("queuedUserPromptCount")],
+    );
     insert_js(&mut map, "queuedPromptCount", &[p("queuedPromptCount")]);
     insert_js(
         &mut map,
