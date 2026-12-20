@@ -2,7 +2,7 @@ use super::super::super::appearance::ChatAppearance;
 use gpui::{Hsla, rgb};
 
 pub(super) const CARD_WIDTH: f32 = 304.0;
-pub(super) const FLYOUT_WIDTH: f32 = 232.0;
+pub(crate) const FLYOUT_WIDTH: f32 = 232.0;
 pub(crate) const CARD_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(super) const ITEM_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 pub(super) const BAR_HEIGHT: f32 = 40.0;

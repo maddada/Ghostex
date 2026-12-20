@@ -437,6 +437,7 @@ impl ChatOptionMenuPanel {
             .as_ref()
             .and_then(|state| state.flyout)
             .filter(|_| self.menu.read(cx).windows.len() > self.depth + 1);
+        let side_list_chevron = self.menu.read(cx).side_list_place.chevron();
         let mut tray = div()
             .flex_shrink_0()
             .border_t_1()
@@ -715,7 +716,7 @@ impl ChatOptionMenuPanel {
                     if opens_flyout && !disabled {
                         right = right.child(
                             svg()
-                                .path("titlebar/chevron-right.svg")
+                                .path(side_list_chevron)
                                 .size(px(12.0 * scale))
                                 .flex_shrink_0()
                                 .text_color(palette.muted),
@@ -825,7 +826,7 @@ impl ChatOptionMenuPanel {
             )
             .child(
                 svg()
-                    .path("titlebar/chevron-right.svg")
+                    .path(self.menu.read(cx).side_list_place.chevron())
                     .flex_shrink_0()
                     .size(px(12.0 * scale))
                     .text_color(palette.muted),

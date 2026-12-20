@@ -474,6 +474,22 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let viewport = window.viewport_size();
+        // The card's left edge as `snap_to_window_with_margin` below leaves it.
+        let edge = px(WINDOW_MARGIN);
+        let card_left = trigger
+            .origin
+            .x
+            .min(viewport.width - px(CARD_WIDTH) - edge)
+            .max(edge);
+        let place = side_list_place(
+            card_left,
+            card_left + px(CARD_WIDTH),
+            px(FLYOUT_WIDTH),
+            edge,
+            viewport.width - edge,
+            px(FLYOUT_GAP),
+        );
         let menu = picker.menu.clone();
         let mut card = div()
             .id(SharedString::from(format!("{}-picker", self.config.id)))
@@ -534,7 +550,7 @@ impl ModelPickerField {
                     )
                 })
                 .child(self.render_rows(&menu, &tones, light, cx))
-                .child(self.render_traits(&menu, &tones, cx))
+                .child(self.render_traits(&menu, place, &tones, cx))
                 .child(self.render_hints(&menu, &tones));
         } else {
             card = card.child(
@@ -552,22 +568,6 @@ impl ModelPickerField {
             .and_then(|index| traits(&menu).get(index).cloned())
             .map(|setting| self.render_flyout(&setting, &tones, cx));
         let flyout_frame = picker.flyout_frame.clone();
-        let viewport = window.viewport_size();
-        // The card's left edge as `snap_to_window_with_margin` below leaves it.
-        let edge = px(WINDOW_MARGIN);
-        let card_left = trigger
-            .origin
-            .x
-            .min(viewport.width - px(CARD_WIDTH) - edge)
-            .max(edge);
-        let place = side_list_place(
-            card_left,
-            card_left + px(CARD_WIDTH),
-            px(FLYOUT_WIDTH),
-            edge,
-            viewport.width - edge,
-            px(FLYOUT_GAP),
-        );
         let below = trigger.origin.y + trigger.size.height + px(4.0);
         let opens_above = viewport.height - below < px(420.0) && trigger.origin.y > px(420.0);
         let position = if opens_above {
@@ -1007,7 +1007,13 @@ impl ModelPickerField {
     /// short vertical separator line between them (no boxed frames), and 3+ controls keep the
     /// compact centered icon + value bar. Tooltips never repeat a visible label. Mirrors
     /// `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
-    fn render_traits(&self, menu: &Value, tones: &Tones, cx: &mut Context<Self>) -> AnyElement {
+    fn render_traits(
+        &self,
+        menu: &Value,
+        place: SideListPlace,
+        tones: &Tones,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
@@ -1171,7 +1177,7 @@ impl ModelPickerField {
                         .when(!disabled, |right| {
                             right.child(
                                 svg()
-                                    .path("titlebar/chevron-right.svg")
+                                    .path(place.chevron())
                                     .size(px(12.0))
                                     .flex_shrink_0()
                                     .text_color(tones.muted),
