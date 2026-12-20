@@ -375,8 +375,14 @@ pub fn handle(
             crate::extras::being_built_reading::jump(state, context, &page)
         }
         "drop" if !id.is_empty() => {
+            if state.extras.panels.being_built.dropped.contains(&id) {
+                return Vec::new();
+            }
             let request_id = next_request_id();
-            state.extras.panels.board_change_requests.insert(request_id);
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::BeingBuiltDrop { id: id.clone() },
+            );
             state.extras.panels.being_built.dropped.insert(id.clone());
             if pages(state).is_empty() {
                 state.extras.panels.being_built.open = false;

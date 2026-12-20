@@ -810,6 +810,23 @@ impl NativeChatView {
                 }
             },
         );
+        #[cfg(not(ghostex_web))]
+        {
+            for (page_id, seen_only, at_ms) in
+                crate::app::pending_actions::in_flight_page_submits(&config.machine_id, cx)
+            {
+                runtime.call(
+                    "action",
+                    vec![json!({
+                        "type": "pageSubmitPending",
+                        "pageId": page_id,
+                        "seenOnly": seen_only,
+                        "atMs": at_ms,
+                    })],
+                );
+            }
+            crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
+        }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
                 wake_pending.store(false, std::sync::atomic::Ordering::Release);
@@ -1850,6 +1867,44 @@ impl NativeChatView {
         cx.emit(NativeChatEvent::Host(Value::Object(message)));
     }
 
+    /// Whether this chat's current Inbox or resource list mentions `page_id`, used to pick the
+    /// owning chat when routing a failed Live page submit error toast without duplicating toasts.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn mentions_page(&self, page_id: &str) -> bool {
+        let matches = |value: &Value| {
+            value
+                .get("pageId")
+                .or_else(|| value.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        };
+        let in_list = |arr: &Value| arr.as_array().is_some_and(|rows| rows.iter().any(matches));
+        in_list(&self.snapshot["workDock"]["rows"])
+            || in_list(&self.snapshot["workDock"]["recent"])
+            || in_list(&self.snapshot["workDock"]["statuses"]["rows"])
+            || in_list(&self.snapshot["workDock"]["snoozed"])
+            || in_list(&self.snapshot["openQuestions"]["items"])
+            || in_list(&self.snapshot["resourceIndex"])
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn shows_waiting_page_in_inbox(&self, page_id: &str) -> bool {
+        if self.pane_hidden || self.last_render.is_none() {
+            return false;
+        }
+        let matches = |value: &Value| {
+            value
+                .get("pageId")
+                .or_else(|| value.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        };
+        let in_list = |arr: &Value| arr.as_array().is_some_and(|rows| rows.iter().any(matches));
+        in_list(&self.snapshot["workDock"]["rows"])
+            || in_list(&self.snapshot["workDock"]["statuses"]["rows"])
+            || in_list(&self.snapshot["openQuestions"]["items"])
+    }
+
     /// Apply everything the runtime thread has drained since the last wake, then ask for one
     /// redraw.
     ///
@@ -1898,12 +1953,45 @@ impl NativeChatView {
             );
             drop_off_main_thread(row_details_before, cx);
         }
+        let snapshot_changed = !Arc::ptr_eq(&drawn, &self.snapshot);
+        let board_changed =
+            snapshot_changed && drawn["coordinatorBoard"] != self.snapshot["coordinatorBoard"];
+        let dock_changed = snapshot_changed
+            && (drawn["workDock"] != self.snapshot["workDock"]
+                || drawn["asyncQuestion"] != self.snapshot["asyncQuestion"]);
         let immediate = (!had_items && !self.items.is_empty())
-            || (!Arc::ptr_eq(&drawn, &self.snapshot)
+            || (snapshot_changed
                 && (drawn["optionLabels"] != self.snapshot["optionLabels"]
                     || drawn["optionMenu"] != self.snapshot["optionMenu"]
-                    || drawn["suggestions"] != self.snapshot["suggestions"]));
-        if Arc::ptr_eq(&drawn, &self.snapshot) {
+                    || drawn["suggestions"] != self.snapshot["suggestions"]
+                    || dock_changed
+                    || board_changed
+                    || drawn["openQuestions"] != self.snapshot["openQuestions"]
+                    || drawn["relayedApprovals"] != self.snapshot["relayedApprovals"]
+                    || drawn["secretRequests"] != self.snapshot["secretRequests"]));
+        if board_changed {
+            self.note_work_button(cx);
+            if self.board.docked {
+                gpui::App::notify(cx, self.board_dock_host.entity_id());
+            }
+        }
+        if saw_drained
+            && (dock_changed || self.snapshot["workDock"].is_object())
+            && !self.config.sidebar_session_id.is_empty()
+        {
+            let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
+            let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
+            let optimistic_pings = ping_count + async_q;
+            if crate::app::native_sidebar::status::OptimisticSidebarPings::set(
+                &self.config.sidebar_session_id,
+                cx.weak_entity(),
+                optimistic_pings,
+                cx,
+            ) {
+                cx.emit(NativeChatEvent::WorkButton);
+            }
+        }
+        if !snapshot_changed {
             drop(drawn);
         } else {
             self.remeasure_changed_quiet_rows(&drawn);

@@ -92,7 +92,11 @@ pub fn save_topic(state: &mut ChatState, words: &str, request_id: u64) -> crate:
         .as_ref()
         .and_then(|pending| pending.request_id)
     {
-        state.extras.panels.board_change_requests.insert(earlier);
+        state
+            .extras
+            .panels
+            .board_change_requests
+            .insert(earlier, crate::state::PendingBoardChange::Generic);
     }
     state.extras.panels.work_topic_pending = Some(PendingTopic {
         request_id: Some(request_id),

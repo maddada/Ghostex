@@ -200,46 +200,77 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     folded.result.state.agent_tasks = side.agent_tasks.clone();
     folded.result.state.workflows = side.workflows.clone();
 
+    let prev_epoch = previous_result.map(|result| result.epoch).unwrap_or(0);
+    let inc_epoch = folded.result.epoch;
+    let stale_inbox_version = inbox_version_is_stale(
+        prev_epoch,
+        previous_side.and_then(|state| state.inbox_version),
+        inc_epoch,
+        side.inbox_version,
+    );
+    if stale_inbox_version {
+        folded.result.state.inbox_version = previous_side.and_then(|state| state.inbox_version);
+        folded.result.state.later_question_ids =
+            previous_side.and_then(|state| state.later_question_ids.clone());
+        folded.result.state.removed_question_ids =
+            previous_side.and_then(|state| state.removed_question_ids.clone());
+        folded.result.state.retired_page_ids =
+            previous_side.and_then(|state| state.retired_page_ids.clone());
+        folded.result.state.starred_page_ids =
+            previous_side.and_then(|state| state.starred_page_ids.clone());
+        folded.result.state.opened_page_ids =
+            previous_side.and_then(|state| state.opened_page_ids.clone());
+        folded.result.state.read_ping_keys =
+            previous_side.and_then(|state| state.read_ping_keys.clone());
+        folded.result.state.reminded_question_ids =
+            previous_side.and_then(|state| state.reminded_question_ids.clone());
+        folded.result.state.later_question_until =
+            previous_side.and_then(|state| state.later_question_until.clone());
+    } else {
+        folded.result.state.inbox_version = side
+            .inbox_version
+            .or_else(|| previous_side.and_then(|state| state.inbox_version));
+        folded.result.state.later_question_ids = side
+            .later_question_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.later_question_ids.clone()));
+        folded.result.state.removed_question_ids = side
+            .removed_question_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.removed_question_ids.clone()));
+        folded.result.state.retired_page_ids = side
+            .retired_page_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.retired_page_ids.clone()));
+        folded.result.state.starred_page_ids = side
+            .starred_page_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.starred_page_ids.clone()));
+        folded.result.state.opened_page_ids = side
+            .opened_page_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.opened_page_ids.clone()));
+        folded.result.state.read_ping_keys = side
+            .read_ping_keys
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.read_ping_keys.clone()));
+        folded.result.state.reminded_question_ids = side
+            .reminded_question_ids
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.reminded_question_ids.clone()));
+        folded.result.state.later_question_until = side
+            .later_question_until
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.later_question_until.clone()));
+    }
     folded.result.state.retired_async_question_ids = side
         .retired_async_question_ids
         .clone()
         .or_else(|| previous_side.and_then(|state| state.retired_async_question_ids.clone()));
-    folded.result.state.later_question_ids = side
-        .later_question_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.later_question_ids.clone()));
     folded.result.state.agent_restarted_at = side
         .agent_restarted_at
         .clone()
         .or_else(|| previous_side.and_then(|state| state.agent_restarted_at.clone()));
-    folded.result.state.removed_question_ids = side
-        .removed_question_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.removed_question_ids.clone()));
-    folded.result.state.retired_page_ids = side
-        .retired_page_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.retired_page_ids.clone()));
-    folded.result.state.starred_page_ids = side
-        .starred_page_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.starred_page_ids.clone()));
-    folded.result.state.opened_page_ids = side
-        .opened_page_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.opened_page_ids.clone()));
-    folded.result.state.read_ping_keys = side
-        .read_ping_keys
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.read_ping_keys.clone()));
-    folded.result.state.reminded_question_ids = side
-        .reminded_question_ids
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.reminded_question_ids.clone()));
-    folded.result.state.later_question_until = side
-        .later_question_until
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.later_question_until.clone()));
 
     folded.result.state.unavailable_modes = side
         .unavailable_modes
@@ -267,10 +298,14 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.switch_to_native_wait.clone()));
 
-    folded.result.state.resource_index = carried(
-        side.resource_index.as_ref(),
-        previous_side.and_then(|state| state.resource_index.as_ref()),
-    );
+    folded.result.state.resource_index = if stale_inbox_version {
+        previous_side.and_then(|state| state.resource_index.clone())
+    } else {
+        carried(
+            side.resource_index.as_ref(),
+            previous_side.and_then(|state| state.resource_index.as_ref()),
+        )
+    };
 
     folded.result.state.async_questions_since = match &side.async_questions_since {
         Tri::Absent => previous_side
@@ -328,10 +363,14 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.returned_prompt.clone()));
 
-    folded.result.state.coordinator_threads = carried(
-        side.coordinator_threads.as_ref(),
-        previous_side.and_then(|state| state.coordinator_threads.as_ref()),
-    );
+    folded.result.state.coordinator_threads = if stale_inbox_version {
+        previous_side.and_then(|state| state.coordinator_threads.clone())
+    } else {
+        carried(
+            side.coordinator_threads.as_ref(),
+            previous_side.and_then(|state| state.coordinator_threads.as_ref()),
+        )
+    };
 
     folded.result.state.side_chats = side
         .side_chats
@@ -344,25 +383,34 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     } else {
         side.can_attach_secret
     };
-    folded.result.state.secret_requests = side
-        .secret_requests
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.secret_requests.clone()));
+    folded.result.state.secret_requests = if stale_inbox_version {
+        previous_side.and_then(|state| state.secret_requests.clone())
+    } else {
+        side.secret_requests
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.secret_requests.clone()))
+    };
 
-    folded.result.state.needs_you = side
-        .needs_you
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.needs_you.clone()));
+    folded.result.state.needs_you = if stale_inbox_version {
+        previous_side.and_then(|state| state.needs_you.clone())
+    } else {
+        side.needs_you
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.needs_you.clone()))
+    };
 
     folded.result.state.branch_change = side
         .branch_change
         .clone()
         .or_else(|| previous_side.and_then(|state| state.branch_change.clone()));
 
-    folded.result.state.session_work = side
-        .session_work
-        .clone()
-        .or_else(|| previous_side.and_then(|state| state.session_work.clone()));
+    folded.result.state.session_work = if stale_inbox_version {
+        previous_side.and_then(|state| state.session_work.clone())
+    } else {
+        side.session_work
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.session_work.clone()))
+    };
 
     folded.result.state.side_chat_of = side
         .side_chat_of
@@ -440,6 +488,24 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     };
 
     folded
+}
+
+/// True when an incoming frame/read carries a strictly older Inbox version than already applied
+/// (same epoch with smaller `inbox_version`, or strictly older non-zero epoch when both carry an
+/// `inbox_version`). A strictly newer `epoch` (for example after a gxserver restart) starts fresh.
+pub(crate) fn inbox_version_is_stale(
+    prev_epoch: i64,
+    prev_version: Option<u64>,
+    inc_epoch: i64,
+    inc_version: Option<u64>,
+) -> bool {
+    let (Some(prev), Some(inc)) = (prev_version, inc_version) else {
+        return false;
+    };
+    if prev_epoch > 0 && inc_epoch > 0 && inc_epoch != prev_epoch {
+        return inc_epoch < prev_epoch;
+    }
+    inc < prev
 }
 
 /// A side value the frame carries, else the one the fold held: `incoming ?? previous`, keeping

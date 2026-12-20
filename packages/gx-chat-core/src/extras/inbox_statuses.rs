@@ -190,24 +190,59 @@ pub fn mark_note_seen(
     seen: bool,
     request_id: u64,
 ) -> Option<crate::effect::Effect> {
-    let known = notes(state)
-        .iter()
-        .any(|note| text(note, "id").eq_ignore_ascii_case(id));
-    if !known {
+    let note = notes(state)
+        .into_iter()
+        .find(|note| text(note, "id").eq_ignore_ascii_case(id))?;
+    let key = note_key(id);
+    let id_lower = id.to_ascii_lowercase();
+    let sent_at = text(&note, "sentAt").to_string();
+    let already_seen = !state.extras.panels.status_note_reopening.contains(&id_lower)
+        && (super::work_cards::at_ms(text(&note, "seenAt")).is_some()
+            || state
+                .extras
+                .panels
+                .board_answer_for(&key, &sent_at)
+                .is_some());
+    // Double-click / double-hotkey dedupe: no-op when already in the target state.
+    if seen == already_seen {
         return None;
     }
-    let key = note_key(id);
+    let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
+    let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
+    let was_reopening = state.extras.panels.status_note_reopening.contains(&id_lower);
     if seen {
+        state.extras.panels.status_note_reopening.remove(&id_lower);
         state
             .extras
             .panels
             .board_answers
-            .insert(key, "Seen".to_string());
+            .insert(key.clone(), "Seen".to_string());
+        if sent_at.is_empty() {
+            state.extras.panels.board_answer_versions.remove(&key);
+        } else {
+            state
+                .extras
+                .panels
+                .board_answer_versions
+                .insert(key.clone(), sent_at);
+        }
     } else {
         state.extras.panels.board_answers.remove(&key);
+        state.extras.panels.board_answer_versions.remove(&key);
+        state.extras.panels.status_note_reopening.insert(id_lower.clone());
     }
     state.core.request_publish();
-    state.extras.panels.board_change_requests.insert(request_id);
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::MarkNoteSeen {
+            key,
+            id_lower,
+            seen,
+            previous_answer,
+            previous_version,
+            was_reopening,
+        },
+    );
     Some(crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -304,9 +339,20 @@ pub fn note_rows(
             })
             .unwrap_or(Value::Null);
         let key = note_key(id);
-        let marked_here = state.extras.panels.board_answers.get(&key);
+        let id_lower = id.to_ascii_lowercase();
+        let sent_at_raw = text(&note, "sentAt");
+        let reopening = state.extras.panels.status_note_reopening.contains(&id_lower);
+        let marked_here = if reopening {
+            None
+        } else {
+            state.extras.panels.board_answer_for(&key, sent_at_raw)
+        };
         let seen_here = marked_here.is_some();
-        let seen_at = super::work_cards::at_ms(text(&note, "seenAt"));
+        let seen_at = if reopening {
+            None
+        } else {
+            super::work_cards::at_ms(text(&note, "seenAt"))
+        };
         if seen_at.is_some() || seen_here {
             let at = seen_at.unwrap_or(now_ms);
             if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
@@ -316,9 +362,7 @@ pub fn note_rows(
             // words"); a plain Seen or Not now says Seen.
             let answer = Some(text(&note, "answer"))
                 .filter(|answer| !answer.is_empty())
-                .or(marked_here
-                    .map(String::as_str)
-                    .filter(|mark| *mark != "Seen"))
+                .or(marked_here.filter(|mark| *mark != "Seen"))
                 .unwrap_or_default();
             seen.push((
                 at,
@@ -481,11 +525,19 @@ fn answer_suggestion(
         "reply" if !words.is_empty() => "reply",
         _ => return None,
     };
-    let known = notes(state).iter().any(|note| {
+    let note = notes(state).into_iter().find(|note| {
         text(note, "id").eq_ignore_ascii_case(&id)
             && (note["answerable"] == true || (op == "reply" && note["replyable"] == true))
-    });
-    if !known {
+    })?;
+    let key = note_key(&id);
+    let sent_at = text(&note, "sentAt").to_string();
+    // Double-click / double-hotkey dedupe: ignore if this suggestion version was already answered.
+    if state
+        .extras
+        .panels
+        .board_answer_for(&key, &sent_at)
+        .is_some()
+    {
         return None;
     }
     let mark = if op == "do" {
@@ -493,13 +545,33 @@ fn answer_suggestion(
     } else {
         format!("Replied: {words}")
     };
+    let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
+    let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
     state
         .extras
         .panels
-        .board_answers
-        .insert(note_key(&id), mark);
+        .status_note_reopening
+        .remove(&id.to_ascii_lowercase());
+    state.extras.panels.board_answers.insert(key.clone(), mark);
+    if sent_at.is_empty() {
+        state.extras.panels.board_answer_versions.remove(&key);
+    } else {
+        state
+            .extras
+            .panels
+            .board_answer_versions
+            .insert(key.clone(), sent_at);
+    }
     state.core.request_publish();
-    state.extras.panels.board_change_requests.insert(request_id);
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::AnswerSuggestion {
+            key,
+            previous_answer,
+            previous_version,
+            reply_text: (op == "reply").then(|| words.clone()),
+        },
+    );
     Some(crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,

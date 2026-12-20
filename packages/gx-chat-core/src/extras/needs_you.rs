@@ -68,7 +68,6 @@ pub fn rows_split(
     else {
         return (Vec::new(), Vec::new());
     };
-    let answers = &state.extras.panels.board_answers;
     let mut live = Vec::new();
     let mut snoozed_rows = Vec::new();
     for item in items {
@@ -85,7 +84,12 @@ pub fn rows_split(
         // gxserver confirms; other clients drop it with the server's frame. A refused answer
         // takes its pick back (`coordinator_board::settle_answer`), so the row returns with a
         // toast saying why.
-        if answers.contains_key(&key) {
+        if state
+            .extras
+            .panels
+            .board_answer_for(&key, text(item, "askedAt"))
+            .is_some()
+        {
             continue;
         }
         let at = at_ms(text(item, "askedAt")).unwrap_or(now_ms);
@@ -211,12 +215,17 @@ pub fn rows_split(
 /// server/src/session_needs_you/store.rs `restore`). A Not needed the agent was not told of yet is
 /// never told.
 pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effect::Effect {
-    state
-        .extras
-        .panels
-        .board_answers
-        .remove(&format!("needs-you:{tag}"));
-    state.extras.panels.board_change_requests.insert(request_id);
+    let key = format!("needs-you:{tag}");
+    let previous_answer = state.extras.panels.board_answers.remove(&key);
+    let previous_version = state.extras.panels.board_answer_versions.remove(&key);
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::ReopenTodo {
+            key,
+            previous_answer,
+            previous_version,
+        },
+    );
     state.core.request_publish();
     crate::effect::Effect::SendRpc {
         request_id,

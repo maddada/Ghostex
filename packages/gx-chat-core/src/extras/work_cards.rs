@@ -1094,7 +1094,7 @@ pub(crate) fn done_answer_key(item: &Value) -> Option<String> {
         && !asks_open
         && !thread_waiting
         && !already_done)
-        .then(|| format!("work-done:{}:{}", text(item, "ref"), text(item, "at")))
+        .then(|| format!("work-done:{}", text(item, "ref")))
 }
 
 /// A Needs you item's Done button (`done_answer_key`), as an ask's answer buttons are built.
@@ -1241,17 +1241,136 @@ fn short_item_id(item: &Value) -> String {
     }
 }
 
-/// Whether an open ask or to-do is snoozed now: gxserver's `snoozedUntil`, or a snooze sent from
-/// here. An Unsnooze sent from here (`UNSNOOZED_HELD_MS`) wins over gxserver's end until the wire
-/// agrees.
-pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) -> bool {
-    match state.extras.panels.work_snoozed.get(key) {
-        Some(until) if *until < 0 && now_ms < -*until => false,
-        local => {
-            at_ms(text(ask, "snoozedUntil")).is_some_and(|until| until > now_ms)
-                || local.is_some_and(|until| *until > now_ms)
+/// Looks up `(version, server_snoozed_until)` for a work ask (`work-ask:<ref>:<tag>`) or to-do
+/// (`needs-you:<tag>`), so optimistic Snooze / Unsnooze entries bind to that exact ask version and
+/// hold Unsnooze until the server clears or replaces `snoozedUntil`.
+pub(crate) fn ask_snooze_meta(state: &ChatState, key: &str) -> (String, Option<String>) {
+    if let Some(tag) = key.strip_prefix("needs-you:") {
+        if let Some(item) = state
+            .session
+            .needs_you
+            .as_ref()
+            .and_then(|value| value["items"].as_array())
+            .and_then(|items| items.iter().find(|item| text(item, "tag") == tag))
+        {
+            let until = text(item, "snoozedUntil");
+            return (
+                text(item, "askedAt").to_string(),
+                (!until.is_empty()).then(|| until.to_string()),
+            );
+        }
+        return (String::new(), None);
+    }
+    if let Some(rest) = key.strip_prefix("work-ask:") {
+        if let Some((reference, tag)) = rest.split_once(':') {
+            if let Some(ask) = work_of(state)
+                .and_then(|work| work["items"].as_array())
+                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
+                .and_then(|item| item["asks"].as_array())
+                .and_then(|asks| {
+                    asks.iter()
+                        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
+                })
+            {
+                let until = text(ask, "snoozedUntil");
+                return (
+                    text(ask, "askedAt").to_string(),
+                    (!until.is_empty()).then(|| until.to_string()),
+                );
+            }
         }
     }
+    (String::new(), None)
+}
+
+/// Delivery salt for a `work-done:<ref>` completion: combines the item's current `at` timestamp
+/// with the client's monotonic completion generation so reopening an item and pressing Done again
+/// produces a distinct `sendRequestId` while retries of the same completion reuse the captured id.
+pub(crate) fn done_delivery_salt(state: &ChatState, key: &str, generation: u64) -> String {
+    let Some(reference) = key.strip_prefix("work-done:") else {
+        return String::new();
+    };
+    let at = work_of(state)
+        .and_then(|work| work["items"].as_array())
+        .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
+        .map(|item| text(item, "at"))
+        .unwrap_or_default();
+    if at.is_empty() {
+        format!("g{generation}")
+    } else {
+        format!("{at}-g{generation}")
+    }
+}
+
+/// Looks up the current version fingerprint (`askedAt` / `sentAt` / `at`) for any board/Inbox
+/// answer key so optimistic entries bind to that exact item version.
+pub(crate) fn item_version_for_key(state: &ChatState, key: &str) -> String {
+    if let Some(tag) = key.strip_prefix("needs-you:") {
+        return state
+            .session
+            .needs_you
+            .as_ref()
+            .and_then(|value| value["items"].as_array())
+            .and_then(|items| items.iter().find(|item| text(item, "tag") == tag))
+            .map(|item| text(item, "askedAt").to_string())
+            .unwrap_or_default();
+    }
+    if let Some(id) = key.strip_prefix("status-note:") {
+        return state
+            .session
+            .needs_you
+            .as_ref()
+            .and_then(|value| value["statuses"].as_array())
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|note| text(note, "id").eq_ignore_ascii_case(id))
+            })
+            .map(|note| text(note, "sentAt").to_string())
+            .unwrap_or_default();
+    }
+    if let Some(rest) = key.strip_prefix("work-ask:") {
+        if let Some((reference, tag)) = rest.split_once(':') {
+            return work_of(state)
+                .and_then(|work| work["items"].as_array())
+                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
+                .and_then(|item| item["asks"].as_array())
+                .and_then(|asks| {
+                    asks.iter()
+                        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
+                })
+                .map(|ask| text(ask, "askedAt").to_string())
+                .unwrap_or_default();
+        }
+    }
+    String::new()
+}
+
+/// Whether an open ask or to-do is snoozed now: gxserver's `snoozedUntil`, or a snooze/unsnooze
+/// sent from here (version-bound, held until server confirms — no fixed-duration timer).
+pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) -> bool {
+    let ask_version = text(ask, "askedAt");
+    let server_until = text(ask, "snoozedUntil");
+    if let Some(entry) = state.extras.panels.work_snoozed.get(key) {
+        let same_version = entry.version.is_empty()
+            || ask_version.is_empty()
+            || entry.version == ask_version;
+        if same_version {
+            match entry.until_ms {
+                Some(until) => return until > now_ms,
+                None => {
+                    // Optimistic Unsnooze: hold while RPC is in flight or while the server still
+                    // reports the exact `snoozedUntil` we unsnoozed (or any value if we had none).
+                    if entry.in_flight
+                        || entry.replaced_server_until.is_none()
+                        || entry.replaced_server_until.as_deref() == Some(server_until)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    at_ms(server_until).is_some_and(|until| until > now_ms)
 }
 
 /// Whether an open work ask or to-do is only a reminder: gxserver marked it `reminder: true`
@@ -1271,11 +1390,19 @@ pub(crate) fn reminder_of(ask: &Value, key: &str, state: &ChatState, now_ms: i64
     if snoozed(ask, key, state, now_ms) {
         return false;
     }
-    match state.extras.panels.work_snoozed.get(key) {
-        Some(until) if *until < 0 => false,
-        Some(until) if *until > 0 && *until <= now_ms => true,
-        _ => at_ms(text(ask, "snoozedUntil")).is_some_and(|until| until <= now_ms),
+    let ask_version = text(ask, "askedAt");
+    if let Some(entry) = state.extras.panels.work_snoozed.get(key) {
+        let same_version = entry.version.is_empty()
+            || ask_version.is_empty()
+            || entry.version == ask_version;
+        if same_version {
+            return match entry.until_ms {
+                None => false,
+                Some(until) => until > 0 && until <= now_ms,
+            };
+        }
     }
+    at_ms(text(ask, "snoozedUntil")).is_some_and(|until| until <= now_ms)
 }
 
 /// Whether a waiting form or page is back from a snooze that ended (gxserver's
@@ -1287,16 +1414,8 @@ pub(crate) fn question_reminded(state: &ChatState, id: &str, now_ms: i64) -> boo
         .reminded_question_ids
         .iter()
         .any(|known| known == id)
-        || state
-            .session
-            .later_question_until
-            .get(id)
-            .is_some_and(|until| *until <= now_ms)
+        || crate::questions::later::later_until(state, id).is_some_and(|until| until <= now_ms)
 }
-
-/// How long an Unsnooze sent from here holds over gxserver's `snoozedUntil` (`snoozed`): the
-/// round trip, with room to spare.
-pub const UNSNOOZED_HELD_MS: i64 = 60_000;
 
 /// When a snoozed ask, to-do, form or page comes back, as its dock row says it: "back in 40m",
 /// "back in 5h", "back in 2d".
@@ -1318,7 +1437,7 @@ pub(crate) fn snooze_end(ask: &Value, key: &str, state: &ChatState) -> i64 {
         .panels
         .work_snoozed
         .get(key)
-        .copied()
+        .and_then(|entry| entry.until_ms)
         .filter(|until| *until > 0)
         .into_iter()
         .chain(at_ms(text(ask, "snoozedUntil")))
@@ -1567,7 +1686,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // Lines of work and threads on no item, as the Work panel lists them.
         .filter(|item| text(item, "status") != "dropped")
         .collect();
-    let answers = &state.extras.panels.board_answers;
     let mut later: Vec<(i64, Value)> = Vec::new();
     for item in &items {
         for ask in item["asks"].as_array().into_iter().flatten() {
@@ -1618,18 +1736,24 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 continue;
             }
             let key = format!("work-ask:{}:{ask_tag}", text(item, "ref"));
+            let ask_version = text(ask, "askedAt");
             // Answered here: it leaves at once, as a to-do does (CDXC:SessionChat 2026-12-07 in
-            // `needs_you::rows_split`).
-            if answers.contains_key(&key) {
+            // `needs_you::rows_split`). Bound to `askedAt` so a new ask version shows at once.
+            if state
+                .extras
+                .panels
+                .board_answer_for(&key, ask_version)
+                .is_some()
+            {
                 continue;
             }
             // A snoozed ask waits out of the live rows until its end, under Snoozed.
             let is_snoozed = snoozed(ask, &key, state, now_ms);
-            let at = at_ms(text(ask, "askedAt")).unwrap_or(now_ms);
+            let at = at_ms(ask_version).unwrap_or(now_ms);
             let card = ask_card(
                 item,
                 ask,
-                answers.get(&key).map(String::as_str),
+                state.extras.panels.board_answer_for(&key, ask_version),
                 at,
                 now_ms,
                 context,
@@ -1701,7 +1825,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "commandRun": super::needs_you_command::current_run(state, &key),
                 // The words sent from here as its Reply, which its Reply button shows until gxserver
                 // settles it (an answer picked from its buttons is marked on that button instead).
-                "replied": replied_words(ask, answers.get(&key).map(String::as_str)),
+                "replied": replied_words(ask, state.extras.panels.board_answer_for(&key, ask_version)),
                 "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")) },
                 // Its question, by its words (`item_references.rs`); its item when it has no tag.
                 "mention": mention,
@@ -1854,7 +1978,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }
         // Done pressed here: it leaves at once, as an answered ask does (CDXC:SessionChat
         // 2026-12-07 in `needs_you::rows_split`); a refused Done takes the pick back and it returns.
-        if answers.contains_key(&key) {
+        if state.extras.panels.board_answer_for(&key, "").is_some() {
             continue;
         }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
@@ -2577,13 +2701,9 @@ pub fn panel_actions_with(
             return Value::Null;
         };
         let key = format!("work-ask:{reference}:{tag}");
-        let at = at_ms(text(ask, "askedAt")).unwrap_or(now_ms);
-        let picked = state
-            .extras
-            .panels
-            .board_answers
-            .get(&key)
-            .map(String::as_str);
+        let ask_version = text(ask, "askedAt");
+        let at = at_ms(ask_version).unwrap_or(now_ms);
+        let picked = state.extras.panels.board_answer_for(&key, ask_version);
         let card = ask_card(item, ask, picked, at, now_ms, context);
         let asked_in = item["history"]
             .as_array()
@@ -2849,8 +2969,7 @@ fn question_rows(state: &ChatState, context: &ChatContext, now_ms: i64) -> Vec<(
 /// The forms and pages snoozed until a set time (not those put off For later with no end), as
 /// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Back to unanswered").
 fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
-    let until = &state.session.later_question_until;
-    if until.is_empty() {
+    if !crate::questions::later::has_any_later_until(state) {
         return Vec::new();
     }
     let later = crate::questions::later::later_ids_at(state, now_ms);
@@ -2858,7 +2977,10 @@ fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
         crate::questions::open_questions::all_waiting(state)
             .into_iter()
             .filter(|asker| later.contains(&asker.id))
-            .filter(|asker| until.get(&asker.id).is_some_and(|at| *at > now_ms))
+            .filter(|asker| {
+                crate::questions::later::later_until(state, &asker.id)
+                    .is_some_and(|at| at > now_ms)
+            })
             .collect();
     question_rows_of(state, askers, now_ms)
         .into_iter()
@@ -2867,7 +2989,7 @@ fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
                 .strip_prefix("dock-questions:")
                 .unwrap_or_default()
                 .to_string();
-            let back = until.get(&id).copied().unwrap_or(now_ms);
+            let back = crate::questions::later::later_until(state, &id).unwrap_or(now_ms);
             row["snooze"] = Value::Null;
             // When it is back, in the age's place.
             row["age"] = json!(back_in(back, now_ms));
@@ -3754,8 +3876,18 @@ pub fn snoozes_end_at(state: &ChatState, now_ms: i64) -> Option<i64> {
         .into_iter()
         .flatten()
         .filter_map(|item| at_ms(text(item, "snoozedUntil")));
-    let local = state.extras.panels.work_snoozed.values().copied();
-    let questions = state.session.later_question_until.values().copied();
+    let local = state
+        .extras
+        .panels
+        .work_snoozed
+        .values()
+        .filter_map(|entry| entry.until_ms);
+    let questions = state
+        .session
+        .later_question_until
+        .values()
+        .copied()
+        .chain(state.questions.later.pending_until.values().copied());
     let undo = state
         .extras
         .panels
@@ -3787,10 +3919,11 @@ pub struct WorkInputs {
     /// The stamp of the panels `answers` was read from.
     panels: u64,
     answers: BTreeMap<String, String>,
+    answer_versions: BTreeMap<String, String>,
     /// The newest turn's line rides on "Worked for" while that shows (`merged_turn`).
     worked: bool,
     /// Snoozes sent from here (`snoozed`).
-    snoozed: BTreeMap<String, i64>,
+    snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
 }
 
 /// Whether the chat's last message is a reply with words in it.
@@ -3819,6 +3952,7 @@ impl WorkInputs {
             last_has_words: last_has_words(state),
             panels: state.extras.panels.stamp(),
             answers: state.extras.panels.board_answers.clone(),
+            answer_versions: state.extras.panels.board_answer_versions.clone(),
             worked: worked(state),
             snoozed: state.extras.panels.work_snoozed.clone(),
         }
@@ -3839,6 +3973,7 @@ impl WorkInputs {
             last_has_words: had_words,
             panels,
             answers,
+            answer_versions,
             worked: was_worked,
             snoozed,
         } = self;
@@ -3870,6 +4005,7 @@ impl WorkInputs {
         let panels_now = state.extras.panels.stamp();
         if *panels != panels_now {
             if *answers != state.extras.panels.board_answers
+                || *answer_versions != state.extras.panels.board_answer_versions
                 || *snoozed != state.extras.panels.work_snoozed
             {
                 return false;
@@ -3925,7 +4061,6 @@ pub fn dock_row_keys(
             }
         }
     }
-    let answers = &state.extras.panels.board_answers;
     if let Some(items) = state
         .session
         .needs_you
@@ -3949,7 +4084,13 @@ pub fn dock_row_keys(
                 continue;
             }
             let key = format!("needs-you:{tag}");
-            if answers.contains_key(&key) || snoozed(item, &key, state, now_ms) {
+            if state
+                .extras
+                .panels
+                .board_answer_for(&key, text(item, "askedAt"))
+                .is_some()
+                || snoozed(item, &key, state, now_ms)
+            {
                 continue;
             }
             keys.insert(key);
@@ -3973,13 +4114,21 @@ pub fn dock_row_keys(
                     continue;
                 }
                 let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
-                if answers.contains_key(&key) || snoozed(ask, &key, state, now_ms) {
+                if state
+                    .extras
+                    .panels
+                    .board_answer_for(&key, text(ask, "askedAt"))
+                    .is_some()
+                    || snoozed(ask, &key, state, now_ms)
+                {
                     continue;
                 }
                 keys.insert(key);
             }
             if let Some(key) = done_answer_key(item) {
-                if !item_covered_by_open_live_page(state, item) && !answers.contains_key(&key) {
+                if !item_covered_by_open_live_page(state, item)
+                    && state.extras.panels.board_answer_for(&key, "").is_none()
+                {
                     keys.insert(key);
                 }
             }
@@ -4052,9 +4201,13 @@ pub struct DockInputs {
     /// Panels stamp + only the fields `dock_with` actually reads.
     panels_stamp: u64,
     board_answers: BTreeMap<String, String>,
-    work_snoozed: BTreeMap<String, i64>,
+    board_answer_versions: BTreeMap<String, String>,
+    status_note_reopening: std::collections::BTreeSet<String>,
+    work_snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
     page_question_counts: BTreeMap<String, (u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
+    pending_page_submits: BTreeMap<String, crate::state::PendingPageSubmit>,
+    secret_request_optimistic_closed: BTreeMap<String, String>,
     command_runs: BTreeMap<String, Value>,
     inbox_pings_read: (
         std::collections::BTreeSet<String>,
@@ -4118,9 +4271,13 @@ impl DockInputs {
             clock_format: context.clock_format,
             panels_stamp: p.stamp(),
             board_answers: p.board_answers.clone(),
+            board_answer_versions: p.board_answer_versions.clone(),
+            status_note_reopening: p.status_note_reopening.clone(),
             work_snoozed: p.work_snoozed.clone(),
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
+            pending_page_submits: p.pending_page_submits.clone(),
+            secret_request_optimistic_closed: p.secret_request_optimistic_closed.clone(),
             command_runs: p.command_runs.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
             inbox_statuses_all: p.inbox_statuses.all,
@@ -4173,9 +4330,13 @@ impl DockInputs {
             clock_format,
             panels_stamp,
             board_answers,
+            board_answer_versions,
+            status_note_reopening,
             work_snoozed,
             page_question_counts,
             answered_page_ids,
+            pending_page_submits,
+            secret_request_optimistic_closed,
             command_runs,
             inbox_pings_read,
             inbox_statuses_all,
@@ -4240,9 +4401,13 @@ impl DockInputs {
             return DockMatch::Same;
         }
         if *board_answers != p.board_answers
+            || *board_answer_versions != p.board_answer_versions
+            || *status_note_reopening != p.status_note_reopening
             || *work_snoozed != p.work_snoozed
             || *page_question_counts != p.page_question_counts
             || *answered_page_ids != p.answered_page_ids
+            || *pending_page_submits != p.pending_page_submits
+            || *secret_request_optimistic_closed != p.secret_request_optimistic_closed
             || *command_runs != p.command_runs
             || inbox_pings_read.0 != p.inbox_pings.read
             || inbox_pings_read.1 != p.inbox_pings.unread

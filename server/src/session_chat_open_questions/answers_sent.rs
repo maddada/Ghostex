@@ -22,7 +22,7 @@ const SENT_LIMIT: usize = 200;
 static SENT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The forms and pages marked answered by a send.
-pub(super) fn sent_ids(
+pub(crate) fn sent_ids(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
@@ -62,6 +62,8 @@ pub(crate) fn mark(
         if write_id_list(state, &db, project_id, session_id, SENT_KEY, &sent).is_err() {
             return Vec::new();
         }
+        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         marked
     };
     refresh_soon(state, project_id, session_id);
@@ -90,6 +92,8 @@ pub(crate) fn take_back(state: &AppState, project_id: &str, session_id: &str, id
         {
             return;
         }
+        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     }
     refresh_soon(state, project_id, session_id);
 }

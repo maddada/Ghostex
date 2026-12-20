@@ -409,6 +409,11 @@ pub struct ChatSideState {
     pub queue: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_version: Option<u64>,
+    /// Monotonic per-session counter bumped on every Inbox/open-questions/work/needs-you/secret
+    /// mutation on gxserver. Older frames with a strictly lower `inboxVersion` never overwrite
+    /// newer Inbox state on clients. Optional and ignored by older phones (11.2.1+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_version: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<crate::shared::Shared<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

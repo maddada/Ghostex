@@ -1131,7 +1131,13 @@ pub fn answer(
         "label": picked.label,
     });
     local.errors.remove(&key);
+    if !label.is_empty() {
+        // Optimistic immediate transition: leaves open Inbox rows and drops counts on the click;
+        // rolled back with an error if gxserver refuses.
+        local.sent.insert(key.clone(), label.clone());
+    }
     local.calls.insert(request_id, (key, label));
+    state.core.request_publish();
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSessionChatPrompt,
@@ -1139,8 +1145,9 @@ pub fn answer(
     })
 }
 
-/// Takes the answer to [`answer`]: applied, the card reads "answered here" until gxserver's frame
-/// says so; refused, the card shows why and stays open. `false` when `request_id` is not one.
+/// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
+/// card ended; refused, rolls back the optimistic answer so the card returns open with its error.
+/// `false` when `request_id` is not one.
 pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
     let local = &mut state.extras.relayed_approvals;
     let Some((key, label)) = local.calls.remove(&request_id) else {
@@ -1153,26 +1160,48 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
             local.sent.insert(key, label);
         }
         Err(message) => {
+            local.sent.remove(&key);
             let message = if message.trim().is_empty() {
                 "Could not answer the thread's card. Try again.".to_string()
             } else {
                 message
             };
             local.errors.insert(key, message);
+            state.core.request_publish();
         }
     }
     true
 }
 
-/// Forgets what this client sent for cards gxserver no longer lists open.
+/// Forgets what this client sent for cards gxserver no longer lists open, while preserving any
+/// in-flight call and protecting against older servers that omit `inboxVersion`.
 pub fn receive(state: &mut ChatState) {
     let open: Vec<String> = relayed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")
         .map(|card| text(card, "key").to_string())
         .collect();
+    let has_inbox_version = state.session.server_inbox_version.is_some();
     let local = &mut state.extras.relayed_approvals;
-    local.sent.retain(|key, _| open.contains(key));
+    let in_flight: std::collections::BTreeSet<String> = local
+        .calls
+        .values()
+        .map(|(key, _)| key.clone())
+        .collect();
+    if has_inbox_version {
+        local
+            .sent
+            .retain(|key, _| open.contains(key) || in_flight.contains(key));
+    } else {
+        // Without a server inboxVersion guard, keep settled keys bounded so an out-of-order frame
+        // cannot resurrect an already-answered approval card.
+        const MAX_KEPT: usize = 128;
+        if local.sent.len() > MAX_KEPT {
+            local
+                .sent
+                .retain(|key, _| open.contains(key) || in_flight.contains(key));
+        }
+    }
     local.errors.retain(|key, _| open.contains(key));
     local.autopilot_left.retain(|key| open.contains(key));
 }

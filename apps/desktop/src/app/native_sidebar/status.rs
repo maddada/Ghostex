@@ -516,3 +516,59 @@ pub(crate) fn pending_question_fill(
     (pending_question && settings["highlightPendingQuestions"].as_bool() == Some(true))
         .then(|| rgb(0xf472b6).opacity(0.12))
 }
+
+/// Live optimistic unread-ping counts reported by open `NativeChatView`s, keyed by
+/// `sidebar_session_id`. Tracks every live reporting view (e.g. main chat + side-panel chat for
+/// the same session) via `WeakEntity`, ordered by most recent update so closing one view never
+/// drops the override while another reporting view remains alive, and entries expire cleanly once
+/// all reporting views drop.
+#[derive(Default)]
+pub(crate) struct OptimisticSidebarPings {
+    by_session: std::collections::HashMap<
+        String,
+        Vec<(gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>, u64)>,
+    >,
+}
+
+impl gpui::Global for OptimisticSidebarPings {}
+
+impl OptimisticSidebarPings {
+    /// Updates the optimistic unread-ping count for `sidebar_session_id`. Returns `true` when the
+    /// effective count for this session changed (so the caller can notify the sidebar to repaint
+    /// in the same frame).
+    pub(crate) fn set(
+        sidebar_session_id: &str,
+        view: gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+        count: u64,
+        cx: &mut gpui::App,
+    ) -> bool {
+        if sidebar_session_id.is_empty() {
+            return false;
+        }
+        let table = cx.default_global::<Self>();
+        table.by_session.retain(|_, reporters| {
+            reporters.retain(|(weak, _)| weak.upgrade().is_some());
+            !reporters.is_empty()
+        });
+        let reporters = table
+            .by_session
+            .entry(sidebar_session_id.to_string())
+            .or_default();
+        let previous = reporters.last().map(|(_, c)| *c);
+        reporters.retain(|(existing, _)| existing != &view);
+        reporters.push((view, count));
+        previous != Some(count)
+    }
+
+    /// Returns the most recently reported live chat view's optimistic unread-ping count for
+    /// `sidebar_session_id`, if any reporting chat view is still mounted.
+    pub(crate) fn get(sidebar_session_id: &str, cx: &gpui::App) -> Option<u64> {
+        let table = cx.try_global::<Self>()?;
+        let reporters = table.by_session.get(sidebar_session_id)?;
+        reporters
+            .iter()
+            .rev()
+            .find(|(weak, _)| weak.upgrade().is_some())
+            .map(|(_, count)| *count)
+    }
+}

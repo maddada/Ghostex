@@ -994,7 +994,12 @@ impl NativeChatView {
                 };
                 match action {
                     ReplyAction::Send => self.invoke(
-                        serde_json::json!({"type": "questionsReply", "id": id, "text": words}),
+                        serde_json::json!({
+                            "type": "questionsReply",
+                            "id": id,
+                            "text": words,
+                            "reply": reply,
+                        }),
                         cx,
                     ),
                     ReplyAction::AddToPrompt => self.append_prompt(&words, cx),

@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use super::super::focus_perform::RowFocusOptions;
 use super::feed::{read_notification_feed, remove_notification_device, update_notification_feed};
+use super::feeds::PendingFeedOpKind;
 use crate::GhostexGpuiApp;
 
 /// The row an `open` names, as the ids the focus and the reveal need.
@@ -164,40 +165,54 @@ impl GhostexGpuiApp {
                     return;
                 };
                 self.notifications_panel_kept_unread.clear();
-                if command == NotificationFeedCommand::MarkAllRead {
-                    for item in &mut self.notification_feed_state.items {
-                        item.seen = true;
-                        self.gx_store.notifications.mark_item_seen(
-                            &item.machine,
-                            item.id.clone(),
-                            item.kind.wire_name(),
-                        );
-                        if !item.awaiting_approval {
-                            item.read = true;
-                        }
-                    }
-                } else {
-                    self.notification_feed_state
-                        .items
-                        .retain(|item| item.awaiting_approval);
-                    for item in &mut self.notification_feed_state.items {
-                        item.seen = true;
-                        self.gx_store.notifications.mark_item_seen(
-                            &item.machine,
-                            item.id.clone(),
-                            item.kind.wire_name(),
-                        );
-                    }
-                }
-                self.notification_feed_state.recount_from_items();
-                self.apply_app_icon_badge();
+                let mut started_any = false;
                 for machine in self.gx_store_notification_machines_on(tab) {
-                    self.gx_store.notifications.bump_epoch(&machine);
-                    self.gx_store_update_notification_feed(
+                    let Some(route) = self.gx_store_notification_feed_route(&machine) else {
+                        continue;
+                    };
+                    let ids: Vec<String> = self
+                        .notification_feed_state
+                        .items
+                        .iter()
+                        .filter(|item| item.machine == machine && !item.awaiting_approval)
+                        .map(|item| item.id.clone())
+                        .collect();
+                    let seen_items: Vec<(String, String)> = self
+                        .notification_feed_state
+                        .items
+                        .iter()
+                        .filter(|item| item.machine == machine && item.awaiting_approval)
+                        .map(|item| (item.id.clone(), item.kind.wire_name().to_string()))
+                        .collect();
+                    let op_kind = if command == NotificationFeedCommand::MarkAllRead {
+                        PendingFeedOpKind::MarkAllRead(ids)
+                    } else {
+                        PendingFeedOpKind::ClearAll(ids)
+                    };
+                    let Some((op_id, _)) =
+                        self.gx_store
+                            .notifications
+                            .begin_op(&machine, op_kind, seen_items)
+                    else {
+                        continue;
+                    };
+                    started_any = true;
+                    let error_title = if command == NotificationFeedCommand::MarkAllRead {
+                        "Could not mark all read"
+                    } else {
+                        "Could not clear notifications"
+                    };
+                    self.gx_store_run_notification_feed_op(
                         machine,
+                        route,
+                        op_id,
                         json!({ "action": action }),
+                        error_title,
                         cx,
                     );
+                }
+                if started_any {
+                    self.gx_store_publish_notification_feeds(cx);
                 }
                 cx.notify();
             }
@@ -205,65 +220,90 @@ impl GhostexGpuiApp {
                 let (Some(action), Some((machine, id))) = (command.update_action(), row) else {
                     return;
                 };
-                self.gx_store.notifications.bump_epoch(machine);
+                let Some(route) = self.gx_store_notification_feed_route(machine) else {
+                    self.dispatch_gpui_app_modal_toast(
+                        "error",
+                        "Action failed",
+                        "That computer is not connected.",
+                        cx,
+                    );
+                    return;
+                };
+                let existing = self
+                    .notification_feed_state
+                    .items
+                    .iter()
+                    .find(|item| item.id == id && &item.machine == machine)
+                    .map(|item| (item.key(), item.kind.wire_name(), item.awaiting_approval));
+                let (op_kind, error_title) = match command {
+                    NotificationFeedCommand::MarkRead => {
+                        if existing.as_ref().is_some_and(|(_, _, awaiting)| *awaiting) {
+                            return;
+                        }
+                        (
+                            PendingFeedOpKind::MarkRead(vec![id.to_string()]),
+                            "Could not mark as read",
+                        )
+                    }
+                    NotificationFeedCommand::MarkUnread => (
+                        PendingFeedOpKind::MarkUnread(id.to_string()),
+                        "Could not mark as unread",
+                    ),
+                    NotificationFeedCommand::Dismiss => {
+                        if existing.as_ref().is_some_and(|(_, _, awaiting)| *awaiting) {
+                            return;
+                        }
+                        (
+                            PendingFeedOpKind::Dismiss(id.to_string()),
+                            "Could not dismiss notification",
+                        )
+                    }
+                    _ => return,
+                };
+                let seen_on_success = match command {
+                    NotificationFeedCommand::MarkRead => existing
+                        .as_ref()
+                        .map(|(_, wire_kind, _)| vec![(id.to_string(), (*wire_kind).to_string())])
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let Some((op_id, _)) =
+                    self.gx_store
+                        .notifications
+                        .begin_op(machine, op_kind, seen_on_success)
+                else {
+                    return;
+                };
                 match command {
                     NotificationFeedCommand::MarkRead => {
-                        self.mark_cached_notification_row_read(machine, id, true);
+                        if let Some((key, _, _)) = existing {
+                            self.notifications_panel_kept_unread.remove(&key);
+                        }
                     }
                     NotificationFeedCommand::MarkUnread => {
                         self.gx_store.notifications.clear_item_seen(machine, id);
-                        self.mark_cached_notification_row_read(machine, id, false);
+                        if let Some((key, _, _)) = existing {
+                            self.notifications_panel_kept_unread.insert(key);
+                        }
                     }
                     NotificationFeedCommand::Dismiss => {
-                        if let Some(index) = self
-                            .notification_feed_state
-                            .items
-                            .iter()
-                            .position(|item| item.id == id && &item.machine == machine)
-                            && !self.notification_feed_state.items[index].awaiting_approval
-                        {
-                            let removed = self.notification_feed_state.items.remove(index);
-                            self.notifications_panel_kept_unread.remove(&removed.key());
-                            self.notification_feed_state.recount_from_items();
+                        if let Some((key, _, _)) = existing {
+                            self.notifications_panel_kept_unread.remove(&key);
                         }
                     }
                     _ => {}
                 }
-                self.gx_store_update_notification_feed(
+                self.gx_store_publish_notification_feeds(cx);
+                self.gx_store_run_notification_feed_op(
                     machine.clone(),
+                    route,
+                    op_id,
                     json!({ "action": action, "notificationId": id }),
+                    error_title,
                     cx,
                 );
-                self.apply_app_icon_badge();
                 cx.notify();
             }
-        }
-    }
-
-    fn mark_cached_notification_row_read(&mut self, machine: &MachineId, id: &str, read: bool) {
-        if let Some(item) = self
-            .notification_feed_state
-            .items
-            .iter_mut()
-            .find(|item| item.id == id && &item.machine == machine)
-        {
-            if read && item.awaiting_approval {
-                return;
-            }
-            let key = item.key();
-            item.read = read;
-            item.seen = read;
-            if read {
-                self.notifications_panel_kept_unread.remove(&key);
-                self.gx_store.notifications.mark_item_seen(
-                    &item.machine,
-                    item.id.clone(),
-                    item.kind.wire_name(),
-                );
-            } else {
-                self.notifications_panel_kept_unread.insert(key);
-            }
-            self.notification_feed_state.recount_from_items();
         }
     }
 
@@ -291,6 +331,9 @@ impl GhostexGpuiApp {
                     if this.gx_store.notifications.epoch(&machine) != started_epoch {
                         return;
                     }
+                    this.gx_store
+                        .notifications
+                        .note_applied_epoch(&machine, started_epoch);
                     this.gx_store_store_notification_feed(machine, message, cx);
                 });
             })
@@ -312,7 +355,13 @@ impl GhostexGpuiApp {
             let Some(route) = self.gx_store_notification_feed_route(&machine) else {
                 continue;
             };
-            let started_epoch = self.gx_store.notifications.begin_mark_read(&machine, &ids);
+            let Some((op_id, _)) = self.gx_store.notifications.begin_op(
+                &machine,
+                PendingFeedOpKind::MarkRead(ids.clone()),
+                Vec::new(),
+            ) else {
+                continue;
+            };
             cx.spawn(async move |this, cx| {
                 let final_message = if let Some(message) = update_notification_feed(
                     route.clone(),
@@ -334,18 +383,10 @@ impl GhostexGpuiApp {
                     last
                 };
                 let _ = this.update(cx, |this, cx| {
-                    this.gx_store.notifications.finish_mark_read(&machine);
-                    if let Some(message) = final_message {
-                        if this.gx_store.notifications.epoch(&machine) == started_epoch {
-                            this.gx_store_store_notification_feed(machine, message, cx);
-                        }
-                    } else if !this
-                        .gx_store
+                    this.gx_store
                         .notifications
-                        .has_in_flight_mark_read(&machine)
-                    {
-                        this.gx_store_publish_notification_feeds(cx);
-                    }
+                        .finish_op(&machine, op_id, final_message);
+                    this.gx_store_publish_notification_feeds(cx);
                 });
             })
             .detach();
@@ -447,21 +488,31 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    fn gx_store_update_notification_feed(
+    fn gx_store_run_notification_feed_op(
         &mut self,
         machine: MachineId,
+        route: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
+        op_id: u64,
         params: Value,
+        error_title: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(route) = self.gx_store_notification_feed_route(&machine) else {
-            return;
-        };
         cx.spawn(async move |this, cx| {
-            let Some(message) = update_notification_feed(route, params).await else {
-                return;
-            };
+            let message = update_notification_feed(route, params).await;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_store_notification_feed(machine, message, cx);
+                let ok = this
+                    .gx_store
+                    .notifications
+                    .finish_op(&machine, op_id, message);
+                this.gx_store_publish_notification_feeds(cx);
+                if !ok {
+                    this.dispatch_gpui_app_modal_toast(
+                        "error",
+                        error_title,
+                        "Ghostex could not be reached.",
+                        cx,
+                    );
+                }
             });
         })
         .detach();

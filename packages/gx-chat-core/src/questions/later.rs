@@ -21,8 +21,15 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LaterState {
     pub pending: BTreeMap<String, (bool, u64)>,
+    /// Optimistic snooze end timestamps (epoch ms) for forms/pages snoozed via `snooze_at`, so
+    /// snoozed rows move straight into the Inbox's Snoozed list in the same frame.
+    pub pending_until: BTreeMap<String, i64>,
     /// The removals set here that the wire has not confirmed yet, by id, and the call that set them.
     pub removing: BTreeMap<String, u64>,
+    /// The restores set here (Undo Seen / Recent Mark as unread) that the wire has not confirmed
+    /// yet, by id, and the call that set them: prevents stale frames from re-hiding restored items
+    /// and enables clean rollback on RPC error.
+    pub restoring: BTreeMap<String, u64>,
     /// The stars set or taken off here that the wire has not confirmed yet, by page id: whether it
     /// is starred, and the call that set it (`star`).
     pub starring: BTreeMap<String, (bool, u64)>,
@@ -32,6 +39,9 @@ pub struct LaterState {
     /// The pages marked unread again here (Recent's Mark as unread) that the wire still lists as
     /// opened, by lower-cased page id, and the call that set them (`unopen`).
     pub unopening: BTreeMap<String, u64>,
+    /// In-flight `questionsReply` RPCs (`request_id -> (row_key, text)`) for double-send dedupe
+    /// and typed-text preservation (`workReplyFailed`) on failure.
+    pub reply_requests: BTreeMap<u64, (String, String)>,
 }
 
 /// The forms and pages put off For later: gxserver's list with this client's changes on top.
@@ -59,7 +69,18 @@ pub fn later_ids_at(state: &ChatState, now_ms: i64) -> BTreeSet<String> {
         .collect();
     for (id, (later, _)) in &state.questions.later.pending {
         if *later {
-            ids.insert(id.clone());
+            let expired = now_ms > 0
+                && state
+                    .questions
+                    .later
+                    .pending_until
+                    .get(id)
+                    .is_some_and(|until| *until <= now_ms);
+            if !expired {
+                ids.insert(id.clone());
+            } else {
+                ids.remove(id);
+            }
         } else {
             ids.remove(id);
         }
@@ -67,18 +88,40 @@ pub fn later_ids_at(state: &ChatState, now_ms: i64) -> BTreeSet<String> {
     ids
 }
 
+/// When form or page `id` comes back from a timed snooze (epoch ms), combining optimistic
+/// `pending_until` with gxserver's `later_question_until`.
+pub fn later_until(state: &ChatState, id: &str) -> Option<i64> {
+    if let Some((later, _)) = state.questions.later.pending.get(id) {
+        if !*later {
+            return None;
+        }
+        if let Some(until) = state.questions.later.pending_until.get(id) {
+            return Some(*until);
+        }
+    }
+    state.session.later_question_until.get(id).copied()
+}
+
+/// All active snooze end timestamps across wire and optimistic snoozes.
+pub fn has_any_later_until(state: &ChatState) -> bool {
+    !state.session.later_question_until.is_empty()
+        || !state.questions.later.pending_until.is_empty()
+}
+
 /// The forms and pages the reader removed without answering: gxserver's list with this client's
-/// removals on top. They no longer wait, count or notify, and the list shows them under Earlier,
-/// dimmed, as Canceled.
+/// removals on top, minus any restores currently pending. They no longer wait, count or notify,
+/// and the list shows them under Earlier, dimmed, as Canceled.
 ///
 /// CDXC:SessionChat 2026-10-30 DECISION:
 /// User, of the Chat Resources list's For later rows: "when i hover on it then we should show the restore button and a new x button to remove a question without answering it". The X removes a form or page for good: it leaves the unanswered and For later counts, the ? pill's stepping and the header's "N for later", moves to Earlier, is kept across restarts in gxserver beside the For later list, and sends nothing to the agent. Then (2026-10-30, Q797): "Canceled" is the word, on the row in the list and on the question's card in the chat in place of For later or Waiting; the form still opens to be read but takes no answer (no picks, notes, Skip all or Send), and the phone's rows and form card do the same. Supersedes the row being marked like a withdrawn question.
 pub fn removed_ids(state: &ChatState) -> BTreeSet<String> {
+    let restoring = &state.questions.later.restoring;
     state
         .session
         .removed_question_ids
         .iter()
         .chain(state.questions.later.removing.keys())
+        .filter(|id| !restoring.keys().any(|r| r.eq_ignore_ascii_case(id)))
         .cloned()
         .collect()
 }
@@ -243,12 +286,26 @@ fn restore_reopening(
     if id.is_empty() {
         return Vec::new();
     }
+    // Double-click / double-hotkey dedupe: ignore while a restore for this id is already pending.
+    if state
+        .questions
+        .later
+        .restoring
+        .keys()
+        .any(|known| known.eq_ignore_ascii_case(id))
+    {
+        return Vec::new();
+    }
     state.questions.later.removing.remove(id);
-    state
-        .session
-        .removed_question_ids
-        .retain(|known| !known.eq_ignore_ascii_case(id));
+    let lower = id.to_ascii_lowercase();
+    state.extras.panels.pending_page_submits.remove(&lower);
+    state.extras.panels.answered_page_ids.remove(&lower);
     let request_id = state.core.allocate_request_id();
+    state
+        .questions
+        .later
+        .restoring
+        .insert(id.to_string(), request_id);
     state.core.request_publish();
     let mut params = json!({
         "kind": "questionRestore",
@@ -276,6 +333,11 @@ fn remove_naming(state: &mut ChatState, id: &str, dismissed: Option<String>) -> 
     if id.is_empty() || removed_ids(state).contains(id) {
         return Vec::new();
     }
+    state
+        .questions
+        .later
+        .restoring
+        .retain(|known, _| !known.eq_ignore_ascii_case(id));
     let request_id = state.core.allocate_request_id();
     state
         .questions
@@ -311,6 +373,9 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
         .later
         .pending
         .insert(id.to_string(), (later, request_id));
+    if !later {
+        state.questions.later.pending_until.remove(id);
+    }
     state.core.request_publish();
     vec![Effect::SendRpc {
         request_id,
@@ -334,16 +399,30 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
 /// Snooze is For later with an end, not a second kind of putting off; Cancel is the removal
 /// (`remove`) that also tells the agent (`cancel`; since 2026-11-17 only with its next message).
 pub fn snooze(state: &mut ChatState, id: &str, hours: u64) -> Vec<Effect> {
+    snooze_at(state, id, hours, 0)
+}
+
+/// [`snooze`] with the current clock `now_ms`, so the optimistic snooze end time appears under the
+/// Inbox's Snoozed section in the same frame as the click.
+pub fn snooze_at(state: &mut ChatState, id: &str, hours: u64, now_ms: i64) -> Vec<Effect> {
     let id = id.trim();
     if id.is_empty() {
         return Vec::new();
     }
+    let clamped_hours = hours.clamp(1, 24 * 14);
     let request_id = state.core.allocate_request_id();
     state
         .questions
         .later
         .pending
         .insert(id.to_string(), (true, request_id));
+    if now_ms > 0 {
+        state
+            .questions
+            .later
+            .pending_until
+            .insert(id.to_string(), now_ms + clamped_hours as i64 * 3_600_000);
+    }
     state.core.request_publish();
     vec![Effect::SendRpc {
         request_id,
@@ -352,7 +431,7 @@ pub fn snooze(state: &mut ChatState, id: &str, hours: u64) -> Vec<Effect> {
             "kind": "questionForLater",
             "questionId": id,
             "later": true,
-            "hours": hours.clamp(1, 24 * 14),
+            "hours": clamped_hours,
             "projectId": state.identity.project_id,
             "sessionId": state.identity.session_id,
         })),
@@ -666,14 +745,31 @@ pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
     effects
 }
 
-/// `questionsReply {id, text}`: the reader's own words on a whole form or page, from its dock
-/// row's Reply, sent to the agent as a message without touching the chat box. `text` comes already
-/// after its title and the questions it still asks ("Triage (Q12 to Q14): words", `extras::work_cards`), as a work
-/// item ask's Reply comes as "W7 Q12: words". The form or page stays open: the words answer none
-/// of its questions by themselves.
-pub fn reply(state: &mut ChatState, id: &str, text: &str) -> Vec<Effect> {
+/// `questionsReply {id, text, reply?}`: the reader's own words on a whole form or page, from its
+/// dock row's Reply, sent to the agent as a message without touching the chat box. `text` comes
+/// already after its title and the questions it still asks ("Triage (Q12 to Q14): words",
+/// `extras::work_cards`), as a work item ask's Reply comes as "W7 Q12: words". `raw_reply` (when
+/// provided) holds the untagged words typed by the reader so a failure restores the exact typed
+/// text into the Reply popover without duplicating the title/tags prefix. The form or page stays
+/// open: the words answer none of its questions by themselves.
+pub fn reply(state: &mut ChatState, id: &str, text: &str, raw_reply: Option<&str>) -> Vec<Effect> {
     let text = text.trim();
     if id.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let row_key = format!("dock-questions:{id}");
+    let restore_text = raw_reply
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(text);
+    // Double-click / double-hotkey dedupe: ignore while an identical reply is already in flight.
+    if state
+        .questions
+        .later
+        .reply_requests
+        .values()
+        .any(|(key, words)| key == &row_key && words == restore_text)
+    {
         return Vec::new();
     }
     // The same words on the same form or page are one send on every client and run, so a second
@@ -685,6 +781,11 @@ pub fn reply(state: &mut ChatState, id: &str, text: &str) -> Vec<Effect> {
         });
     let session: String = state.identity.session_id.chars().take(40).collect();
     let request_id = state.core.allocate_request_id();
+    state
+        .questions
+        .later
+        .reply_requests
+        .insert(request_id, (row_key, restore_text.to_string()));
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::SendSessionChatMessage,
@@ -702,6 +803,27 @@ pub fn rpc_settled(
     request_id: u64,
     outcome: &RpcOutcome,
 ) -> Option<Vec<Effect>> {
+    if let Some((row_key, words)) = state.questions.later.reply_requests.remove(&request_id) {
+        let RpcOutcome::Err { message, .. } = outcome else {
+            return Some(Vec::new());
+        };
+        state.core.claim_refusal();
+        let message = crate::session::error_card::failure_toast_message("Reply not sent", message);
+        return Some(vec![
+            Effect::Toast {
+                level: "error".to_string(),
+                message: message.clone(),
+            },
+            Effect::HostAction {
+                action: "workReplyFailed".to_string(),
+                params: Box::new(json!({
+                    "key": row_key,
+                    "text": words,
+                    "message": message,
+                })),
+            },
+        ]);
+    }
     let marked = state
         .questions
         .later
@@ -713,6 +835,13 @@ pub fn rpc_settled(
         .questions
         .later
         .removing
+        .iter()
+        .find(|(_, request)| **request == request_id)
+        .map(|(id, _)| id.clone());
+    let restored = state
+        .questions
+        .later
+        .restoring
         .iter()
         .find(|(_, request)| **request == request_id)
         .map(|(id, _)| id.clone());
@@ -743,6 +872,7 @@ pub fn rpc_settled(
         let RpcOutcome::Err { message, .. } = outcome else {
             return Some(Vec::new());
         };
+        state.core.claim_refusal();
         state.questions.later.unopening.remove(&id);
         state.core.request_publish();
         return Some(vec![Effect::Toast {
@@ -763,18 +893,23 @@ pub fn rpc_settled(
         }
         return Some(Vec::new());
     }
-    if marked.is_none() && removed.is_none() && star.is_none() {
+    if marked.is_none() && removed.is_none() && restored.is_none() && star.is_none() {
         return None;
     }
     let RpcOutcome::Err { message, .. } = outcome else {
         return Some(Vec::new());
     };
+    state.core.claim_refusal();
     let what = if let Some(id) = star {
         state.questions.later.starring.remove(&id);
         "Star not changed"
     } else if let Some(id) = marked {
         state.questions.later.pending.remove(&id);
+        state.questions.later.pending_until.remove(&id);
         "For later not changed"
+    } else if let Some(id) = restored {
+        state.questions.later.restoring.remove(&id);
+        "Question not restored"
     } else {
         if let Some(id) = removed {
             state.questions.later.removing.remove(&id);
@@ -875,23 +1010,48 @@ pub fn settle(state: &mut ChatState) {
         }
     }
     let wire = &state.session.later_question_ids;
+    let wire_until = &state.session.later_question_until;
     let removed = &state.session.removed_question_ids;
     // Runs on every event: the state is only borrowed mutably when a mark actually settles, so its
     // stamp (`state::Stamped`) stays put otherwise.
     let later = &state.questions.later;
-    if !later
+    let settle_pending = later
         .pending
         .iter()
-        .any(|(id, (later, _))| wire.contains(id) == *later)
-        && !later.removing.keys().any(|id| removed.contains(id))
-    {
+        .any(|(id, (is_later, _))| {
+            wire.contains(id) == *is_later
+                && (!*is_later
+                    || !later.pending_until.contains_key(id)
+                    || wire_until.contains_key(id))
+        });
+    let settle_removing = later.removing.keys().any(|id| removed.contains(id));
+    let settle_restoring = later
+        .restoring
+        .keys()
+        .any(|id| !removed.iter().any(|known| known.eq_ignore_ascii_case(id)));
+    if !settle_pending && !settle_removing && !settle_restoring {
         return;
     }
-    let later = &mut state.questions.later;
-    later
-        .pending
-        .retain(|id, (later, _)| wire.contains(id) != *later);
+    let later = &mut *state.questions.later;
+    let mut cleared_pending = Vec::new();
+    let pending_until = &mut later.pending_until;
+    later.pending.retain(|id, (is_later, _)| {
+        let done = wire.contains(id) == *is_later
+            && (!*is_later
+                || !pending_until.contains_key(id)
+                || wire_until.contains_key(id));
+        if done {
+            cleared_pending.push(id.clone());
+        }
+        !done
+    });
+    for id in cleared_pending {
+        pending_until.remove(&id);
+    }
     later.removing.retain(|id, _| !removed.contains(id));
+    later
+        .restoring
+        .retain(|id, _| removed.iter().any(|known| known.eq_ignore_ascii_case(id)));
 }
 
 #[cfg(test)]
