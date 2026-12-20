@@ -35,6 +35,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub sessions: Vec<Session>,
+    /// Open sessions gxserver left out of `sessions`.
+    pub more_sessions: u32,
 }
 
 /// Another computer this one is connected to, listed below this computer's sessions.
@@ -43,7 +45,11 @@ pub struct Project {
 pub struct Computer {
     pub server_id: String,
     pub name: String,
+    pub working: u32,
+    pub needs_you: u32,
     pub projects: Vec<Project>,
+    /// Projects with open sessions gxserver left out of `projects`.
+    pub more_projects: u32,
     /// Why its sessions could not be read, when they could not.
     pub unavailable: Option<String>,
 }
@@ -57,7 +63,10 @@ pub struct Snapshot {
     pub working: u32,
     pub needs_you: u32,
     pub projects: Vec<Project>,
+    pub more_projects: u32,
     pub computers: Vec<Computer>,
+    /// Connected computers gxserver left out of `computers`.
+    pub more_computers: u32,
     pub start_at_login: Option<bool>,
     /// Broadcast mode is on: the menu's row is checked and the icon carries its red dot.
     pub broadcast_mode: bool,
@@ -163,6 +172,9 @@ pub enum Entry {
         action: String,
     },
     Submenu {
+        /// The same from one update to the next, while `text` changes with its counts: the Omarchy
+        /// widget keeps an open submenu open by it.
+        key: String,
         text: String,
         entries: Vec<Entry>,
     },
@@ -187,46 +199,258 @@ pub fn tooltip(snapshot: &Snapshot) -> String {
     }
 }
 
-fn project_text(project: &Project) -> String {
-    let needs = project
-        .sessions
-        .iter()
-        .filter(|session| session.state == SessionState::NeedsYou)
-        .count();
-    if needs > 0 {
-        format!("{} ({needs} needs you)", project.name)
+/// Rows of each list in the main menu before the rest goes into a submenu, so the main menu stays
+/// short however many computers, projects and sessions there are.
+const NEEDS_YOU_ROWS: usize = 5;
+const COMPUTER_ROWS: usize = 6;
+const PROJECT_ROWS: usize = 8;
+/// Rows in the submenu with the rest of what needs you; the app shows any more.
+const MORE_NEEDS_YOU_ROWS: usize = 20;
+/// Characters of a title or a name in a row, so the words after it stay in view.
+const TITLE_CHARS: usize = 48;
+const NAME_CHARS: usize = 28;
+
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(limit - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// "Studio PC (1 needs you, 2 working)", or only the name while neither.
+fn name_with_counts(name: &str, needs_you: u32, working: u32) -> String {
+    let mut counts = Vec::new();
+    if needs_you > 0 {
+        counts.push(format!("{needs_you} needs you"));
+    }
+    if working > 0 {
+        counts.push(format!("{working} working"));
+    }
+    let name = shorten(name, NAME_CHARS);
+    if counts.is_empty() {
+        name
     } else {
-        project.name.clone()
+        format!("{name} ({})", counts.join(", "))
     }
 }
 
-fn open_projects(projects: &[Project]) -> Vec<&Project> {
-    projects
-        .iter()
-        .filter(|project| !project.sessions.is_empty())
-        .collect()
+/// The row that stands for what a list leaves out: it opens the app, which shows everything.
+fn more_in_ghostex(count: usize, what: &str) -> Entry {
+    let plural = if count == 1 { "" } else { "s" };
+    Entry::Item {
+        text: format!("{count} more {what}{plural} in Ghostex…"),
+        action: Action::Open.id(),
+    }
 }
 
-/// One submenu per project, a row per session that `open` opens.
-fn project_entries(projects: &[&Project], open: impl Fn(&Session) -> Action) -> Vec<Entry> {
-    projects
+/// Where sessions are: this computer, or a connected one.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    computer: Option<&'a Computer>,
+}
+
+impl Place<'_> {
+    fn action(&self, session: &Session) -> String {
+        let project_id = session.project_id.clone();
+        let session_id = session.session_id.clone();
+        match self.computer {
+            None => Action::OpenSession {
+                project_id,
+                session_id,
+            },
+            Some(computer) => Action::OpenComputerSession {
+                server_id: computer.server_id.clone(),
+                project_id,
+                session_id,
+            },
+        }
+        .id()
+    }
+}
+
+/// One submenu per project, a row per session.
+fn project_entries(projects: &[Project], more_projects: u32, place: Place) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = projects
         .iter()
-        .map(|project| Entry::Submenu {
-            text: project_text(project),
-            entries: project
+        .filter(|project| !project.sessions.is_empty())
+        .map(|project| {
+            let needs_you = project
+                .sessions
+                .iter()
+                .filter(|session| session.state == SessionState::NeedsYou)
+                .count();
+            let mut sessions: Vec<Entry> = project
                 .sessions
                 .iter()
                 .map(|session| Entry::Item {
-                    text: format!("{} ({})", session.title, session.state.words()),
-                    action: open(session).id(),
+                    text: format!(
+                        "{} ({})",
+                        shorten(&session.title, TITLE_CHARS),
+                        session.state.words()
+                    ),
+                    action: place.action(session),
                 })
-                .collect(),
+                .collect();
+            if project.more_sessions > 0 {
+                sessions.push(more_in_ghostex(project.more_sessions as usize, "session"));
+            }
+            Entry::Submenu {
+                key: format!("project:{}", project.id),
+                text: name_with_counts(&project.name, needs_you as u32, 0),
+                entries: sessions,
+            }
         })
-        .collect()
+        .collect();
+    if more_projects > 0 {
+        entries.push(more_in_ghostex(more_projects as usize, "project"));
+    }
+    entries
 }
 
-/// The menu, in the order the user picked (2026-12-06 tray page): status, Open Ghostex, sessions
-/// by project (then each connected computer's, under its name), the update row only when there is one, Start at login, Restart, Stop.
+/// The sessions that wait for you, on every computer, each opened with one click.
+fn needs_you_entries(snapshot: &Snapshot) -> Vec<Entry> {
+    let places = std::iter::once((Place { computer: None }, &snapshot.projects)).chain(
+        snapshot.computers.iter().map(|computer| {
+            let place = Place {
+                computer: Some(computer),
+            };
+            (place, &computer.projects)
+        }),
+    );
+    let mut rows = Vec::new();
+    for (place, projects) in places {
+        for project in projects {
+            let name = shorten(&project.name, NAME_CHARS);
+            let place_text = match place.computer {
+                Some(computer) => format!("{name}, {}", shorten(&computer.name, NAME_CHARS)),
+                None => name,
+            };
+            let waiting = project
+                .sessions
+                .iter()
+                .filter(|session| session.state == SessionState::NeedsYou);
+            rows.extend(waiting.map(|session| Entry::Item {
+                text: format!("{} ({place_text})", shorten(&session.title, TITLE_CHARS)),
+                action: place.action(session),
+            }));
+        }
+    }
+    let total = rows.len().max(snapshot.needs_you as usize);
+    if total == 0 {
+        return rows;
+    }
+    let mut rest = rows.split_off(rows.len().min(NEEDS_YOU_ROWS));
+    let shown = rows.len();
+    let mut entries = vec![Entry::Label {
+        text: "Needs you".into(),
+    }];
+    entries.extend(rows);
+    rest.truncate(MORE_NEEDS_YOU_ROWS);
+    let left_out = total - shown - rest.len();
+    if left_out > 0 {
+        rest.push(more_in_ghostex(left_out, "session"));
+    }
+    if !rest.is_empty() {
+        entries.push(Entry::Submenu {
+            key: "needs-you".into(),
+            text: format!("{} more needs you", total - shown),
+            entries: rest,
+        });
+    }
+    entries
+}
+
+/// A computer's row: a submenu with its projects, or one line when there is nothing to open.
+fn computer_entry(
+    key: &str,
+    name: &str,
+    (needs_you, working): (u32, u32),
+    unavailable: Option<&str>,
+    projects: Vec<Entry>,
+) -> Entry {
+    let nothing = unavailable.or(projects.is_empty().then_some("No sessions open"));
+    match nothing {
+        Some(reason) => Entry::Label {
+            text: format!("{}: {reason}", shorten(name, NAME_CHARS)),
+        },
+        None => Entry::Submenu {
+            key: format!("computer:{key}"),
+            text: name_with_counts(name, needs_you, working),
+            entries: projects,
+        },
+    }
+}
+
+/// Keeps the first `limit` rows and puts the others in a submenu called "N more `what`".
+fn keep_first(mut entries: Vec<Entry>, limit: usize, what: &str) -> Vec<Entry> {
+    // One row too many fits in the place the submenu's own row would take.
+    if entries.len() > limit + 1 {
+        let rest = entries.split_off(limit);
+        entries.push(Entry::Submenu {
+            key: format!("more-{what}"),
+            text: format!("{} more {what}", rest.len()),
+            entries: rest,
+        });
+    }
+    entries
+}
+
+/// This computer's projects, or with connected computers one row per computer.
+fn session_entries(snapshot: &Snapshot) -> Vec<Entry> {
+    let here = project_entries(
+        &snapshot.projects,
+        snapshot.more_projects,
+        Place { computer: None },
+    );
+    if snapshot.computers.is_empty() && snapshot.more_computers == 0 {
+        return keep_first(here, PROJECT_ROWS, "projects");
+    }
+    let elsewhere = |count: fn(&Computer) -> u32| snapshot.computers.iter().map(count).sum();
+    let counts_here = (
+        snapshot
+            .needs_you
+            .saturating_sub(elsewhere(|computer| computer.needs_you)),
+        snapshot
+            .working
+            .saturating_sub(elsewhere(|computer| computer.working)),
+    );
+    let mut computers = vec![computer_entry(
+        "here",
+        "This computer",
+        counts_here,
+        None,
+        here,
+    )];
+    computers.extend(snapshot.computers.iter().map(|computer| {
+        computer_entry(
+            &computer.server_id,
+            &computer.name,
+            (computer.needs_you, computer.working),
+            computer.unavailable.as_deref(),
+            project_entries(
+                &computer.projects,
+                computer.more_projects,
+                Place {
+                    computer: Some(computer),
+                },
+            ),
+        )
+    }));
+    if snapshot.more_computers > 0 {
+        computers.push(more_in_ghostex(
+            snapshot.more_computers as usize,
+            "computer",
+        ));
+    }
+    keep_first(computers, COMPUTER_ROWS, "computers")
+}
+
+/// The menu: status, Open Ghostex, what needs you, the sessions (by project, under their computer
+/// when others are connected), the update row only when there is one, Broadcast mode, Start at
+/// login, Restart, Stop.
+///
+/// CDXC:Tray 2026-12-20 DECISION: the user, on the Omarchy menu: "the menu shows cut off from the bottom please fix this should be scrollable or we should move content to show in sub menus instead of the main menu so it doesn't get cut off". Both: the main menu's lists are bounded with the rest in submenus, and the Omarchy widget scrolls. A list that leaves rows out says how many. Replaces the 2026-12-06 order, which listed every computer's projects in the main menu.
 pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
     let mut entries = Vec::new();
     if snapshot.reachable {
@@ -249,41 +473,10 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
         text: "Open Ghostex".into(),
         action: Action::Open.id(),
     });
-    let projects = open_projects(&snapshot.projects);
-    if !projects.is_empty() {
-        entries.push(Entry::Separator);
-        if !snapshot.computers.is_empty() {
-            entries.push(Entry::Label {
-                text: "This computer".into(),
-            });
-        }
-        entries.extend(project_entries(&projects, |session| Action::OpenSession {
-            project_id: session.project_id.clone(),
-            session_id: session.session_id.clone(),
-        }));
-    }
-    for computer in &snapshot.computers {
-        entries.push(Entry::Separator);
-        entries.push(Entry::Label {
-            text: computer.name.clone(),
-        });
-        let projects = open_projects(&computer.projects);
-        if let Some(reason) = &computer.unavailable {
-            entries.push(Entry::Label {
-                text: reason.clone(),
-            });
-        } else if projects.is_empty() {
-            entries.push(Entry::Label {
-                text: "No sessions open".into(),
-            });
-        } else {
-            entries.extend(project_entries(&projects, |session| {
-                Action::OpenComputerSession {
-                    server_id: computer.server_id.clone(),
-                    project_id: session.project_id.clone(),
-                    session_id: session.session_id.clone(),
-                }
-            }));
+    for section in [needs_you_entries(snapshot), session_entries(snapshot)] {
+        if !section.is_empty() {
+            entries.push(Entry::Separator);
+            entries.extend(section);
         }
     }
     if let Some(version) = &snapshot.update {

@@ -80,7 +80,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
                 *checked,
                 None,
             )),
-            Entry::Submenu { text, entries } => {
+            Entry::Submenu { text, entries, .. } => {
                 let submenu = Submenu::new(text, true);
                 for row in rows(entries, next_label) {
                     let _ = submenu.append(row.item());
