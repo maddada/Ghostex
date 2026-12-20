@@ -207,7 +207,7 @@ const PROJECT_ROWS: usize = 8;
 /// Rows in the submenu with the rest of what needs you; the app shows any more.
 const MORE_NEEDS_YOU_ROWS: usize = 20;
 /// Characters of a title or a name in a row, so the words after it stay in view.
-const TITLE_CHARS: usize = 48;
+const TITLE_CHARS: usize = 40;
 const NAME_CHARS: usize = 28;
 
 fn shorten(text: &str, limit: usize) -> String {
@@ -235,12 +235,19 @@ fn name_with_counts(name: &str, needs_you: u32, working: u32) -> String {
     }
 }
 
-/// The row that stands for what a list leaves out: it opens the app, which shows everything.
-fn more_in_ghostex(count: usize, what: &str) -> Entry {
+fn count_more(count: usize, what: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
-    Entry::Item {
-        text: format!("{count} more {what}{plural} in Ghostex…"),
-        action: Action::Open.id(),
+    format!("{count} more {what}{plural}")
+}
+
+/// Ends a list that leaves rows out with one that says how many and opens the app, which shows
+/// everything.
+fn add_left_out(entries: &mut Vec<Entry>, left_out: u32, what: &str) {
+    if left_out > 0 {
+        entries.push(Entry::Item {
+            text: format!("{} in Ghostex…", count_more(left_out as usize, what)),
+            action: Action::Open.id(),
+        });
     }
 }
 
@@ -270,8 +277,8 @@ impl Place<'_> {
 }
 
 /// One submenu per project, a row per session.
-fn project_entries(projects: &[Project], more_projects: u32, place: Place) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = projects
+fn project_entries(projects: &[Project], place: Place) -> Vec<Entry> {
+    projects
         .iter()
         .filter(|project| !project.sessions.is_empty())
         .map(|project| {
@@ -292,20 +299,14 @@ fn project_entries(projects: &[Project], more_projects: u32, place: Place) -> Ve
                     action: place.action(session),
                 })
                 .collect();
-            if project.more_sessions > 0 {
-                sessions.push(more_in_ghostex(project.more_sessions as usize, "session"));
-            }
+            add_left_out(&mut sessions, project.more_sessions, "session");
             Entry::Submenu {
                 key: format!("project:{}", project.id),
                 text: name_with_counts(&project.name, needs_you as u32, 0),
                 entries: sessions,
             }
         })
-        .collect();
-    if more_projects > 0 {
-        entries.push(more_in_ghostex(more_projects as usize, "project"));
-    }
-    entries
+        .collect()
 }
 
 /// The sessions that wait for you, on every computer, each opened with one click.
@@ -348,13 +349,13 @@ fn needs_you_entries(snapshot: &Snapshot) -> Vec<Entry> {
     entries.extend(rows);
     rest.truncate(MORE_NEEDS_YOU_ROWS);
     let left_out = total - shown - rest.len();
-    if left_out > 0 {
-        rest.push(more_in_ghostex(left_out, "session"));
-    }
+    add_left_out(&mut rest, left_out as u32, "session");
     if !rest.is_empty() {
+        let more = total - shown;
+        let need = if more == 1 { "needs" } else { "need" };
         entries.push(Entry::Submenu {
             key: "needs-you".into(),
-            text: format!("{} more needs you", total - shown),
+            text: format!("{more} more {need} you"),
             entries: rest,
         });
     }
@@ -382,30 +383,32 @@ fn computer_entry(
     }
 }
 
-/// Keeps the first `limit` rows and puts the others in a submenu called "N more `what`".
-fn keep_first(mut entries: Vec<Entry>, limit: usize, what: &str) -> Vec<Entry> {
+/// Keeps the first `limit` rows and puts the others, with the row for the ones gxserver left out,
+/// in a submenu called "N more `what`s".
+fn keep_first(mut entries: Vec<Entry>, left_out: u32, limit: usize, what: &str) -> Vec<Entry> {
     // One row too many fits in the place the submenu's own row would take.
-    if entries.len() > limit + 1 {
-        let rest = entries.split_off(limit);
-        entries.push(Entry::Submenu {
-            key: format!("more-{what}"),
-            text: format!("{} more {what}", rest.len()),
-            entries: rest,
-        });
+    if entries.len() + usize::from(left_out > 0) <= limit + 1 {
+        add_left_out(&mut entries, left_out, what);
+        return entries;
     }
+    let mut rest = entries.split_off(limit.min(entries.len()));
+    let count = rest.len() + left_out as usize;
+    add_left_out(&mut rest, left_out, what);
+    entries.push(Entry::Submenu {
+        key: format!("more-{what}"),
+        text: count_more(count, what),
+        entries: rest,
+    });
     entries
 }
 
 /// This computer's projects, or with connected computers one row per computer.
 fn session_entries(snapshot: &Snapshot) -> Vec<Entry> {
-    let here = project_entries(
-        &snapshot.projects,
-        snapshot.more_projects,
-        Place { computer: None },
-    );
+    let mut here = project_entries(&snapshot.projects, Place { computer: None });
     if snapshot.computers.is_empty() && snapshot.more_computers == 0 {
-        return keep_first(here, PROJECT_ROWS, "projects");
+        return keep_first(here, snapshot.more_projects, PROJECT_ROWS, "project");
     }
+    add_left_out(&mut here, snapshot.more_projects, "project");
     let elsewhere = |count: fn(&Computer) -> u32| snapshot.computers.iter().map(count).sum();
     let counts_here = (
         snapshot
@@ -423,27 +426,25 @@ fn session_entries(snapshot: &Snapshot) -> Vec<Entry> {
         here,
     )];
     computers.extend(snapshot.computers.iter().map(|computer| {
+        let place = Place {
+            computer: Some(computer),
+        };
+        let mut projects = project_entries(&computer.projects, place);
+        add_left_out(&mut projects, computer.more_projects, "project");
         computer_entry(
             &computer.server_id,
             &computer.name,
             (computer.needs_you, computer.working),
             computer.unavailable.as_deref(),
-            project_entries(
-                &computer.projects,
-                computer.more_projects,
-                Place {
-                    computer: Some(computer),
-                },
-            ),
+            projects,
         )
     }));
-    if snapshot.more_computers > 0 {
-        computers.push(more_in_ghostex(
-            snapshot.more_computers as usize,
-            "computer",
-        ));
-    }
-    keep_first(computers, COMPUTER_ROWS, "computers")
+    keep_first(
+        computers,
+        snapshot.more_computers,
+        COMPUTER_ROWS,
+        "computer",
+    )
 }
 
 /// The menu: status, Open Ghostex, what needs you, the sessions (by project, under their computer

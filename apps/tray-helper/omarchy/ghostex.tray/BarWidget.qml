@@ -52,19 +52,8 @@ BarWidget {
   readonly property var rows: JSON.parse(rowsText)
   readonly property string backText: (Commons.I18n.rightToLeft ? "\u203a  " : "\u2039  ") + level.title
 
-  // As wide as the widest row needs, between the usual popup width and a little over it.
+  // What a row needs beside its label: Omarchy's padding and room for a mark after it.
   readonly property real rowChrome: Style.spacing.controlPaddingX * 3 + Style.font.body
-  readonly property real rowsWidth: {
-    var widest = level.depth > 0 ? rowFont.advanceWidth(backText) : 0
-    for (var i = 0; i < rows.length; i++) widest = Math.max(widest, rowFont.advanceWidth(String(rows[i].text || "")))
-    return Math.ceil(widest + rowChrome)
-  }
-
-  FontMetrics {
-    id: rowFont
-    font.family: Style.font.family
-    font.pixelSize: Style.font.body
-  }
 
   function show(keys) {
     flick.contentY = 0
@@ -157,10 +146,22 @@ BarWidget {
     owner: root
     bar: root.bar
     open: root.popupOpen && root.shown
-    contentWidth: popup.fittedContentWidth(Math.max(Style.space(280), root.askingStop ? 0 : root.rowsWidth + popup.verticalContentInset), Style.space(440))
+    // As wide as the widest row needs, from the usual popup width up.
+    readonly property real menuWidth: Math.ceil(widest.implicitWidth) + 1 + root.rowChrome + scrollBar.room + popup.verticalContentInset
+    contentWidth: popup.fittedContentWidth(Math.max(Style.space(280), root.askingStop ? 0 : menuWidth), Style.space(500))
     // Never taller than the screen: the rows scroll when they need more.
     contentHeight: popup.fittedContentHeight(root.askingStop ? question.implicitHeight : header.height + menu.implicitHeight)
     onVisibleChanged: if (!visible) root.close()
+
+    // Every label of this level, one per line and never shown: its width is the widest row's.
+    Text {
+      id: widest
+      visible: false
+      textFormat: Text.PlainText
+      text: (root.level.depth > 0 ? [root.backText] : []).concat(root.rows.map(row => String(row.text || ""))).join("\n")
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+    }
 
     // A submenu opens in place, with a row back that stays put while the rows scroll.
     Column {
@@ -193,6 +194,7 @@ BarWidget {
 
       ScrollBar.vertical: ScrollBar {
         id: scrollBar
+        readonly property real room: flick.interactive ? width : 0
         policy: flick.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
       }
 
@@ -200,7 +202,7 @@ BarWidget {
 
       Column {
         id: menu
-        width: flick.width - (flick.interactive ? scrollBar.width : 0)
+        width: flick.width - scrollBar.room
         spacing: 0
 
         Repeater {

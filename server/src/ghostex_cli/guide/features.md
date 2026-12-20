@@ -9978,10 +9978,13 @@ macOS, as a badge on it on Windows and in a Linux tray, and on Omarchy as a
 Ghostex widget on the bar with the number as text (it puts itself on the right
 of the bar the first time; take it off like any other widget). Click it for its
 menu: whether Ghostex is running and how many agents are working or need you,
-Open Ghostex, your projects with their working, needs-you and done sessions
-(pick one to open it in Ghostex), then the sessions of each computer you are
-connected to under that computer's name while the app is open (they count in
-the number too), Update to a new version when there is one,
+Open Ghostex, the sessions that need you on any computer (pick one to open it
+in Ghostex), then your projects with their working, needs-you and done
+sessions. While you are connected to other computers and the app is open, there
+is one row per computer instead, with its projects inside (they count in the
+number too). Long lists continue in a submenu such as "4 more computers", and
+on Omarchy the menu scrolls when it is taller than the screen. Below that:
+Update to a new version when there is one,
 Broadcast mode, Start at login, Restart server (your agents keep running) and Stop server,
 which asks first. On macOS it replaces the menu bar item the app showed
 before; remove it from the menu bar itself (hold Cmd and drag it off). Windows
