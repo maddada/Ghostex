@@ -586,7 +586,7 @@ pub(crate) fn pages_with_row_named(
     shown: impl Fn(super::model::SettingsTabId, &str, &str) -> bool,
 ) -> Vec<super::model::SettingsTabId> {
     use super::model::SettingsTabId;
-    let query = js_trim(query).to_lowercase();
+    let query = words_of(query);
     if query.is_empty() {
         return Vec::new();
     }
@@ -604,8 +604,7 @@ pub(crate) fn pages_with_row_named(
     let mut pages = Vec::new();
     for (page, section) in general.chain(others) {
         let named = section.settings.iter().any(|row| {
-            (row.title.to_lowercase() == query
-                || ghostex_i18n::tr(&row.title).to_lowercase() == query)
+            (words_of(&row.title) == query || words_of(ghostex_i18n::tr(&row.title)) == query)
                 && shown(page, &section.id, &row.key)
         });
         if named && !pages.contains(&page) {
