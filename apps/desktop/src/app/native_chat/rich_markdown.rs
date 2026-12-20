@@ -1200,6 +1200,17 @@ pub(super) struct TextLook {
     pub quiet_links: bool,
 }
 
+// CDXC:Inbox 2026-12-20 DECISION: Inbox cards and their copies above the chat box
+// start wrapped. Only transcript toggles set the default for later transcript blocks.
+// Both the Markdown id and its per-fence wrap_key start with ask_markdown's namespace.
+fn inbox_markdown(id: &str) -> bool {
+    id.starts_with("ask-markdown:") && !id.starts_with("ask-markdown:queued-prompt:")
+}
+
+fn code_wrap_default(id: &str, transcript_default: bool) -> bool {
+    inbox_markdown(id) || transcript_default
+}
+
 impl NativeChatView {
     /// Whether this view (or its retained chat core) holds an unrecorded send that must not be
     /// dropped by warm-pool eviction (GitHub #1050).
@@ -1306,7 +1317,7 @@ impl NativeChatView {
     /// The reader turned wrapping on or off for one fenced block.
     ///
     /// Only that block reflows, so the blocks already on screen keep the reader's place; the choice
-    /// becomes the one every block mounted after it starts with, which is what React remembers in
+    /// in the transcript becomes the default for later transcript blocks, as React remembered in
     /// session-chat-code-wrap.ts (deleted 2026-10-01).
     pub(super) fn set_code_wrap(
         &mut self,
@@ -1314,8 +1325,10 @@ impl NativeChatView {
         wrapped: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !inbox_markdown(&key) {
+            self.code_wrap_default = wrapped;
+        }
         Arc::make_mut(&mut self.code_wrap).insert(key, wrapped);
-        self.code_wrap_default = wrapped;
         self.list.remeasure();
         cx.notify();
     }
@@ -1570,7 +1583,7 @@ impl NativeChatView {
         let header_id = id.clone();
         let wrap_id = id.clone();
         let wrap_choices = self.code_wrap.clone();
-        let wrap_default = self.code_wrap_default;
+        let wrap_default = code_wrap_default(&id, self.code_wrap_default);
         let wraps = move |block: &gpui_component::text::CodeBlock| {
             wrap_choices
                 .get(&super::code_block::wrap_key(&wrap_id, block))
@@ -2205,6 +2218,17 @@ impl NativeChatView {
 mod tests {
     use super::*;
     use gpui::{Render, TestAppContext, VisualTestContext};
+
+    #[test]
+    fn inbox_code_wrap_is_independent_of_the_transcript() {
+        for id in ["ask-markdown:dock-ask:q1", "ask-markdown:status-details:s1"] {
+            assert!(code_wrap_default(id, false));
+            assert!(inbox_markdown(&format!("{id}:17")));
+        }
+        assert!(!code_wrap_default("message:1", false));
+        assert!(code_wrap_default("message:1", true));
+        assert!(!code_wrap_default("ask-markdown:queued-prompt:1", false));
+    }
 
     thread_local! {
         /// How often [`seeded_text_view_state`] did not find the state the view parsed.
