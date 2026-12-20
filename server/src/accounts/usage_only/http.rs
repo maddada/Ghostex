@@ -43,7 +43,7 @@ pub(crate) enum Failure {
 impl Failure {
     pub(crate) fn message(&self) -> String {
         match self {
-            Failure::FileLogin => "Antigravity is signed in with a file on this computer. Ghostex needs a system keyring (Secret Service) to read usage.".into(),
+            Failure::FileLogin => "Ghostex couldn’t read usage with the saved Antigravity login. Try signing in with a system keyring (Secret Service).".into(),
             Failure::SignInExpired => "Its sign-in stopped working. Sign in again.".to_string(),
             Failure::NeedsSignIn(message)
             | Failure::Unavailable(message)

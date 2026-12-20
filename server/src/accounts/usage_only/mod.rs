@@ -259,14 +259,33 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
     {
         return;
     }
-    let result = match account.provider {
-        UsageProvider::Cursor => cursor::read(account),
-        UsageProvider::Copilot => copilot::read(account),
-        UsageProvider::Antigravity => antigravity::read(paths, account),
-        UsageProvider::Grok => grok::read(paths, account),
-        UsageProvider::Gemini => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
-    };
-    let previous = reading(&account.id);
+    match account.provider {
+        UsageProvider::Antigravity => antigravity::refresh(paths, account),
+        UsageProvider::Cursor => publish(paths, account, cursor::read(account)),
+        UsageProvider::Copilot => publish(paths, account, copilot::read(account)),
+        UsageProvider::Grok => publish(paths, account, grok::read(paths, account)),
+        UsageProvider::Gemini => publish(
+            paths,
+            account,
+            Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
+        ),
+    }
+    reading_now()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&account.id);
+}
+
+fn publish(
+    paths: &GxserverPaths,
+    account: &store::UsageAccount,
+    result: Result<(Reading, Option<store::Credential>), http::Failure>,
+) {
+    // The CLI login can change outside Ghostex. On a failed read there is
+    // no evidence that an old Antigravity quota still belongs to this login.
+    let previous = (account.provider != UsageProvider::Antigravity)
+        .then(|| reading(&account.id))
+        .flatten();
     let cached = match result {
         Ok((reading, renewed)) => {
             if let Some(credential) = renewed {
@@ -307,10 +326,6 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(account.id.clone(), cached);
-    reading_now()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&account.id);
 }
 
 /// How a read waits for usage.
@@ -403,6 +418,8 @@ pub(crate) fn rows(
     }
     // A read may update the account it found (Antigravity or Grok Build), so
     // the names and emails are read again after the reads above, not from before them.
+    // Take the identity and quota from the same side of an Antigravity switch.
+    let _login = antigravity::login_generation();
     let identities: std::collections::HashMap<String, (String, String)> = {
         let _lock = store::lock();
         store::read(paths)
@@ -576,9 +593,15 @@ pub(crate) fn handle(
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let mut generation = id
+                .starts_with("antigravity-")
+                .then(antigravity::login_generation);
             let saved = store::update(paths, id, |account| account.user_disabled = !enabled)
                 .map_err(io_error)?;
             if saved {
+                if let Some(current) = generation.as_mut() {
+                    **current = current.wrapping_add(1);
+                }
                 forget_reading(id);
             }
             Ok(saved)
@@ -623,6 +646,7 @@ pub(crate) fn handle(
             })));
         }
         "remove" => {
+            let mut generation = antigravity::login_generation();
             let (removed, antigravity) = {
                 let _lock = store::lock();
                 let mut accounts = store::read(paths).map_err(io_error)?;
@@ -634,7 +658,11 @@ pub(crate) fn handle(
                 store::write(paths, &accounts).map_err(io_error)?;
                 (accounts.len() != before, antigravity)
             };
+            if antigravity {
+                *generation = generation.wrapping_add(1);
+            }
             forget_reading(id);
+            drop(generation);
             // Fable's review, item 10: the folder its reads used goes with the entry. Outside the
             // store lock: it waits for a read in progress (up to 45 s), and every accounts listing
             // takes that lock.

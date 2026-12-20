@@ -1,6 +1,6 @@
 //! Antigravity: the usage of the Antigravity CLI (`agy`) signed in on this computer, read from what
-//! agy hands its own status line command. Ghostex never signs in to Google for it, never holds or
-//! reads a token and never calls a Google service: a plain interactive agy asks with its own
+//! agy hands its own status line command. Ghostex never signs in to Google for it, never calls a Google service and
+//! never saves a token in its accounts. Linux file logins use a temporary copy for one usage command. A plain interactive agy asks with its own
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
@@ -107,9 +107,6 @@ pub(super) fn fresh_for() -> Duration {
     }
 }
 
-/// What the sign-in read, kept for the entry it saves so adding it starts agy once.
-static FIRST_READ: Mutex<Option<super::Cached>> = Mutex::new(None);
-
 /// The signed-in email agy handed its status line, if any.
 fn status_email(status: &Value) -> String {
     status["email"]
@@ -147,13 +144,16 @@ pub(super) fn display_name(name: &str, email: &str) -> String {
 }
 
 /// Adding Antigravity in Settings > Accounts: no browser and no token, only a first read from agy.
-pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<SignedIn, Failure> {
+pub(super) fn sign_in(
+    paths: &GxserverPaths,
+    progress: &Progress,
+) -> Result<(SignedIn, super::Cached), Failure> {
     if !supported_here() {
         return Err(Failure::Unavailable(NOT_HERE.into()));
     }
     progress.saving();
     // Adding the entry names who is signed in, which only the status line tells.
-    let (email, reading) = match read_status(paths, true) {
+    let (email, reading) = match read_status(paths, true, true) {
         Ok(status) => (status_email(&status), super::fresh_reading(map(&status))),
         Err(Failure::FileLogin) => (String::new(), file_login_reading()),
         Err(error) => return Err(error),
@@ -165,13 +165,15 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
             .extra
             .insert(PLAN_KEY.into(), Value::String(plan));
     }
-    *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
-    Ok(SignedIn {
-        identity: IDENTITY.into(),
-        name,
-        email,
-        credential,
-    })
+    Ok((
+        SignedIn {
+            identity: IDENTITY.into(),
+            name,
+            email,
+            credential,
+        },
+        reading,
+    ))
 }
 
 /// The plan the entry keeps from the status line's last read.
@@ -185,27 +187,61 @@ fn saved_plan(credential: &Credential) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The saved entry's first reading is the one its sign-in made (Fable's review, item 9: adding it
-/// started agy twice).
-pub(super) fn keep_first_reading(id: &str) {
-    if let Some(reading) = FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        super::keep_reading(id, reading);
-    }
+// Never hold this across agy. A completed switch invalidates outstanding reads
+// and cannot interleave with saving the identity and publishing its quota.
+pub(super) fn login_generation() -> std::sync::MutexGuard<'static, u64> {
+    static LOGIN: Mutex<u64> = Mutex::new(0);
+    LOGIN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn read(
-    paths: &GxserverPaths,
-    account: &UsageAccount,
-) -> Result<(Reading, Option<Credential>), Failure> {
+pub(super) fn refresh(paths: &GxserverPaths, account: &UsageAccount) {
+    let started = *login_generation();
+    // The caller may have queued this row before a switch or a remove and re-add.
+    let Some(account) = ({
+        let _store = super::store::lock();
+        super::store::read(paths).ok().and_then(|rows| {
+            rows.into_iter()
+                .find(|row| row.id == account.id && !row.user_disabled)
+        })
+    }) else {
+        return;
+    };
     // The status line is read for who is signed in only while the entry knows no email and has
     // no reading yet (after Switch Google account or Sign in, which clear both), so an entry whose
     // status line never names an email reads through it once per gxserver run, not every time.
     let need_identity = account.email.trim().is_empty() && super::reading(&account.id).is_none();
-    let status = read_status(paths, need_identity)?;
+    finish_refresh(
+        paths,
+        &account,
+        started,
+        read_status(paths, need_identity, false),
+    );
+}
+
+fn finish_refresh(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+    started: u64,
+    result: Result<Value, Failure>,
+) {
+    let current = login_generation();
+    if *current != started {
+        return;
+    }
+    let result = result.and_then(|status| apply_status(paths, account, status));
+    super::publish(paths, account, result);
+}
+
+fn apply_status(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+    status: Value,
+) -> Result<(Reading, Option<Credential>), Failure> {
     // The entry names whoever agy is signed in as now (Switch account signs in someone else),
     // unless the user gave it a custom name.
     let email = status_email(&status);
-    let effective_email = if email.is_empty() {
+    let file_login = status.get("ghostexFileLogin").is_some();
+    let effective_email = if email.is_empty() && !file_login {
         account.email.as_str()
     } else {
         email.as_str()
@@ -215,21 +251,24 @@ pub(crate) fn read(
     } else {
         account.name.clone()
     };
-    if (!email.is_empty() && email != account.email) || next_name != account.name {
-        let _ = super::store::update(paths, &account.id, |saved| {
+    if ((file_login || !email.is_empty()) && email != account.email) || next_name != account.name {
+        let updated = super::store::update(paths, &account.id, |saved| {
             let follow = is_auto_name(&saved.name, &saved.email);
-            if !email.is_empty() {
+            if file_login || !email.is_empty() {
                 saved.email = email.clone();
             }
             if follow {
                 saved.name = display_name("", &saved.email);
             }
         });
+        if !matches!(updated, Ok(true)) {
+            return Err(Failure::Unavailable("Ghostex couldn't save the Antigravity account details. Refresh usage to try again.".into()));
+        }
     }
     let mut reading = map(&status);
     let saved = saved_plan(&account.credential);
     let mut renewed = None;
-    if status.get(FROM_USAGE_COMMAND).is_some() && reading.plan.is_none() {
+    if !file_login && status.get(FROM_USAGE_COMMAND).is_some() && reading.plan.is_none() {
         reading.plan = saved;
     } else if reading.plan != saved {
         let mut credential = account.credential.clone();
@@ -289,7 +328,11 @@ pub(crate) fn switch_account(
     crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
     let (landed_paths, landed_id) = (paths.clone(), id.to_string());
+    // The login is computer-wide. Even a re-added row may have read the old
+    // login before agy finished switching, so invalidate it on completion too.
     let landed = move || {
+        let mut generation = login_generation();
+        *generation = generation.wrapping_add(1);
         SWITCHED.store(now_secs(), Ordering::Relaxed);
         super::forget_reading(&landed_id);
         // Any completed sign-in (Switch Google account or the signed-out card) may have landed on
@@ -299,6 +342,7 @@ pub(crate) fn switch_account(
                 saved.name = FALLBACK_NAME.to_string();
             }
             saved.email.clear();
+            saved.credential.extra.remove(PLAN_KEY);
         });
     };
     let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(
@@ -321,7 +365,10 @@ pub(crate) fn switch_account(
         // agy signed in some other way since the entry last read it: the entry reads its usage
         // again, so it stops saying it needs a sign-in. The computer shows it signed in; the phone
         // is told the account changes with Switch Google account there.
+        let mut generation = login_generation();
+        *generation = generation.wrapping_add(1);
         super::forget_reading(id);
+        drop(generation);
         if on_phone {
             return Err(DomainStateError::bad_request(
                 crate::agent_sign_in::ALREADY_SIGNED_IN,
@@ -395,35 +442,20 @@ fn kept_variables() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
         .collect()
 }
 
-/// `agy --version` for the usage read: the read's environment (`kept_variables`) with the real home.
-fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
+/// Keep even the version probe in the isolated home.
+fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Option<String> {
     let mut command = crate::platform::process::background_command(program);
-    command.arg("--version").current_dir(home).env_clear();
-    command.envs(kept_variables());
-    command.env("HOME", home);
-    #[cfg(not(windows))]
-    command.env(
-        "PATH",
-        crate::agent_hooks::probing::normalize_gxserver_process_path(
-            std::env::var("PATH").ok().as_deref(),
-            home,
-        ),
-    );
-    // agy finds its home through `USERPROFILE` on Windows, and a `.cmd` it is started through
-    // needs a Windows `PATH`.
-    #[cfg(windows)]
     command
-        .env("USERPROFILE", home)
-        .env("PATH", windows_path(None))
-        .env("NoDefaultCurrentDirectoryInExePath", "1");
-    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
-    command.env(key, value);
+        .arg("--version")
+        .current_dir(&folder.work)
+        .env_clear()
+        .envs(folder.environment(home));
     crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
 }
 
 /// The account's quota, from `agy usage --json` when this agy has it and `need_identity` is false,
 /// else (or when that fails) from what agy handed its status line; or why there is none.
-fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Failure> {
+fn read_status(paths: &GxserverPaths, need_identity: bool, adding: bool) -> Result<Value, Failure> {
     if !supported_here() {
         return Err(Failure::Unavailable(NOT_HERE.into()));
     }
@@ -431,14 +463,14 @@ fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Fail
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
-    let version = usage_agy_version(&program, &home);
+    let folder =
+        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
+    let version = usage_agy_version(&program, &folder, &home);
     if let Some(message) =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), OLDEST_AGY)
     {
         return Err(Failure::Unavailable(message));
     }
-    let folder =
-        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
     let has_usage_command =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), USAGE_COMMAND_AGY)
             .is_none();
@@ -450,19 +482,31 @@ fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Fail
             ),
         }
     }
-    status_line_read(program, &folder, &home)
+    let result = status_line_read(&program, &folder, &home);
+    #[cfg(target_os = "linux")]
+    if matches!(result, Err(Failure::FileLogin)) && has_usage_command {
+        return retry_file_login(&program, &home, adding);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = adding;
+    result
 }
 
-/// `agy usage --json` in the read's own home and environment (`Folder::environment`), at most
-/// `USAGE_COMMAND_TIMEOUT`: the quota as `usage_command_status` shapes it, or why there is none.
-fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, String> {
-    use crate::managed_tools::run::{output_within, Unfinished};
+fn usage_process(program: &str, folder: &Folder, home: &Path) -> std::process::Command {
     let mut command = crate::platform::process::background_command(program);
     command
         .args(["usage", "--json"])
         .current_dir(&folder.work)
         .env_clear()
         .envs(folder.environment(home));
+    command
+}
+
+/// `agy usage --json` in the read's own home and environment (`Folder::environment`), at most
+/// `USAGE_COMMAND_TIMEOUT`: the quota as `usage_command_status` shapes it, or why there is none.
+fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, String> {
+    use crate::managed_tools::run::{output_within, Unfinished};
+    let command = usage_process(program, folder, home);
     let finished =
         output_within(command, USAGE_COMMAND_TIMEOUT).map_err(|unfinished| match unfinished {
             Unfinished::Start => "it did not start".to_string(),
@@ -612,7 +656,7 @@ fn file_login_explains_missing_usage_without_reconnect() {
 }
 
 /// The hidden interactive agy's read: what it handed its status line once it knew its quota.
-fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Value, Failure> {
+fn status_line_read(program: &str, folder: &Folder, home: &Path) -> Result<Value, Failure> {
     let _ = std::fs::remove_file(&folder.status);
     let mut command = CommandBuilder::new(program);
     command.arg("--settings");
@@ -666,6 +710,102 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
     drop(agy);
     let _ = std::fs::remove_file(&folder.status);
     result
+}
+
+// A file login can still be registered when quota is unavailable. Refresh
+// reports a temporary command failure separately from an inaccessible file.
+#[cfg(target_os = "linux")]
+fn retry_file_login(program: &str, home: &Path, adding: bool) -> Result<Value, Failure> {
+    match file_login_usage(program, home) {
+        None => Err(Failure::FileLogin),
+        Some(Err(_)) if adding => Err(Failure::FileLogin),
+        Some(result) => result,
+    }
+}
+
+// CDXC:AgentProviders 2026-12-21 WHY: agy 1.6.1 can launch MCP even for usage.
+// Only retry after the keyring read asks for sign-in. Give the noninteractive
+// command a disposable home and a private snapshot, never a writable link.
+// agy can replace the snapshot on refresh. Never sync those changes back.
+#[cfg(target_os = "linux")]
+fn file_login_usage(program: &str, home: &Path) -> Option<Result<Value, Failure>> {
+    use std::fs::{File, OpenOptions};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    const LOGIN: &str = "antigravity-oauth-token";
+    // Pin each directory while opening the next so a concurrent rename can't
+    // redirect the read through a symlink. Reject pipes and shared files.
+    fn open_login(home: &Path) -> Option<File> {
+        let mut dir = File::open(home).ok()?;
+        for part in [".gemini", "antigravity-cli"] {
+            dir = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+                .open(format!("/proc/self/fd/{}/{part}", dir.as_raw_fd()))
+                .ok()?;
+        }
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(format!("/proc/self/fd/{}/{LOGIN}", dir.as_raw_fd()))
+            .ok()
+    }
+    let source = open_login(home)?;
+    let before = source.metadata().ok()?;
+    if !before.is_file()
+        || before.nlink() != 1
+        || !(1..=65536).contains(&before.len())
+        || before.uid() != std::fs::metadata(home).ok()?.uid()
+    {
+        return None;
+    }
+    let root = tempfile::Builder::new()
+        .prefix("gx-agy-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .ok()?;
+    let mut paths = crate::paths::get_gxserver_paths(Some(root.path().to_owned()));
+    paths.app_cache_dir = root.path().to_owned();
+    let folder = Folder::prepare(&paths, home)?;
+    let cli = private_dir_below(&folder.home, &[".gemini", "antigravity-cli"])?;
+    let mut copy = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(cli.join(LOGIN))
+        .ok()?;
+    if std::io::copy(&mut source.take(before.len()), &mut copy).ok()? != before.len() {
+        return None;
+    }
+    drop(copy);
+    let mut command = usage_process(program, &folder, home);
+    command
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", root.path());
+    let output = crate::managed_tools::run::output_within(command, USAGE_COMMAND_TIMEOUT);
+    // Discard a result across logout, account replacement or an in-place refresh.
+    let after = open_login(home)?.metadata().ok()?;
+    if (
+        before.dev(),
+        before.ino(),
+        before.ctime(),
+        before.ctime_nsec(),
+    ) != (after.dev(), after.ino(), after.ctime(), after.ctime_nsec())
+    {
+        return None;
+    }
+    let mut status = match output
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| usage_command_status(&out.stdout))
+    {
+        Some(status) => status,
+        None => return Some(Err(Failure::Unavailable(NO_USAGE.into()))),
+    };
+    status["ghostexFileLogin"] = Value::Bool(true);
+    Some(Ok(status))
 }
 
 /// What agy printed when it stopped: its first line that reads like an error, or else its first
@@ -840,6 +980,16 @@ impl Folder {
         let old_link = home.join(".gemini").join("antigravity-cli");
         if std::fs::symlink_metadata(&old_link).is_ok_and(|meta| meta.file_type().is_symlink()) {
             let _ = std::fs::remove_file(&old_link).or_else(|_| std::fs::remove_dir(&old_link));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Never let a stale login or link in the reusable home shadow the keyring.
+            let cli = real_dir_below(&home, &[".gemini", "antigravity-cli"]).ok()?;
+            if let Err(error) = std::fs::remove_file(cli.join("antigravity-oauth-token")) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return None;
+                }
+            }
         }
         make_repository_root(&work).ok()?;
         copy_saved_scope(real_home, &home);
@@ -1356,4 +1506,92 @@ fn family_name(family: &str) -> String {
             }
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn file_login_reads_only_the_current_disposable_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let paths = crate::paths::get_gxserver_paths(Some(home.to_owned()));
+    let cli = home.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli).unwrap();
+    let login = cli.join("antigravity-oauth-token");
+    let program = home.join("agy");
+    std::fs::write(&program, r#"#!/bin/sh
+set -eu
+if [ "$1" = "--settings" ]; then echo 'Not signed in'; exit 1; fi
+test "$*" = "usage --json"
+test "$(cat "$HOME/.gemini/config/mcp_config.json")" = '{"mcpServers":{}}'
+test ! -e "$HOME/.gemini/antigravity-cli/settings.json"
+file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+test ! -L "$file"
+test "$(stat -c %a "$file")" = 600
+account=$(cat "$file")
+if [ "$account" = unavailable ]; then exit 1; fi
+echo rewritten > "$file"
+echo "$HOME" > "$0.last"
+printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0.75}]}],"email":"%s"}}}\n' "$account"
+"#).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(cli.join("settings.json"), "private").unwrap();
+    let folder = Folder::prepare(&paths, home).unwrap();
+    let cached = folder
+        .home
+        .join(".gemini/antigravity-cli/antigravity-oauth-token");
+    std::os::unix::fs::symlink(&login, &cached).unwrap();
+    let folder = Folder::prepare(&paths, home).unwrap();
+    assert!(cached.symlink_metadata().is_err());
+    let program = program.to_str().unwrap();
+    let read = || match status_line_read(program, &folder, home) {
+        Err(Failure::FileLogin) => retry_file_login(program, home, false),
+        result => result,
+    };
+    for account in ["first@example.invalid", "second@example.invalid"] {
+        write_private(&login, account.as_bytes()).unwrap();
+        let status = read().unwrap();
+        assert_eq!(status_email(&status), account);
+        assert_eq!(status["quota"]["gemini-5h"]["remaining_fraction"], 0.75);
+        assert_eq!(std::fs::read_to_string(&login).unwrap(), account);
+        let last = std::fs::read_to_string(home.join("agy.last")).unwrap();
+        assert!(!Path::new(last.trim()).exists());
+    }
+    let old = UsageAccount {
+        id: "removed".into(),
+        provider: UsageProvider::Antigravity,
+        identity: IDENTITY.into(),
+        name: "old@example.invalid".into(),
+        email: "old@example.invalid".into(),
+        user_disabled: false,
+        show_in_titlebar: false,
+        credential: Credential::default(),
+    };
+    let stale = login_generation().wrapping_sub(1);
+    finish_refresh(&paths, &old, stale, Ok(json!({"ghostexFileLogin":true})));
+    assert!(super::reading(&old.id).is_none());
+    super::keep_reading(
+        &old.id,
+        super::fresh_reading(map(
+            &json!({"quota":{"gemini-5h":{"remaining_fraction":0.75}}}),
+        )),
+    );
+    assert!(!super::reading(&old.id).unwrap().usage.is_empty());
+    super::publish(&paths, &old, Err(Failure::Unavailable(NO_USAGE.into())));
+    assert!(super::reading(&old.id).unwrap().usage.is_empty());
+    super::forget_reading(&old.id);
+    assert!(matches!(
+        apply_status(&paths, &old, json!({"ghostexFileLogin":true})),
+        Err(Failure::Unavailable(_))
+    ));
+    write_private(&login, b"unavailable").unwrap();
+    assert!(matches!(read(), Err(Failure::Unavailable(_))));
+    assert!(matches!(
+        retry_file_login(program, home, true),
+        Err(Failure::FileLogin)
+    ));
+    std::fs::hard_link(&login, home.join("other")).unwrap();
+    assert!(matches!(read(), Err(Failure::FileLogin)));
+    std::fs::remove_file(login).unwrap();
+    assert!(matches!(read(), Err(Failure::NeedsSignIn(_))));
 }
