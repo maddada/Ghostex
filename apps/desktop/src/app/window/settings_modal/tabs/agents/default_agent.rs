@@ -1,17 +1,16 @@
 //! Settings > Agents > Default agent: the agent new chats start with, at the top of the page for
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
-use super::super::super::catalog::SettingsValues;
 use super::super::super::fields::{
     ButtonVariant, RowSpec, SELECT_WIDTH, setting_row, settings_button, static_note,
 };
 use super::super::super::model::SettingsModalCommand;
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::SettingsValues;
 use super::AgentsTab;
 use super::model::AgentButton;
 use super::select::DropdownOption;
 use crate::app::gx_store::{DefaultAgentAction, DefaultAgentFacts};
-use crate::app::window::native_modal_kit::words::tr_format;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
 use std::rc::Rc;
