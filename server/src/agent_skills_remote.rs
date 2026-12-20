@@ -449,6 +449,8 @@ fn collect_local_sha256s(
 
 /// Every global skill root a bundled skill may have been installed into: the
 /// canonical universal folder plus each agent's own folder, deduplicated.
+///
+/// CDXC:AgentSkills 2026-12-20 WHY: builds before Rovo Dev moved to `~/.rovo/skills` linked its skills into `~/.rovodev/skills`, the Rovo Dev CLI's folder. Nothing goes there now, but it stays on this list so Uninstall, the retired-skill pass and the refresh still find what those builds left.
 pub(crate) fn installed_skill_roots(home_dir: &Path) -> Vec<PathBuf> {
     let mut roots = vec![home_dir.join(CANONICAL_AGENT_SKILLS_DIR)];
     for agent_id in GHOSTEX_SKILLS_CLI_AGENT_IDS {
@@ -458,6 +460,7 @@ pub(crate) fn installed_skill_roots(home_dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    roots.push(home_dir.join(".rovodev").join("skills"));
     let mut seen_real = HashSet::new();
     roots
         .into_iter()
