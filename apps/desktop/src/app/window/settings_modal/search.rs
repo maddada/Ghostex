@@ -740,3 +740,63 @@ mod tests {
         assert!(pages_with_row_named("default agent", |_, _, _| false).is_empty());
     }
 }
+
+/// Show the same words that made a hidden row match, including loose prose matches.
+pub(super) fn match_reason(query: &str, row: &SettingRowDef) -> String {
+    let pattern = SearchPattern::new(js_trim(query));
+    if pattern.matches(&row.title, false) {
+        return String::new();
+    }
+    if pattern.matches(&row.subtitle, true) {
+        let translated = ghostex_i18n::tr(&row.subtitle);
+        let text = if pattern.matches_text(translated, true) {
+            translated
+        } else {
+            &row.subtitle
+        };
+        let tokens: Vec<_> = text
+            .split_inclusive(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.starts_with(char::is_alphanumeric))
+            .collect();
+        let words: Vec<_> = tokens
+            .iter()
+            .map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric()))
+            .collect();
+        let mut positions: Vec<_> = pattern
+            .words
+            .iter()
+            .filter_map(|q| {
+                words.iter().position(|w| {
+                    word_matches(q, &w.to_lowercase().chars().collect::<Vec<_>>(), false)
+                })
+            })
+            .collect();
+        positions.sort_unstable();
+        positions.dedup();
+        if positions.is_empty() {
+            return query.to_owned();
+        }
+        return positions
+            .into_iter()
+            .take(4)
+            .map(|i| {
+                // At punctuation, include the words before the match ("Ask me by
+                // default"). Otherwise include the next word ("agent logins").
+                let range = if i + 1 == words.len() || tokens[i].ends_with([',', '.', ';', ':']) {
+                    i.saturating_sub(3)..i + 1
+                } else {
+                    i..i + 2
+                };
+                format!("“{}”", words[range].join(" "))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
+    row.options
+        .iter()
+        .flat_map(|o| [&o.label, &o.value])
+        .chain(row.keywords.iter())
+        .find(|s| pattern.matches(s, false))
+        .cloned()
+        .unwrap_or_default()
+}

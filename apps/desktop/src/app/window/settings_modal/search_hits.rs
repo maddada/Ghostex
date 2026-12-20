@@ -1,7 +1,7 @@
 //! Settings search results for what is hidden because an extension is off: while a search matches
 //! the page or rows of a built-in extension that is off (Default Apps, Connectors, Cloud Boxes, the
 //! Voice Agent's rows, ...) or of Collab while it is not installed (Shared Chats), one row per
-//! extension shows under the search field, with the button Settings > Extensions has for it.
+//! extension shows in a fold below the results, with the button Settings > Extensions has for it.
 //!
 //! CDXC:Settings 2026-12-08 DECISION in packages/settings-catalog/src/built_in_extensions.rs
 //! (`off_search_line`): one row per extension, not one per matching row; the rail and the pages
@@ -29,6 +29,7 @@ use super::palette::SettingsPalette;
 use super::search::{extra_tab_search, section_search, title_matches};
 use super::shell::GpuiSettingsModalWindow;
 use super::store::{SettingsStore, refresh_collab_component, store_gxserver_rpc};
+use ghostex_gx_protocol::cloud_box::setting_keys::PHONE_START_ENABLED;
 use ghostex_settings_catalog::built_in_extensions as built_in;
 
 /// How long an Install waits for the owner's approval before the row offers it again (the
@@ -39,7 +40,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a result row's button does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HitAction {
-    /// Turn built-in extension `id` on (its Settings > Extensions switch), then open `page`.
+    /// Flip the built-in switch without leaving the results.
     TurnOn {
         id: &'static str,
         page: Option<SettingsTabId>,
@@ -54,10 +55,83 @@ pub(crate) struct HiddenSearchHit {
     pub(crate) title: String,
     /// The page's product-state label (`SettingsTabId::badge`), drawn beside the title.
     pub(crate) badge: Option<&'static str>,
-    pub(crate) line: String,
+    detail: Detail,
+    icon: &'static str,
     pub(crate) action: HitAction,
 }
 
+#[derive(Default, Clone)]
+struct Detail {
+    key: String,
+    title: String,
+    reason: String,
+}
+impl Detail {
+    fn row(query: &str, row: &SettingRowDef) -> Self {
+        Self {
+            key: row.key.clone(),
+            title: ghostex_i18n::tr(&row.title).to_string(),
+            reason: super::search::match_reason(query, row),
+        }
+    }
+}
+
+fn page_detail(query: &str, tab: SettingsTabId, search: &super::search::TabSearch) -> Detail {
+    if let Some(page) = settings_catalog().extra_tab(tab.id()) {
+        for section in &page.sections {
+            let Some(found) = search.sections.get(&section.id) else {
+                continue;
+            };
+            if let Some(row) = section
+                .settings
+                .iter()
+                .find(|r| found.visible_keys.contains(&r.key))
+            {
+                return Detail::row(query, row);
+            }
+            if found.section_matches && title_matches(query, &section.title) {
+                return Detail {
+                    title: section.title.clone(),
+                    ..Default::default()
+                };
+            }
+        }
+    }
+    Detail {
+        title: tab.title().into(),
+        ..Default::default()
+    }
+}
+
+// CDXC:Settings 2026-12-20 DECISION: Q2051–Q2053. Keep loose matches, grouped in
+// a single fold below results. Turning on reveals the result without switching pages.
+#[derive(Default)]
+pub(crate) struct ExtensionResults {
+    query: String,
+    open: bool,
+    activated: Vec<(usize, HiddenSearchHit)>,
+}
+
+impl ExtensionResults {
+    fn sync(&mut self, query: &str, hits: &[HiddenSearchHit]) -> Vec<HiddenSearchHit> {
+        if self.query != query {
+            *self = Self {
+                query: query.into(),
+                ..Default::default()
+            };
+        }
+        let mut rows = hits.to_vec();
+        self.activated.sort_by_key(|(index, _)| *index);
+        if self.open {
+            for (index, hit) in &self.activated {
+                if !rows.iter().any(|r| r.action == hit.action) {
+                    rows.insert((*index).min(rows.len()), hit.clone());
+                }
+            }
+        }
+        rows
+    }
+}
 /// The Install Collab button's state while gxserver installs it or waits for the approval.
 #[derive(Default)]
 pub(crate) struct CollabInstallState {
@@ -89,19 +163,27 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
                 .copied()
                 .filter(|key| !gate.keys.contains(key))
                 .collect();
+            let mut detail = None;
             let page = gate.pages.iter().find_map(|page| {
                 let tab = SettingsTabId::from_id(page)?;
                 let matches = if settings_catalog().extra_tab(page).is_some() {
-                    extra_tab_search(&query, page, debugging_mode, &others).has_matches()
+                    let found = extra_tab_search(&query, page, debugging_mode, &others);
+                    if found.has_matches() {
+                        detail = Some(page_detail(&query, tab, &found));
+                    }
+                    found.has_matches()
                 } else {
                     title_matches(&query, tab.title())
                 };
                 matches.then_some(tab)
             });
-            let rows_match = page.is_none() && keys_match(&query, &gate.keys, &others);
-            if page.is_none() && !rows_match {
-                return None;
-            }
+            let detail = match page {
+                Some(tab) => detail.unwrap_or_else(|| Detail {
+                    title: tab.title().into(),
+                    ..Default::default()
+                }),
+                None => keys_match(&query, &gate.keys, &others)?,
+            };
             let title = match page {
                 Some(tab) => tab.title(),
                 None => built_in::title(gate.id),
@@ -113,7 +195,10 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
                         .iter()
                         .find_map(|page| SettingsTabId::from_id(page)?.badge())
                 }),
-                line: built_in::off_search_line(gate.id, page.is_some()),
+                detail,
+                icon: page
+                    .map(SettingsTabId::icon)
+                    .unwrap_or("modals/settings/puzzle.svg"),
                 action: HitAction::TurnOn { id: gate.id, page },
             })
         })
@@ -122,15 +207,20 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
         hits.push(HiddenSearchHit {
             title: SettingsTabId::Collab.title().to_string(),
             badge: SettingsTabId::Collab.badge(),
-            line: "Shows once Ghostex Collab is installed.".to_string(),
+            detail: page_detail(
+                &query,
+                SettingsTabId::Collab,
+                &store.tab_search(SettingsTabId::Collab),
+            ),
+            icon: SettingsTabId::Collab.icon(),
             action: HitAction::InstallCollab,
         });
     }
     hits
 }
 
-/// Whether the search matches one of `keys`' rows, wherever they are listed.
-fn keys_match(query: &str, keys: &[&str], hidden: &[&str]) -> bool {
+/// First matching row among the extension’s keys, wherever they are listed.
+fn keys_match(query: &str, keys: &[&str], hidden: &[&str]) -> Option<Detail> {
     let catalog = settings_catalog();
     let rows: Vec<SettingRowDef> = catalog
         .general_sections
@@ -145,21 +235,76 @@ fn keys_match(query: &str, keys: &[&str], hidden: &[&str]) -> bool {
         .filter(|row| keys.contains(&row.key.as_str()) && !hidden.contains(&row.key.as_str()))
         .cloned()
         .collect();
-    !rows.is_empty() && !section_search(query, "", &rows).visible_keys.is_empty()
+    let found = section_search(query, "", &rows);
+    rows.iter()
+        .find(|r| found.visible_keys.contains(&r.key))
+        .map(|r| Detail::row(query, r))
 }
 
 impl GpuiSettingsModalWindow {
-    /// The result rows under the search field, or `None` when nothing hidden matches.
+    /// The fold at the bottom of the results, or `None` when nothing hidden matches.
     pub(crate) fn render_hidden_search_hits(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let hits = self.store.read(cx).cached_hidden_search_hits();
+        let store = self.store.read(cx);
+        let hidden = store.cached_hidden_search_hits();
+        let hits = self.extension_results.sync(store.search_query(), hidden);
         if hits.is_empty() {
             return None;
         }
-        let hits = hits.to_vec();
+        let open = self.extension_results.open;
+        let count = hits.len();
+        let label = format!(
+            "{count} {}{}",
+            if count == 1 {
+                "match in extensions"
+            } else {
+                "matches in extensions"
+            },
+            if hidden.len() == count {
+                " · off or missing"
+            } else {
+                ""
+            }
+        );
+        let fold = h_flex()
+            .id("extension-search-fold")
+            .aria_label(SharedString::from(label.clone()))
+            .aria_expanded(open)
+            .w_full()
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(7.))
+            .bg(hsla(p.raised_hover))
+            .cursor_pointer()
+            .justify_between()
+            .text_size(px(14.))
+            .text_color(hsla(p.foreground))
+            .child(label)
+            .child(modal_icon(
+                if open {
+                    "modals/settings/chevron-up.svg"
+                } else {
+                    "modals/settings/chevron-down.svg"
+                },
+                16.,
+                p.muted,
+            ))
+            .role(gpui::Role::Button)
+            .on_press(cx, |shell, _, cx| {
+                shell.extension_results.open = !shell.extension_results.open;
+                shell.extension_results.activated.clear();
+                cx.notify();
+            });
+        if !open {
+            return Some(fold.into_any_element());
+        }
+        let active: Vec<_> = hits
+            .iter()
+            .map(|hit| !hidden.iter().any(|h| h.action == hit.action))
+            .collect();
         let component = self.store.read(cx).collab_component();
         // Not read yet counts as installable: gxserver answers the Install either way.
         let can_install = component.is_null() || component["canInstall"] == true;
@@ -181,7 +326,7 @@ impl GpuiSettingsModalWindow {
                         "Turn on",
                         false,
                         None,
-                        hit.line,
+                        "Off".to_string(),
                     ),
                     HitAction::InstallCollab => {
                         let line = if let Some(error) = &self.collab_install.error {
@@ -190,8 +335,10 @@ impl GpuiSettingsModalWindow {
                             "Installing Collab\u{2026}".to_string()
                         } else if waiting {
                             "Approve on this computer or your phone to install Collab.".to_string()
+                        } else if can_install {
+                            "Needs Ghostex Collab".to_string()
                         } else {
-                            hit.line
+                            "Collab unavailable in this build".to_string()
                         };
                         (
                             "settings-search-hit-collab".to_string(),
@@ -209,6 +356,22 @@ impl GpuiSettingsModalWindow {
                     }
                 };
                 let action = hit.action;
+                let enabled = active[index];
+                let remembered = hit.clone();
+                let line = if enabled {
+                    format!(
+                        "{} · {}",
+                        hit.title,
+                        if action == HitAction::InstallCollab {
+                            "Installed"
+                        } else {
+                            "On"
+                        }
+                    )
+                } else {
+                    format!("{} · {}", hit.detail.title, line)
+                };
+                let label = if enabled { "Undo" } else { label };
                 let button = settings_sized_button(
                     p,
                     SharedString::from(id.clone()),
@@ -219,11 +382,25 @@ impl GpuiSettingsModalWindow {
                     SizedButtonSize::Sm,
                     disabled,
                     reason,
-                    move |shell: &mut Self, _window, cx| shell.run_hit_action(action, cx),
+                    move |shell: &mut Self, _window, cx| {
+                        shell
+                            .extension_results
+                            .activated
+                            .retain(|(_, h)| h.action != action);
+                        if !enabled {
+                            shell
+                                .extension_results
+                                .activated
+                                .push((index, remembered.clone()));
+                        }
+                        shell.run_hit_action(action, !enabled, cx)
+                    },
                     cx,
                 );
                 h_flex()
                     .id(SharedString::from(format!("{id}-row")))
+                    .flex_shrink_0()
+                    .min_h(px(79.))
                     .w_full()
                     .min_w_0()
                     .px(px(14.0))
@@ -241,12 +418,17 @@ impl GpuiSettingsModalWindow {
                                 h_flex()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .child(modal_icon(hit.icon, 16., p.foreground).flex_shrink_0())
                                     .child(
                                         div()
                                             .text_size(px(14.0))
                                             .line_height(px(20.0))
                                             .text_color(hsla(p.foreground))
-                                            .child(ghostex_i18n::tr(&hit.title).to_string()),
+                                            .child(if enabled {
+                                                hit.detail.title.clone()
+                                            } else {
+                                                ghostex_i18n::tr(&hit.title).to_string()
+                                            }),
                                     )
                                     .when_some(hit.badge, |line, badge| {
                                         line.child(super::fields::title_badge(badge, p))
@@ -264,41 +446,103 @@ impl GpuiSettingsModalWindow {
                                     .line_height(px(18.57))
                                     .text_color(hsla(p.muted))
                                     .child(ghostex_i18n::tr(&line).to_string()),
-                            ),
+                            )
+                            .when(!enabled && !hit.detail.reason.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(hsla(p.muted))
+                                        .child(hit.detail.reason),
+                                )
+                            }),
                     )
-                    .child(button)
+                    .when(enabled && hit.detail.key == PHONE_START_ENABLED, |this| {
+                        let key = PHONE_START_ENABLED;
+                        this.child(super::fields::switch_control(
+                            p,
+                            "search-phone-start",
+                            "Start boxes from your phone",
+                            self.store.read(cx).bool(key),
+                            false,
+                            None,
+                            move |shell: &mut Self, value, _, cx| {
+                                shell.store.update(cx, |store, cx| {
+                                    store.update_setting(key, json!(value), cx)
+                                })
+                            },
+                            cx,
+                        ))
+                    })
+                    .when_some(
+                        if enabled && hit.detail.key != PHONE_START_ENABLED {
+                            match action {
+                                HitAction::InstallCollab => Some(SettingsTabId::Collab),
+                                HitAction::TurnOn { page, .. } => page,
+                            }
+                        } else {
+                            None
+                        },
+                        |this, tab| {
+                            this.child(settings_sized_button(
+                                p,
+                                SharedString::from(format!("{id}-open")),
+                                "Open",
+                                None,
+                                None,
+                                SizedButtonVariant::Outline,
+                                SizedButtonSize::Sm,
+                                false,
+                                None,
+                                move |shell: &mut Self, _, cx| {
+                                    shell
+                                        .store
+                                        .update(cx, |store, cx| store.set_active_tab(tab, cx))
+                                },
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        action != HitAction::InstallCollab
+                            || (!enabled && (can_install || working || waiting)),
+                        |this| this.child(button),
+                    )
                     .into_any_element()
             })
             .collect();
         Some(
             v_flex()
-                .id("settings-search-hidden-hits")
                 .w_full()
-                .rounded(px(MODAL_RADIUS_SECTION))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(p.raised))
-                .overflow_hidden()
-                .children(rows)
+                .gap(px(6.))
+                .child(fold)
+                .child(
+                    v_flex()
+                        .id("settings-search-hidden-hits")
+                        .max_h(px(190.))
+                        .overflow_y_scroll()
+                        .w_full()
+                        .rounded(px(MODAL_RADIUS_SECTION))
+                        .border_1()
+                        .border_color(hsla(p.hairline))
+                        .bg(hsla(p.raised))
+                        .children(rows),
+                )
                 .into_any_element(),
         )
     }
 
-    fn run_hit_action(&mut self, action: HitAction, cx: &mut Context<Self>) {
+    fn run_hit_action(&mut self, action: HitAction, enable: bool, cx: &mut Context<Self>) {
         match action {
-            HitAction::TurnOn { id, page } => {
+            HitAction::TurnOn { id, .. } => {
                 let Some((key, enables)) = built_in::switch_key(id) else {
                     return;
                 };
                 // What Settings > Extensions' switch writes (`official_switch_value`).
                 self.store.update(cx, |store, cx| {
-                    store.update_setting(key, json!(enables), cx);
-                    if let Some(tab) = page {
-                        store.set_active_tab(tab, cx);
-                    }
+                    store.update_setting(key, json!(if enable { enables } else { !enables }), cx);
                 });
                 crate::app::helpers::telemetry::record_gpui_built_in_extension_toggled_telemetry(
-                    id, true,
+                    id, enable,
                 );
             }
             HitAction::InstallCollab => self.install_collab(cx),
@@ -371,5 +615,75 @@ impl GpuiSettingsModalWindow {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptions_explain_both_default_agent_matches() {
+        let query = "default agent";
+        for (tab, title) in [
+            (SettingsTabId::CloudBoxes, "Start boxes from your phone"),
+            (SettingsTabId::Collab, "Guest messages"),
+        ] {
+            let found = extra_tab_search(query, tab.id(), false, &[]);
+            let detail = page_detail(query, tab, &found);
+            assert_eq!(detail.title, title);
+            for word in ["agent", "default"] {
+                assert!(
+                    detail.reason.to_lowercase().contains(word),
+                    "{}",
+                    detail.reason
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_keys_stay_hidden_and_direct_titles_need_no_excerpt() {
+        let keys = [PHONE_START_ENABLED];
+        assert!(keys_match("default agent", &keys, &keys).is_none());
+        assert!(
+            keys_match("start boxes", &keys, &[])
+                .unwrap()
+                .reason
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn enabled_result_keeps_its_slot_only_for_this_query() {
+        let hit = HiddenSearchHit {
+            title: "Cloud Boxes".into(),
+            badge: None,
+            detail: Detail::default(),
+            icon: SettingsTabId::CloudBoxes.icon(),
+            action: HitAction::TurnOn {
+                id: "cloudBoxes",
+                page: Some(SettingsTabId::CloudBoxes),
+            },
+        };
+        let other = HiddenSearchHit {
+            action: HitAction::InstallCollab,
+            ..hit.clone()
+        };
+        let mut fold = ExtensionResults::default();
+        fold.sync("default agent", &[]);
+        assert!(!fold.open);
+        fold.open = true;
+        fold.activated.push((0, hit.clone()));
+        assert_eq!(
+            fold.sync("default agent", &[hit.clone(), other.clone()])
+                .len(),
+            2
+        );
+        let rows = fold.sync("default agent", &[other]);
+        assert!(rows[0].action == hit.action);
+        assert!(rows[1].action == HitAction::InstallCollab);
+        assert!(fold.sync("other", &[]).is_empty());
+        assert!(!fold.open);
     }
 }
