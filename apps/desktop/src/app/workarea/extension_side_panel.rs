@@ -74,7 +74,7 @@ impl GhostexGpuiApp {
             );
         }
         let measure = cx.entity().clone();
-        v_flex()
+        let content = v_flex()
             .on_children_prepainted(move |bounds, _, cx| {
                 let Some(first) = bounds.first() else {
                     return;
@@ -113,7 +113,20 @@ impl GhostexGpuiApp {
                     .text_color(appearance.muted)
                     .child("Open a session to see its panel.")
                     .into_any_element(),
+            });
+        let panel = cx.entity().clone();
+        div()
+            .relative()
+            .size_full()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(frame) = bounds.first() {
+                    panel.update(cx, |app, _| {
+                        app.native_sidebar.extension_side_panel_bounds = *frame;
+                    });
+                }
             })
+            .child(content)
+            .children(self.render_native_region_menu(window, cx))
             .into_any_element()
     }
 }
