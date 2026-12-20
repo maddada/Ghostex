@@ -916,7 +916,7 @@ pub fn forget_link(paths: &GxserverPaths, link: &OutgoingLink, tell: bool) -> bo
         super::computer_pairing::cancel_computer_pairing(pending_id);
     }
     if let Some(server_id) = &link.server_id {
-        crate::connected_computers::pairs::forget_backup(paths, server_id);
+        crate::connected_computers::pairs::forget_computer(paths, server_id);
         if tell && link.state == LinkState::Linked {
             let own = OWN_SERVER_ID.get().cloned();
             if let (Some(own), Ok(port)) = (own, ensure_tunnel(link, server_id)) {
@@ -1277,6 +1277,7 @@ fn remove(state: &AppState, server_id: &str) -> std::result::Result<Value, (u16,
     links::update(paths, |file| {
         file.access_off.remove(server_id);
     });
+    crate::connected_computers::pairs::forget_computer(paths, server_id);
     crate::connected_computers::revoke_grant(server_id, false, Duration::from_secs(10));
     crate::connected_computers::unregister(server_id);
     crate::audit::record(

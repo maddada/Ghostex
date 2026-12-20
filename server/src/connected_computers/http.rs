@@ -83,7 +83,13 @@ pub(crate) fn handle_connected_computers_http(
     }
     let result = match endpoint_path.as_str() {
         super::pairs::ENDPOINT => {
-            match super::pairs::manage(&state.paths, &state.metadata.server_id, caller, &params) {
+            match super::pairs::manage_with_security(
+                &state.paths,
+                Some(&state.security),
+                &state.metadata.server_id,
+                caller,
+                &params,
+            ) {
                 Ok(value) => value,
                 Err(error) => {
                     return routed_json(
@@ -119,7 +125,16 @@ pub(crate) fn handle_connected_computers_http(
                 .get("serverId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            json!({ "unregistered": registry::unregister(server_id) })
+            let existing_mid = registry::find(server_id).and_then(|c| c.machine_id);
+            let explicit_removed = params.get("removed").and_then(Value::as_bool) == Some(true);
+            let gone_from_settings = existing_mid
+                .as_deref()
+                .is_some_and(|mid| !super::pairs::machine_exists_in_settings(&state.paths, mid));
+            let unregistered = registry::unregister(server_id);
+            if explicit_removed || gone_from_settings {
+                super::pairs::forget_computer(&state.paths, server_id);
+            }
+            json!({ "unregistered": unregistered })
         }
         "/api/issueComputerGrant" => {
             let server_id = params

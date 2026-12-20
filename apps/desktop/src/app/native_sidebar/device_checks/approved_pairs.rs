@@ -82,11 +82,25 @@ async fn run(op: Operation) -> Result<String, String> {
     match op {
         Operation::List => Ok("".into()),
         Operation::RemoveBackup(end, id) => {
-            end.request(json!({"action":"removeBackup","id":id}))
+            let reply = end
+                .request(json!({"action":"removeBackup","id":id}))
                 .await?;
-            Ok("Backup removed in both directions. Only the direct link remains.".into())
+            if reply["peerNotified"] == false || reply["hubNotified"] == false {
+                return Ok("Backup removed here. Reconnect any offline computer to remove its backup entry too.".into());
+            }
+            Ok("Backup removed on all computers. Only the direct link remains.".into())
         }
         Operation::Change(ends, id, access) => {
+            if access.is_none() && ends.len() == 1 {
+                let reply = ends[0]
+                    .request(json!({"action":"remove","id":id,"enabled":Value::Null}))
+                    .await
+                    .map_err(|error| format!("{error} Check Approved pairs on both computers."))?;
+                if reply["peerNotified"] == false || reply["hubNotified"] == false {
+                    return Ok("Pair removed here. An offline computer couldn't be reached; remove the pair there too if needed.".into());
+                }
+                return Ok("Pair removed on both endpoints and the backup computer.".into());
+            }
             if let Err(error) = change(&ends, &id, access).await {
                 if access == Some(true) && ends.len() > 1 {
                     let _ = change(&ends, &id, Some(false)).await;
@@ -141,6 +155,92 @@ async fn run(op: Operation) -> Result<String, String> {
 }
 
 impl GhostexGpuiApp {
+    /// Removes approved pairs on this computer and any reachable endpoints when a saved
+    /// computer is deleted from `remoteMachines` (before its tunnel is torn down).
+    pub(crate) fn sync_gpui_removed_remote_machine_pairs_after_settings_save(
+        &mut self,
+        previous_settings: &serde_json::Map<String, Value>,
+        next_settings: &serde_json::Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let removed_ids = gpui_removed_remote_machine_ids(previous_settings, next_settings);
+        if removed_ids.is_empty() {
+            return;
+        }
+        let removed_servers: Vec<String> = removed_ids
+            .iter()
+            .filter_map(|mid| {
+                crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(mid)
+                    .or_else(|| crate::app::owner_security::re_added::first_server_id(mid))
+            })
+            .collect();
+        if removed_servers.is_empty() {
+            return;
+        }
+        let targets: Vec<(String, GpuiRemoteGxserverRequestTarget)> = self
+            .remote_gxserver_connections
+            .iter()
+            .filter_map(|(mid, conn)| {
+                let sid = crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(mid)
+                    .or_else(|| crate::app::owner_security::re_added::first_server_id(mid))?;
+                Some((sid, conn.request_target()))
+            })
+            .collect();
+        let local_server = crate::app::helpers::gpui_local_gxserver_server_id().unwrap_or_default();
+        cx.spawn(async move |_this, _cx| {
+            let Ok(listed) = call(None, json!({"action":"list"})).await else {
+                return;
+            };
+            let rows = listed["pairs"].as_array().cloned().unwrap_or_default();
+            for row in rows {
+                let id = &row["id"];
+                if row["other"].is_string() {
+                    let other = row["other"].as_str().unwrap_or_default();
+                    let hub_id = row["hubId"].as_str().unwrap_or_default();
+                    if removed_servers.iter().any(|s| s == other) {
+                        let _ = call(
+                            None,
+                            json!({"action":"remove","id":id,"expected":local_server}),
+                        )
+                        .await;
+                    } else if removed_servers.iter().any(|s| s == hub_id) {
+                        let _ = call(
+                            None,
+                            json!({"action":"removeBackup","id":id,"expected":local_server}),
+                        )
+                        .await;
+                    }
+                } else {
+                    let servers = row["servers"].as_array().cloned().unwrap_or_default();
+                    if !servers
+                        .iter()
+                        .any(|s| s.as_str().is_some_and(|sid| removed_servers.iter().any(|r| r == sid)))
+                    {
+                        continue;
+                    }
+                    for s in &servers {
+                        if let Some(sid) = s.as_str() {
+                            if let Some((_, target)) = targets.iter().find(|(t_sid, _)| t_sid == sid) {
+                                let _ = call(
+                                    Some(target.clone()),
+                                    json!({"action":"remove","id":id,"expected":sid}),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                    let hub_id = row["hubId"].as_str().unwrap_or(local_server.as_str());
+                    let _ = call(
+                        None,
+                        json!({"action":"remove","id":id,"expected":hub_id}),
+                    )
+                    .await;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn pair_action(&mut self, op: Operation, cx: &mut Context<Self>) {
         let panel = &mut self.native_sidebar.checks.pairs;
         if panel.busy {
@@ -263,10 +363,16 @@ impl GhostexGpuiApp {
                             Operation::Change(ends.clone(), id.clone(), Some(false)),
                         ));
                 }
-                ends.push(Participant {
+                let hub_participant = Participant {
                     server: server.into(),
                     target: None,
-                });
+                };
+                actions = actions.child(press(
+                    "Remove backup",
+                    Look::Secondary,
+                    Operation::RemoveBackup(hub_participant.clone(), id.clone()),
+                ));
+                ends.push(hub_participant);
             }
             let label = format!(
                 "{} ↔ {} · {}",
@@ -287,14 +393,15 @@ impl GhostexGpuiApp {
             {
                 body = body.child(muted(format!("{} will stay saved separately.", saved.name)));
             }
-            if row["other"].is_string() || ends.len() == 3 {
-                actions = actions.child(press(
-                    "Remove pair",
-                    Look::Danger,
-                    Operation::Change(ends, id.clone(), None),
-                ));
-            } else {
-                body=body.child(muted("Reconnect both computers to manage them here, or remove this pair on either computer."));
+            // Always offer Remove pair on Hub too (even when endpoints are offline) so the
+            // owner can always stop relaying and drop the local entry immediately.
+            actions = actions.child(press(
+                "Remove pair",
+                Look::Danger,
+                Operation::Change(ends.clone(), id.clone(), None),
+            ));
+            if !row["other"].is_string() && ends.len() < 3 {
+                body = body.child(muted("One or both endpoints are offline. Removing here stops backup relaying immediately; also remove the pair on any offline computer."));
             }
             body = body.child(actions);
         }

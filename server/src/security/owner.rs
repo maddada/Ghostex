@@ -342,6 +342,13 @@ impl SecurityState {
     /// Retires every door-only owner key enrolled headlessly via paired computer `device_id` and
     /// immediately drops their active door sessions.
     pub fn retire_trusted_manager_keys_for_device(&self, device_id: &str) -> usize {
+        self.retire_trusted_manager_keys_for_device_ids(device_id)
+            .len()
+    }
+
+    /// Like [`retire_trusted_manager_keys_for_device`], returning the `device_id`s of the retired
+    /// owner keys so dependent grants (such as approved pair backups) can also be revoked.
+    pub fn retire_trusted_manager_keys_for_device_ids(&self, device_id: &str) -> Vec<String> {
         let derived_key_ids: Vec<String> = {
             let mut map = self
                 .trusted_manager_keys
@@ -356,18 +363,35 @@ impl SecurityState {
             }
             matching
         };
-        let mut retired = 0;
+        let mut retired_devices = Vec::new();
         for key_id in derived_key_ids {
             if let Some(key) = self.owner_keys.get(&key_id) {
                 if self.retire_owner_key(&key) {
-                    retired += 1;
+                    retired_devices.push(key.device_id);
                 }
             }
         }
-        if retired == 0 {
+        if retired_devices.is_empty() {
             let _ = self.save();
         }
-        retired
+        retired_devices
+    }
+
+    /// Returns the paired-computer `device_id` whose `managerProof` enrolled an owner key for
+    /// `owner_device_id`, if any.
+    pub fn trusted_manager_device_for_owner(&self, owner_device_id: &str) -> Option<String> {
+        let map = self
+            .trusted_manager_keys
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for key in self.owner_keys.list() {
+            if key.device_id == owner_device_id {
+                if let Some(source_id) = map.get(&key.key_id) {
+                    return Some(source_id.clone());
+                }
+            }
+        }
+        None
     }
 
     /// Whether owner key `key_id` was retired here (above).

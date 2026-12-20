@@ -116,6 +116,10 @@ fn first_registration(machine_id: &str) -> Option<FirstRegistration> {
     with_first_ids(|ids| ids.and_then(|ids| ids.get(machine_id).cloned()))
 }
 
+pub(crate) fn first_server_id(machine_id: &str) -> Option<String> {
+    first_registration(machine_id).map(|first| first.server_id)
+}
+
 /// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote
 /// machines (not read yet), so nothing counts as removed.
 pub(super) fn configured_machine_ids() -> Option<HashSet<String>> {

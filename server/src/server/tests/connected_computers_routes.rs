@@ -1447,6 +1447,420 @@ async fn h1_creating_or_opening_a_pair_notifies_the_owner() {
     );
 }
 
+#[tokio::test]
+async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, hub) = temp_state("Sh2m");
+    let owner = hub.security.session_tokens.mint_owner("dev-h2");
+
+    let settings_path = crate::shared_settings_file::shared_settings_path(&hub.paths);
+    std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-h2a", "name": "EndA"},
+                {"id": "remote-h2b", "name": "EndB"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    for (sid, mid, port) in [("Sh2a", "remote-h2a", 58811), ("Sh2b", "remote-h2b", 58812)] {
+        register(
+            &hub,
+            json!({
+                "serverId": sid,
+                "machineId": mid,
+                "name": sid,
+                "baseUrl": format!("http://127.0.0.1:{port}"),
+                "token": format!("tok-{sid}"),
+                "direction": "outbound",
+                "owner": true,
+                "agentAccess": true
+            }),
+        )
+        .await;
+    }
+
+    let (status, prepared) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh2m"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let hub_addr: std::net::SocketAddr = prepared["result"]["end"]["address"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let id = prepared["result"]["nonce"].clone();
+    let end_a = ghostex_pair_route::Identity::new(
+        "Sh2a".into(),
+        "EndA".into(),
+        std::net::SocketAddr::new(hub_addr.ip(), 55201),
+    )
+    .unwrap();
+    let end_b = ghostex_pair_route::Identity::new(
+        "Sh2b".into(),
+        "EndB".into(),
+        std::net::SocketAddr::new(hub_addr.ip(), 55202),
+    )
+    .unwrap();
+    let entry = json!({
+        "pair": {"id": id, "ends": [end_a.public, end_b.public], "hub": hub_addr},
+        "hub_id": "Sh2m",
+        "hub_name": "MainPC",
+        "enabled": false,
+    });
+    let (status, body) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh2m","id":id,"entry":entry}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Remove EndA from Saved computers and unregister it on Main.
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [{"id": "remote-h2b", "name": "EndB"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (status, _) = post(
+        &hub,
+        "/api/unregisterConnectedComputer",
+        &hub.auth_token,
+        json!({"serverId": "Sh2a", "removed": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, listed) = post(
+        &hub,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"list"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(
+        listed["result"]["pairs"].as_array().unwrap().is_empty(),
+        "removing endpoint A on Main must remove Hub relay entry: {listed}"
+    );
+}
+
+#[tokio::test]
+async fn h3_removing_paired_main_via_remove_paired_device_disables_backup() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, end_a) = temp_state("Sh3a");
+    let owner = end_a.security.session_tokens.mint_owner("dev-h3");
+
+    // Seed a Connect-a-Computer paired_devices row representing MainPC (no server link pin, no api_token_hash).
+    {
+        let db = crate::storage::open_gxserver_database(&end_a.paths).unwrap();
+        let repo = crate::remote_access::RemotePairingRepository::new(&db);
+        repo.insert_device(&crate::remote_access::RemotePairedDeviceRecord {
+            id: "dev-main-h3".into(),
+            name: "MainPC".into(),
+            platform: "linux".into(),
+            ssh_key_fingerprint: String::new(),
+            tailcat_client_key: None,
+            api_token_hash: None,
+            paired_at: "2026-12-20T00:00:00Z".into(),
+            last_seen_at: None,
+            status: crate::remote_access::PairedDeviceStatus::Paired,
+            device_key: None,
+            api_token_expires_at: None,
+            approver_key_id: None,
+            legacy_key_line_removed: false,
+        })
+        .unwrap();
+    }
+
+    let (status, prepared) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh3a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let my_end = prepared["result"]["end"].clone();
+    let my_addr: std::net::SocketAddr = my_end["address"].as_str().unwrap().parse().unwrap();
+    let other = ghostex_pair_route::Identity::new(
+        "Sh3b".into(),
+        "EndB".into(),
+        std::net::SocketAddr::new(my_addr.ip(), 55302),
+    )
+    .unwrap();
+    let id = prepared["result"]["nonce"].clone();
+    let entry = json!({
+        "pair": {
+            "id": id,
+            "ends": [my_end, other.public],
+            "hub": std::net::SocketAddr::new(my_addr.ip(), 55303),
+        },
+        "hub_id": "Sh3m",
+        "hub_name": "MainPC",
+        "enabled": false,
+    });
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh3a","id":id,"entry":entry}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Remove MainPC via Pairing & access (/api/removePairedDevice).
+    let (status, body) = post(
+        &end_a,
+        "/api/removePairedDevice",
+        &owner,
+        json!({"deviceId": "dev-main-h3"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, listed) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"list"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let rows = listed["result"]["pairs"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]["backupRemoved"], true,
+        "removing paired MainPC via /api/removePairedDevice must disable backup: {listed}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
+    use ghostex_pair_route::Handler;
+    use std::sync::Mutex;
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, end_a) = temp_state("Sh4a");
+    let owner = end_a.security.session_tokens.mint_owner("dev-h4");
+
+    // Prepare endpoint A first so we know the local Tailscale IP to bind fake peer B & Hub H on.
+    let (status, prepared) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh4a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let end_a_pub: ghostex_pair_route::End =
+        serde_json::from_value(prepared["result"]["end"].clone()).unwrap();
+    let ts_ip = end_a_pub.address.ip();
+
+    struct MockNode {
+        pair: Mutex<Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)>>,
+    }
+    impl ghostex_pair_route::Handler for MockNode {
+        fn lookup(&self, id: &[u8; 32]) -> Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)> {
+            let guard = self.pair.lock().unwrap();
+            let (p, perm) = guard.as_ref()?;
+            (p.id == *id).then(|| (p.clone(), perm.clone()))
+        }
+        fn handle(&self, _id: &[u8; 32], _sender: &str, request: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+            Ok(request)
+        }
+        fn revoke(
+            &self,
+            id: &[u8; 32],
+            _sender: &str,
+            kind: ghostex_pair_route::RevokeKind,
+        ) -> anyhow::Result<()> {
+            let mut guard = self.pair.lock().unwrap();
+            if let Some((p, perm)) = guard.as_mut() {
+                if p.id == *id {
+                    match (kind, perm) {
+                        (ghostex_pair_route::RevokeKind::Pair, _)
+                        | (ghostex_pair_route::RevokeKind::Backup, ghostex_pair_route::Permit::Hub) => {
+                            *guard = None;
+                        }
+                        (
+                            ghostex_pair_route::RevokeKind::Backup,
+                            ghostex_pair_route::Permit::Endpoint { backup, .. },
+                        ) => {
+                            *backup = false;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let b_listener = std::net::TcpListener::bind((ts_ip, 0)).unwrap();
+    let b_addr = b_listener.local_addr().unwrap();
+    let h_listener = std::net::TcpListener::bind((ts_ip, 0)).unwrap();
+    let h_addr = h_listener.local_addr().unwrap();
+    let end_b = ghostex_pair_route::Identity::new("Sh4b".into(), "EndB".into(), b_addr).unwrap();
+    let pid: [u8; 32] = serde_json::from_value(prepared["result"]["nonce"].clone()).unwrap();
+    let pair = ghostex_pair_route::Pair {
+        id: pid,
+        ends: [end_a_pub.clone(), end_b.public.clone()],
+        hub: h_addr,
+    };
+    let b_node = Arc::new(MockNode {
+        pair: Mutex::new(Some((
+            pair.clone(),
+            ghostex_pair_route::Permit::Endpoint {
+                me: end_b.clone(),
+                enabled: true,
+                backup: true,
+            },
+        ))),
+    });
+    let h_node = Arc::new(MockNode {
+        pair: Mutex::new(Some((pair.clone(), ghostex_pair_route::Permit::Hub))),
+    });
+    let b_clone = b_node.clone();
+    std::thread::spawn(move || {
+        let _ = ghostex_pair_route::listen(b_listener, b_clone);
+    });
+    let h_clone = h_node.clone();
+    std::thread::spawn(move || {
+        let _ = ghostex_pair_route::listen(h_listener, h_clone);
+    });
+
+    let entry = json!({
+        "pair": pair,
+        "hub_id": "Sh4m",
+        "hub_name": "MainPC",
+        "enabled": false,
+    });
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"allow","expected":"Sh4a","id":pid,"entry":entry}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Save a copy of A's local identity before removal (copied-identity test).
+    let store_path = end_a.paths.root_dir.join("pairing").join("approved-pairs.json");
+    let copied_store: Value =
+        serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    let copied_id: ghostex_pair_route::Identity =
+        serde_json::from_value(copied_store["entries"][0]["local"].clone()).unwrap();
+
+    // First test M4b: removeBackup on A must disable backup on B AND remove Hub's relay entry.
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"removeBackup","expected":"Sh4a","id":pid}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        matches!(
+            b_node.lookup(&pid),
+            Some((_, ghostex_pair_route::Permit::Endpoint { backup: false, .. }))
+        ),
+        "removeBackup on A must disable backup on B too"
+    );
+    assert!(
+        h_node.lookup(&pid).is_none(),
+        "removeBackup on A must remove relay entry on Hub too"
+    );
+
+    // Re-seed Hub for H4b removal test, then click remove on A -> must revoke on B and Hub,
+    // so the pre-removal copied identity fails over BOTH Direct and Backup!
+    *h_node.pair.lock().unwrap() = Some((pair.clone(), ghostex_pair_route::Permit::Hub));
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"remove","expected":"Sh4a","id":pid}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(b_node.lookup(&pid).is_none(), "remove on A must revoke pair on B");
+    assert!(h_node.lookup(&pid).is_none(), "remove on A must revoke pair on Hub");
+    assert!(
+        ghostex_pair_route::exchange(&pair, &copied_id, b"stolen-direct", false).is_err(),
+        "copied identity must fail direct after remove on A"
+    );
+    let mut backup_only_pair = pair.clone();
+    backup_only_pair.ends[1].address.set_port(0);
+    assert!(
+        ghostex_pair_route::exchange(&backup_only_pair, &copied_id, b"stolen-backup", true).is_err(),
+        "copied identity must fail backup after remove on A"
+    );
+
+    // Finally test H4a: non-pair computer removal (/api/unregisterConnectedComputer with removed=true)
+    // on Endpoint A must also remove the pair with Sh4b.
+    let (_, prepared2) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh4a"}),
+    )
+    .await;
+    let end_a_pub2: ghostex_pair_route::End =
+        serde_json::from_value(prepared2["result"]["end"].clone()).unwrap();
+    let pid2: [u8; 32] = serde_json::from_value(prepared2["result"]["nonce"].clone()).unwrap();
+    let pair2 = ghostex_pair_route::Pair {
+        id: pid2,
+        ends: [end_a_pub2, end_b.public.clone()],
+        hub: h_addr,
+    };
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({
+            "version": 1,
+            "action": "allow",
+            "expected": "Sh4a",
+            "id": pid2,
+            "entry": {"pair": pair2, "hub_id": "Sh4m", "hub_name": "MainPC", "enabled": false}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = post(
+        &end_a,
+        "/api/unregisterConnectedComputer",
+        &end_a.auth_token,
+        json!({"serverId": "Sh4b", "removed": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"list"}),
+    )
+    .await;
+    assert!(
+        listed["result"]["pairs"].as_array().unwrap().is_empty(),
+        "removing peer B on Endpoint A must also remove the approved pair: {listed}"
+    );
+}
+
 // Run in a separate process per participant, each using test_app_state_for's
 // own temporary profile. No real device keys or desktop approvals are used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

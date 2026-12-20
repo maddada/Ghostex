@@ -613,6 +613,39 @@ pub(crate) fn gpui_set_remote_machine_password_marker(
     false
 }
 
+pub(crate) fn gpui_removed_remote_machine_ids(
+    previous_settings: &serde_json::Map<String, serde_json::Value>,
+    next_settings: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<String> {
+    let next_ids: HashSet<String> = next_settings
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .map(|machines| {
+            machines
+                .iter()
+                .filter_map(gpui_remote_machine_id_from_value)
+                .collect()
+        })
+        .unwrap_or_default();
+    let Some(previous_machines) = previous_settings
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut removed = Vec::new();
+    for machine in previous_machines {
+        let Some(remote_machine_id) = gpui_remote_machine_id_from_value(machine) else {
+            continue;
+        };
+        if !next_ids.contains(&remote_machine_id) && seen.insert(remote_machine_id.clone()) {
+            removed.push(remote_machine_id);
+        }
+    }
+    removed
+}
+
 pub(crate) fn gpui_removed_remote_machine_password_ids(
     previous_settings: &serde_json::Map<String, serde_json::Value>,
     next_settings: &serde_json::Map<String, serde_json::Value>,
