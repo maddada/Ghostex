@@ -62,6 +62,8 @@ struct Store {
     pending: Option<(Identity, Instant)>,
     #[serde(default)]
     retired: std::collections::BTreeSet<Id>,
+    #[serde(default)]
+    known_machines: BTreeMap<String, String>,
 }
 struct State {
     path: PathBuf,
@@ -71,6 +73,7 @@ struct State {
 }
 static NODE: Mutex<Option<State>> = Mutex::new(None);
 static INIT: Mutex<()> = Mutex::new(());
+static RESTORE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn node() -> std::sync::MutexGuard<'static, Option<State>> {
     NODE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -80,7 +83,97 @@ pub(crate) fn reset_for_tests() {
     if let Some(state) = old {
         state.connections.close_all();
     }
+    RESTORE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
     tickets().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Persistent Agent-access veto check that survives desktop close, 180s lease expiry and restarts.
+/// Fails closed if `server-links.json`, `native-sidebar-settings.json`, or server-id mapping files
+/// exist but cannot be read or parsed.
+fn access_permitted(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> bool {
+    if !registry::switch_permits(server_id) {
+        return false;
+    }
+    match crate::remote_access::server_links::read_checked(paths) {
+        Ok(links) => {
+            if links.access_off.contains(server_id) {
+                return false;
+            }
+        }
+        Err(_) => return false,
+    }
+    let settings = match crate::shared_settings_file::read_shared_settings_checked(paths) {
+        Ok(Some(s)) => s,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let Some(rows) = settings["remoteMachines"].as_array() else {
+        return true;
+    };
+    let mut matching_mids = std::collections::BTreeSet::new();
+    if let Some(mid) = saved_other.filter(|m| !m.is_empty()) {
+        matching_mids.insert(mid.to_owned());
+    }
+    if let Some(mid) = known_machines.get(server_id).filter(|m| !m.is_empty()) {
+        matching_mids.insert(mid.clone());
+    }
+    if let Some(mid) = registry::find(server_id)
+        .and_then(|c| c.machine_id)
+        .filter(|m| !m.is_empty())
+    {
+        matching_mids.insert(mid);
+    }
+    let first_ids_path = paths.app_state_dir.join("computer-first-server-ids.json");
+    match std::fs::read(&first_ids_path) {
+        Ok(bytes) => {
+            let Ok(map) = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes) else {
+                return false;
+            };
+            for (mid, val) in map {
+                if val["serverId"].as_str() == Some(server_id) {
+                    matching_mids.insert(mid);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    let pins_path = paths.app_state_dir.join("owner-session-pins.json");
+    match std::fs::read(&pins_path) {
+        Ok(bytes) => {
+            let Ok(pins) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) else {
+                return false;
+            };
+            for (mid, sid) in pins {
+                if sid == server_id {
+                    matching_mids.insert(mid);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    for r in rows {
+        let matches = r["serverId"].as_str() == Some(server_id)
+            || r["id"]
+                .as_str()
+                .is_some_and(|mid| matching_mids.contains(mid));
+        if matches {
+            let explicitly_off = matches!(
+                r.get("agentAccess"),
+                Some(v) if !v.is_null() && v.as_bool() != Some(true)
+            );
+            if explicitly_off || r["disabled"] == true {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str) -> bool {
@@ -202,8 +295,11 @@ fn save(path: &std::path::Path, data: &Store) -> Result<()> {
 }
 
 pub(crate) fn restore(paths: &GxserverPaths, server: &str) {
-    if file(paths).is_file() {
-        let _ = start(paths, server);
+    if file(paths).is_file() && start(paths, server).is_err() {
+        RESTORE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!(
+            "[gxserver] approved-pairs.json could not be loaded; blocking computer agent access until it is fixed or removed"
+        );
     }
 }
 fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
@@ -259,6 +355,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
                 entries: vec![],
                 pending: None,
                 retired: Default::default(),
+                known_machines: Default::default(),
             };
             save(&path, &data)?;
             (data, Some(listener))
@@ -273,6 +370,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
         paths: paths.clone(),
         connections: connections.clone(),
     });
+    RESTORE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
     std::thread::Builder::new()
         .name("gx-pair-listen".into())
         .spawn(move || {
@@ -567,23 +665,25 @@ pub(crate) fn manage_with_security(
     }
     start(paths, server)?;
     if params["action"] == "access" && params["enabled"] == true {
-        let server_id = {
+        let (server_id, saved_other, known_machines) = {
             let guard = node();
             let state = guard.as_ref().context("Pair state unavailable.")?;
             let id: Id = serde_json::from_value(params["id"].clone())?;
-            state
+            let row = state
                 .data
                 .entries
                 .iter()
                 .find(|e| e.pair.id == id)
-                .and_then(|row| row.other(&state.data.me))
-                .context("Pair removed.")?
-                .server_id
-                .clone()
+                .context("Pair removed.")?;
+            let other = row.other(&state.data.me).context("Pair removed.")?;
+            (
+                other.server_id.clone(),
+                row.saved_other.clone(),
+                state.data.known_machines.clone(),
+            )
         };
         ensure!(
-            registry::switch_permits(&server_id)
-                && !crate::remote_access::server_links::access_off(paths, &server_id),
+            access_permitted(paths, &server_id, saved_other.as_deref(), &known_machines),
             "Turn on Agent access for the saved computer first."
         );
     }
@@ -770,10 +870,19 @@ pub(crate) fn summary() -> Vec<Value> {
             } else {
                 !e.backup_allowed(&state.paths)
             };
+            let enabled = e.other(me).is_some_and(|o| {
+                e.enabled
+                    && access_permitted(
+                        &state.paths,
+                        &o.server_id,
+                        e.saved_other.as_deref(),
+                        &state.data.known_machines,
+                    )
+            });
             json!({
                 "id":e.pair.id,"names":e.pair.ends.each_ref().map(|p|&p.name),
                 "servers":e.pair.ends.each_ref().map(|p|&p.server_id),
-                "backupRemoved":backup_removed,"hub":e.hub_name,"hubId":e.hub_id,"enabled":e.enabled,
+                "backupRemoved":backup_removed,"hub":e.hub_name,"hubId":e.hub_id,"enabled":enabled,
                 "other":e.other(me).map(|o|&o.server_id)
             })
         })
@@ -781,7 +890,29 @@ pub(crate) fn summary() -> Vec<Value> {
 }
 
 pub(super) fn off(server: &str) -> bool {
-    selected(server).is_some_and(|(e, _)| !e.enabled)
+    if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) && node().is_none() {
+        return true;
+    }
+    let guard = node();
+    let Some(state) = guard.as_ref() else {
+        return false;
+    };
+    let me = &state.data.me;
+    let Some(entry) = state
+        .data
+        .entries
+        .iter()
+        .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+    else {
+        return false;
+    };
+    !entry.enabled
+        || !access_permitted(
+            &state.paths,
+            server,
+            entry.saved_other.as_deref(),
+            &state.data.known_machines,
+        )
 }
 
 // An explicit switch-off must outlive the desktop registration's three-minute lease.
@@ -813,6 +944,13 @@ pub(super) fn remember_saved_hub(server: &str, machine: &str) {
     let mut guard = node();
     let Some(state) = guard.as_mut() else { return };
     let mut changed = false;
+    if state.data.known_machines.get(server).map(String::as_str) != Some(machine) {
+        state
+            .data
+            .known_machines
+            .insert(server.to_owned(), machine.to_owned());
+        changed = true;
+    }
     for entry in &mut state.data.entries {
         if entry.hub_id == server && entry.local.is_some() && entry.saved_hub.is_none() {
             entry.saved_hub = Some(machine.to_owned());
@@ -990,18 +1128,6 @@ pub(crate) fn on_paired_computer_removed(
     }
 }
 
-fn selected(server: &str) -> Option<(Entry, Identity)> {
-    let guard = node();
-    let state = guard.as_ref()?;
-    let me = &state.data.me;
-    let entry = state
-        .data
-        .entries
-        .iter()
-        .find(|e| e.other(me).is_some_and(|p| p.server_id == server))?;
-    Some((entry.clone(), entry.local.clone()?))
-}
-
 pub(super) fn list() -> Vec<registry::ConnectedComputer> {
     let guard = node();
     let Some(state) = guard.as_ref() else {
@@ -1013,10 +1139,17 @@ pub(super) fn list() -> Vec<registry::ConnectedComputer> {
         .iter()
         .filter_map(|e| {
             let other = e.other(&state.data.me)?;
+            let enabled = e.enabled
+                && access_permitted(
+                    &state.paths,
+                    &other.server_id,
+                    e.saved_other.as_deref(),
+                    &state.data.known_machines,
+                );
             Some(registry::ConnectedComputer::pair(
                 &other.server_id,
                 &other.name,
-                e.enabled,
+                enabled,
             ))
         })
         .collect()
@@ -1057,21 +1190,43 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         allowed(path),
         "This action isn't available over a computer pair."
     );
-    let (row, me) = selected(server).context("This computer pair was removed.")?;
-    ensure!(
-        row.enabled && registry::switch_permits(server),
-        "Agent access is off."
-    );
+    let (row, me, backup, permitted) = {
+        let guard = node();
+        let state = guard.as_ref().context("Pair state unavailable.")?;
+        let me = &state.data.me;
+        let row = state
+            .data
+            .entries
+            .iter()
+            .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+            .context("This computer pair was removed.")?;
+        let local = row.local.clone().context("This computer pair was removed.")?;
+        let backup = row.backup_allowed(&state.paths);
+        let permitted = access_permitted(
+            &state.paths,
+            server,
+            row.saved_other.as_deref(),
+            &state.data.known_machines,
+        );
+        (row.clone(), local, backup, permitted)
+    };
+    if !row.enabled || !permitted {
+        let error = crate::protocol::rpc_error(
+            "agentAccessOff",
+            "Agent access is off for this computer in Devices.",
+            None,
+        );
+        return Ok((
+            403,
+            Some("application/json".into()),
+            serde_json::to_vec(&error)?,
+        ));
+    }
     let request = serde_json::to_vec(&Call {
         id: row.pair.id,
         path: path.to_owned(),
         body: body.to_vec(),
     })?;
-    let backup = {
-        let guard = node();
-        let state = guard.as_ref().context("Pair state unavailable.")?;
-        row.backup_allowed(&state.paths)
-    };
     let pair = row.pair;
     #[cfg(test)]
     let pair = if BLOCK_DIRECT.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1114,17 +1269,29 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
     }
     let map = tickets().lock().unwrap();
     let ticket = map.get(token)?;
-    let (row, me) = selected(&ticket.server)?;
+    let guard = node();
+    let state = guard.as_ref()?;
+    let row = state
+        .data
+        .entries
+        .iter()
+        .find(|e| e.other(&state.data.me).is_some_and(|p| p.server_id == ticket.server))?;
+    let other = row.other(&state.data.me)?;
     if ticket.until < Instant::now()
         || row.pair.id != ticket.id
         || !row.enabled
-        || !registry::switch_permits(&ticket.server)
+        || !access_permitted(
+            &state.paths,
+            &ticket.server,
+            row.saved_other.as_deref(),
+            &state.data.known_machines,
+        )
     {
         return None;
     }
     Some(registry::PeerAuthorization::Allowed {
         server_id: ticket.server.clone(),
-        name: row.other(&me)?.name.clone(),
+        name: other.name.clone(),
     })
 }
 
@@ -1144,10 +1311,16 @@ impl Handler for Incoming {
         let state = guard.as_mut()?;
         prune_removed_hub_entries(state);
         let row = state.data.entries.iter().find(|e| &e.pair.id == id)?;
-        let permit = if row.other(&state.data.me).is_some() {
+        let permit = if let Some(other) = row.other(&state.data.me) {
+            let permitted = access_permitted(
+                &state.paths,
+                &other.server_id,
+                row.saved_other.as_deref(),
+                &state.data.known_machines,
+            );
             Permit::Endpoint {
                 me: row.local.clone()?,
-                enabled: row.enabled,
+                enabled: row.enabled && permitted,
                 backup: row.backup_allowed(&state.paths),
             }
         } else if row.hub_id == state.data.me.public.server_id
@@ -1199,8 +1372,25 @@ impl Handler for Incoming {
     }
     fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
         let call: Call = serde_json::from_slice(&request)?;
+        let permitted = {
+            let guard = node();
+            let state = guard.as_ref().context("Pair state unavailable.")?;
+            let row = state
+                .data
+                .entries
+                .iter()
+                .find(|e| &e.pair.id == id && e.other(&state.data.me).is_some_and(|o| o.server_id == sender))
+                .context("Pair removed.")?;
+            row.enabled
+                && access_permitted(
+                    &state.paths,
+                    sender,
+                    row.saved_other.as_deref(),
+                    &state.data.known_machines,
+                )
+        };
         ensure!(
-            &call.id == id && allowed(&call.path) && registry::switch_permits(sender),
+            &call.id == id && allowed(&call.path) && permitted,
             "Request refused."
         );
         let port = super::peer_listener::peer_listener_port().context("No peer listener")?;
@@ -1254,6 +1444,7 @@ mod tests {
             entries: vec![],
             retired: Default::default(),
             pending: None,
+            known_machines: Default::default(),
         };
         let prepared = store.edit(&json!({"action":"prepare"})).unwrap();
         let req = json!({"action":"allow","id":vec![0u8;32],"entry":{"pair":{"id":vec![0u8;32],"ends":[prepared["end"],other.public],"hub":"100.70.0.3:55003"},"hub_id":"S3","hub_name":"Main","enabled":true}});

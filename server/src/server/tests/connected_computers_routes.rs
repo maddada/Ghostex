@@ -1861,6 +1861,229 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_without_memory_lease() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, end_a) = temp_state("Sh5a");
+    let owner = end_a.security.session_tokens.mint_owner("dev-h5");
+
+    // Seed saved computer on disk with agentAccess=false mapped via computer-first-server-ids.json,
+    // WITHOUT registering Sh5b in the in-memory 180s registry (desktop closed / lease expired).
+    let settings_path = crate::shared_settings_file::shared_settings_path(&end_a.paths);
+    std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-h5b", "name": "EndB", "agentAccess": false}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let first_ids_path = end_a.paths.app_state_dir.join("computer-first-server-ids.json");
+    std::fs::create_dir_all(first_ids_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &first_ids_path,
+        serde_json::to_vec(&json!({"remote-h5b": {"serverId": "Sh5b"}})).unwrap(),
+    )
+    .unwrap();
+
+    let (status, prepared) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"prepare","expected":"Sh5a"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let end_a_pub: ghostex_pair_route::End =
+        serde_json::from_value(prepared["result"]["end"].clone()).unwrap();
+    let ts_ip = end_a_pub.address.ip();
+    let end_b = ghostex_pair_route::Identity::new(
+        "Sh5b".into(),
+        "EndB".into(),
+        std::net::SocketAddr::new(ts_ip, 55502),
+    )
+    .unwrap();
+    let pid: [u8; 32] = serde_json::from_value(prepared["result"]["nonce"].clone()).unwrap();
+    let pair = ghostex_pair_route::Pair {
+        id: pid,
+        ends: [end_a_pub.clone(), end_b.public.clone()],
+        hub: std::net::SocketAddr::new(ts_ip, 55503),
+    };
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({
+            "version": 1,
+            "action": "allow",
+            "expected": "Sh5a",
+            "id": pid,
+            "entry": {"pair": pair, "hub_id": "Sh5m", "hub_name": "MainPC", "enabled": false}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // (a) Enabling the pair must be refused while saved computer agentAccess is false on disk.
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"access","expected":"Sh5a","id":pid,"enabled":true}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "disk agentAccess=false without memory lease must block enabling pair: {body}"
+    );
+
+    // (b) Turn agentAccess=true on disk, enable pair, then flip agentAccess=false on disk.
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-h5b", "name": "EndB", "agentAccess": true}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (status, body) = post(
+        &end_a,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"access","expected":"Sh5a","id":pid,"enabled":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-h5b", "name": "EndB", "agentAccess": false}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (status, body) = post(
+        &end_a,
+        "/api/computers/Sh5b/relay/api/listSessions",
+        &end_a.auth_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "disk agentAccess=false must block outbound pair relay at runtime: {body}"
+    );
+    assert_eq!(body["error"], "agentAccessOff", "{body}");
+
+    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
+        .expect_err("disk agentAccess=false must block incoming pair exchange");
+    assert!(
+        err.is::<ghostex_pair_route::AccessOff>(),
+        "expected AccessOff on incoming exchange, got: {err:#}"
+    );
+
+    // (c) Restore saved machine agentAccess=true, then set server-links.json accessOff for Sh5b.
+    std::fs::write(
+        &settings_path,
+        serde_json::to_vec(&json!({
+            "remoteMachines": [
+                {"id": "remote-h5b", "name": "EndB", "agentAccess": true}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let links_path = end_a.paths.root_dir.join("security").join("server-links.json");
+    std::fs::create_dir_all(links_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &links_path,
+        serde_json::to_vec(&json!({"accessOff": ["Sh5b"]})).unwrap(),
+    )
+    .unwrap();
+
+    let (status, body) = post(
+        &end_a,
+        "/api/computers/Sh5b/relay/api/listSessions",
+        &end_a.auth_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "server-links accessOff on disk must block outbound pair relay at runtime: {body}"
+    );
+    assert_eq!(body["error"], "agentAccessOff", "{body}");
+
+    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
+        .expect_err("server-links accessOff on disk must block incoming pair exchange");
+    assert!(
+        err.is::<ghostex_pair_route::AccessOff>(),
+        "expected AccessOff on incoming exchange with server-links accessOff, got: {err:#}"
+    );
+}
+
+#[tokio::test]
+async fn h5_corrupt_approved_pairs_file_fails_closed_on_restore() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, state) = temp_state("Sh5c");
+
+    let pair_file = state.paths.root_dir.join("pairing").join("approved-pairs.json");
+    std::fs::create_dir_all(pair_file.parent().unwrap()).unwrap();
+    std::fs::write(&pair_file, b"{corrupt approved pairs json").unwrap();
+
+    crate::connected_computers::pairs::restore(&state.paths, "Sh5c");
+
+    let token = crate::connected_computers::issue_grant(
+        "S5leg",
+        "Legacy",
+        true,
+        false,
+        std::time::Duration::from_secs(60),
+        true,
+        true,
+    )
+    .unwrap()
+    .expect("peer token");
+    assert!(
+        matches!(
+            crate::connected_computers::authorize_peer_token(&token),
+            Some(crate::connected_computers::PeerAuthorization::AccessOff { .. })
+        ),
+        "corrupt approved-pairs.json on restore must fail closed on peer token authorization"
+    );
+
+    register(
+        &state,
+        json!({
+            "serverId": "S5leg",
+            "name": "Legacy",
+            "baseUrl": "http://127.0.0.1:58899",
+            "token": "legacy-tok",
+            "agentAccess": true
+        }),
+    )
+    .await;
+    let found = crate::connected_computers::find("S5leg").expect("registered");
+    assert!(
+        !found.agent_access && found.token().is_empty(),
+        "corrupt approved-pairs.json on restore must fail closed on connected_computers::find"
+    );
+}
+
 // Run in a separate process per participant, each using test_app_state_for's
 // own temporary profile. No real device keys or desktop approvals are used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
