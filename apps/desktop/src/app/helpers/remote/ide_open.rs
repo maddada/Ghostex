@@ -45,6 +45,13 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
                 "ok":false, "error":"forbidden", "message":"Connect this computer for full access."
             }).to_string()));
         }
+        // Let the relay report that a timed-out message may still arrive.
+        // Its own send deadline is 16 minutes (connected_computers/relay.rs).
+        let timeout = if path == "/api/sendSessionChatMessage" {
+            timeout + Duration::from_secs(60)
+        } else {
+            timeout
+        };
         return gxserver_post_typed_operation_across_restart(
             &format!("/api/computers/{sid}/relay{path}"),
             params,
