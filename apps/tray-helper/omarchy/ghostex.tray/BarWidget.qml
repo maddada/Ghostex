@@ -39,11 +39,11 @@ BarWidget {
   property var path: []
   property bool askingStop: false
   readonly property var level: {
-    var found = { depth: 0, title: "", entries: shown ? status.menu : [] }
+    var found = { depth: 0, row: null, entries: shown ? status.menu : [] }
     for (var i = 0; i < path.length; i++) {
       var next = found.entries.find(entry => entry.kind === "submenu" && entry.key === path[i])
       if (!next || !Array.isArray(next.entries)) break
-      found = { depth: i + 1, title: String(next.text || ""), entries: next.entries }
+      found = { depth: i + 1, row: next, entries: next.entries }
     }
     return found
   }
@@ -52,10 +52,6 @@ BarWidget {
   // Through text, so an update that changes nothing on this level leaves its rows alone.
   readonly property string rowsText: JSON.stringify(level.entries)
   readonly property var rows: JSON.parse(rowsText)
-  readonly property string backText: (Commons.I18n.rightToLeft ? "\u203a  " : "\u2039  ") + level.title
-
-  // What a row needs beside its label: Omarchy's padding and room for a mark after it.
-  readonly property real rowChrome: Style.spacing.controlPaddingX * 3 + Style.font.body
 
   function show(keys) {
     flick.contentY = 0
@@ -148,22 +144,11 @@ BarWidget {
     owner: root
     bar: root.bar
     open: root.popupOpen && root.shown
-    // As wide as the widest row needs, from the usual popup width up.
-    readonly property real menuWidth: Math.ceil(widest.implicitWidth) + 1 + root.rowChrome + scrollBar.room + popup.verticalContentInset
-    contentWidth: popup.fittedContentWidth(Math.max(Style.space(280), root.askingStop ? 0 : menuWidth), Style.space(500))
+    // One width for every level, whatever the titles are: long names are cut to it.
+    contentWidth: popup.fittedContentWidth(Style.space(320))
     // Never taller than the screen: the rows scroll when they need more.
     contentHeight: popup.fittedContentHeight(root.askingStop ? question.implicitHeight : header.height + menu.implicitHeight)
     onVisibleChanged: if (!visible) root.close()
-
-    // Every label of this level, one per line and never shown: its width is the widest row's.
-    Text {
-      id: widest
-      visible: false
-      textFormat: Text.PlainText
-      text: (root.level.depth > 0 ? [root.backText] : []).concat(root.rows.map(row => String(row.text || ""))).join("\n")
-      font.family: Style.font.family
-      font.pixelSize: Style.font.body
-    }
 
     // A submenu opens in place, with a row back that stays put while the rows scroll.
     Column {
@@ -174,7 +159,8 @@ BarWidget {
       spacing: 0
 
       MenuRow {
-        label: root.backText
+        entry: root.level.row
+        lead: Commons.I18n.rightToLeft ? "\u203a  " : "\u2039  "
         onTriggered: root.show(root.path.slice(0, root.level.depth - 1))
       }
       Separator {}
@@ -222,30 +208,18 @@ BarWidget {
 
             Component {
               id: labelRow
-              Item {
+              RowWords {
                 width: menu.width
-                implicitHeight: Style.spacing.popupRowHeight
-                Text {
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.left: parent.left
-                  anchors.leftMargin: Style.spacing.controlPaddingX
-                  anchors.right: parent.right
-                  anchors.rightMargin: Style.spacing.controlPaddingX
-                  textFormat: Text.PlainText
-                  text: String(modelData.text || "")
-                  color: Commons.Color.popups.text
-                  opacity: 0.6
-                  elide: Text.ElideRight
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                }
+                height: Style.spacing.popupRowHeight
+                entry: modelData
+                opacity: 0.6
               }
             }
 
             Component {
               id: entryRow
               MenuRow {
-                label: String(modelData.text || "")
+                entry: modelData
                 checked: modelData.kind === "check" && modelData.checked === true
                 submenu: modelData.kind === "submenu"
                 onTriggered: root.choose(modelData)
@@ -300,18 +274,69 @@ BarWidget {
     }
   }
 
-  // Omarchy's row, with a label too long for it ended in "…" instead of cut.
-  component MenuRow: PopupMenuRow {
-    id: menuRow
-    property string label: ""
-    text: shortened.elidedText
-    TextMetrics {
-      id: shortened
-      text: menuRow.label
+  // A row's name, cut with "…" where it meets the note (a count, a state, a project) at the far
+  // edge, which is never cut. The full words show on hover when the name was.
+  component RowWords: Item {
+    id: words
+    property var entry: null
+    property string lead: ""
+    // Kept free at the far edge for the row's own mark.
+    property real markRoom: 0
+    property bool hovered: wordsHover.hovered
+    readonly property var parts: entry && entry.parts ? entry.parts : null
+    readonly property bool cut: nameText.truncated || noteText.text.endsWith("\u2026")
+
+    Text {
+      id: nameText
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: Style.spacing.controlPaddingX
+      width: Math.min(implicitWidth, Math.max(0, words.width - Style.spacing.controlPaddingX * 2 - words.markRoom
+        - (noteText.visible ? noteText.implicitWidth + Style.space(12) : 0)))
+      textFormat: Text.PlainText
+      text: words.lead + String((words.parts ? words.parts.name : words.entry ? words.entry.text : "") || "")
+      color: Commons.Color.popups.text
+      elide: Text.ElideRight
+      maximumLineCount: 1
       font.family: Style.font.family
       font.pixelSize: Style.font.body
-      elide: Text.ElideRight
-      elideWidth: Math.max(0, menuRow.width - root.rowChrome)
+    }
+
+    Text {
+      id: noteText
+      visible: text !== ""
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.controlPaddingX + words.markRoom
+      textFormat: Text.PlainText
+      text: String(words.parts && words.parts.note || "")
+      color: Commons.Color.popups.text
+      // A status line is dim as a whole already.
+      opacity: words.entry && words.entry.kind === "label" ? 1 : 0.6
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+    }
+
+    HoverHandler { id: wordsHover }
+
+    PanelToolTip {
+      visible: words.hovered && words.cut && words.parts !== null && root.popupOpen
+      text: String(words.parts && words.parts.full || "")
+      width: Math.min(implicitWidth, words.width)
+      margins: 0
+    }
+  }
+
+  // Omarchy's row (hover, checkmark, submenu arrow) with the words above.
+  component MenuRow: PopupMenuRow {
+    id: menuRow
+    property var entry: null
+    property string lead: ""
+    RowWords {
+      anchors.fill: parent
+      entry: menuRow.entry
+      lead: menuRow.lead
+      markRoom: menuRow.submenu || menuRow.checked ? Style.font.body + Style.space(4) : 0
     }
   }
 
