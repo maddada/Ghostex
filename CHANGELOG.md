@@ -27,7 +27,7 @@
 
 - **Choose a default agent in Settings > Agents.** New chats on your computer and phone use it unless you picked another agent for that project. Leave it unset to keep using the last agent you picked.
 - **The sidebar badge counts only messages you queued.** Automatic messages no longer inflate the count, and the 99+ badge stays clear of the chat icon and title.
-- **Choose a model as soon as you open New Session.** On your computer and phone, your last model appears right away and you can change it while the chat loads.
+- **The model picker opens right away in New Session.** You can choose a model on your computer or phone while the chat loads.
 - **The model picker stays in place when you choose reasoning effort.** The list opens on the right by default and switches to the left if opening on the right would move the picker.
 - **Interrupting Antigravity clears “Thinking” again.** You can send a follow-up while Antigravity works, stop it, and start a new message without getting stuck.
 - **Antigravity on Linux explains when usage is unavailable.** Ghostex tells you when it can’t read usage because Antigravity keeps your login in a file.
