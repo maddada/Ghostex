@@ -409,7 +409,12 @@ fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
             &[".codebuddy", "connectors", "skills"],
         ],
         "qoder" => &[&[".qoder", "skills"], &[".agents", "skills"]],
-        "rovodev" => &[&[".rovodev", "skills"], &[".agents", "skills"]],
+        "rovodev" => &[
+            &[".rovo", "skills"],
+            &[".agents", "skills"],
+            &[".claude", "skills"],
+            &[".codex", "skills"],
+        ],
         _ => &[],
     }
 }
@@ -1245,6 +1250,31 @@ mod tests {
             .filter_map(|skill| skill["name"].as_str())
             .collect::<Vec<_>>();
         assert_eq!(claude_names, vec!["claude-skill", "project-claude"]);
+    }
+
+    #[test]
+    fn rovo_dev_lists_the_home_folders_the_rovo_cli_reads() {
+        let home = tempdir().expect("home");
+        add_skill(&home.path().join(".rovo/skills"), "rovo-skill");
+        add_skill(&home.path().join(".agents/skills"), "shared-skill");
+        add_skill(&home.path().join(".claude/skills"), "claude-skill");
+        add_skill(&home.path().join(".codex/skills"), "codex-skill");
+        // The old Rovo Dev CLI's folder, which `rovo` doesn't read.
+        add_skill(&home.path().join(".rovodev/skills"), "rovodev-cli-skill");
+        let paths = get_gxserver_paths(Some(home.path().to_path_buf()));
+
+        let rovo_dev = read_session_chat_skills(&paths, "rovodev", None, None);
+        let mut names = rovo_dev["skills"]
+            .as_array()
+            .expect("rovo dev skills")
+            .iter()
+            .filter_map(|skill| skill["name"].as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec!["claude-skill", "codex-skill", "rovo-skill", "shared-skill"]
+        );
     }
 
     #[test]

@@ -553,12 +553,25 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
         ),
         (
             "skill-rovo-dev",
-            builder.home_path(&[".rovodev", "skills"]),
-            "Rovo Dev global skill installed under ~/.rovodev/skills.",
-            "Rovo Dev system skill installed under ~/.rovodev/skills.",
+            builder.home_path(&[".rovo", "skills"]),
+            "Rovo Dev global skill installed under ~/.rovo/skills.",
+            "Rovo Dev system skill installed under ~/.rovo/skills.",
             vec![gpui_agents_hub_profile(
                 "rovo-dev",
                 "Rovo Dev skills",
+                builder.home_path(&[".rovo"]),
+                builder.home_path(&[".rovo", "skills"]),
+                None,
+            )],
+        ),
+        (
+            "skill-rovo-dev-cli",
+            builder.home_path(&[".rovodev", "skills"]),
+            "Rovo Dev CLI (acli rovodev) global skill installed under ~/.rovodev/skills.",
+            "Rovo Dev CLI (acli rovodev) system skill installed under ~/.rovodev/skills.",
+            vec![gpui_agents_hub_profile(
+                "rovo-dev",
+                "Rovo Dev CLI skills",
                 builder.home_path(&[".rovodev"]),
                 builder.home_path(&[".rovodev", "skills"]),
                 None,
