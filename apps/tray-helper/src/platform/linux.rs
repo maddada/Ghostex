@@ -183,7 +183,7 @@ fn menu_items(entries: &[Entry], working: u32, confirm: bool) -> Vec<MenuItem<Gh
                 }
                 .into()
             }
-            Entry::Submenu { text, entries } => SubMenu {
+            Entry::Submenu { text, entries, .. } => SubMenu {
                 label: label(text),
                 submenu: menu_items(entries, working, confirm),
                 ..Default::default()

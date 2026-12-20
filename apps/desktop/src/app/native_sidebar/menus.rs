@@ -130,6 +130,17 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        Self::show_native_pointer_menu(items, position, scale, None, window, cx);
+    }
+
+    pub(crate) fn show_native_pointer_menu(
+        items: &Value,
+        position: Point<Pixels>,
+        scale: f32,
+        region: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
         Self::open_native_sidebar_menu(
             items,
             position,
@@ -137,7 +148,7 @@ impl GhostexGpuiApp {
             None,
             None,
             scale,
-            None,
+            region,
             false,
             window,
             cx,

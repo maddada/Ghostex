@@ -92,13 +92,7 @@ impl Problem {
 
 /// What to do when GhostexScreen is not in System Settings' Screen & System Audio Recording list.
 ///
-/// CDXC:RemoteScreen 2026-12-18 WHY: on a Mac that had refused Screen Recording (#1840) GhostexScreen
-/// never showed up in that list, so the switch the steps name did not exist, and the list held a
-/// `ghostex.app.bundle` entry instead: a leftover of the Chromium copies of Ghostex.app that builds
-/// before 2026-12-01 made on every launch (apps/desktop/src/cef/macos.rs), which macOS charges for the
-/// Ghostex app's own captures. Remote screen is charged to GhostexScreen alone (it disclaims its
-/// parent, apps/screen-helper/src/main.rs), so the steps say how to add it by hand and that the other
-/// Ghostex entries don't control it. Every open starts a new helper, which picks up a new grant.
+/// Use the same standalone bundle that requests access and captures the screen (#1840).
 fn missing_from_list_steps() -> String {
     let bundle = super::helper::helper_binary()
         .and_then(|binary| {
@@ -108,7 +102,9 @@ fn missing_from_list_steps() -> String {
                 .map(|dir| dir.display().to_string())
         })
         .unwrap_or_else(|| {
-            "/Applications/Ghostex.app/Contents/Resources/Web/gxserver/GhostexScreen.app"
+            crate::ghostex_cli::rpc::ghostex_data_home()
+                .join("remote-screen.noindex/GhostexScreen.app")
+                .display()
                 .to_string()
         });
     format!(
