@@ -295,7 +295,7 @@ impl GhostexGpuiApp {
             self.gx_store_create_toast(
                 "warning",
                 "Ghostex Help unavailable",
-                Some("Choose a default prompt agent in Settings > Agents first."),
+                Some("Choose the agent for Ghostex's own prompts in Settings > Agents first."),
                 cx,
             );
             return;
@@ -440,7 +440,7 @@ impl GhostexGpuiApp {
             self.gx_store_create_toast(
                 "warning",
                 "Couldn't start the setup agent",
-                Some("Choose a default prompt agent in Settings > Agents first."),
+                Some("Choose the agent for Ghostex's own prompts in Settings > Agents first."),
                 cx,
             );
             return;

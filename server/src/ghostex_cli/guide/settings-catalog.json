@@ -13279,7 +13279,7 @@
     {
       "key": "backgroundModelCommitMessages",
       "title": "Git commit messages",
-      "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.",
+      "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
       "tab": "backgroundModel",
       "tabTitle": "Background model",
       "section": "backgroundModelJobs",

@@ -264,7 +264,7 @@ impl GpuiOnboardingWindow {
         let video_popup = config.video_popup;
         let done_keys = config.done_keys;
         let picked = vec![
-            model::offered_agent(&config.settings.default_prompt_agent_id)
+            model::offered_agent(&config.settings.default_agent_id)
                 .map_or("claude", |agent| agent.agent_id)
                 .to_string(),
         ];
@@ -594,7 +594,7 @@ impl GpuiOnboardingWindow {
             return;
         };
         self.more_agents = Some(more);
-        let default = self.settings.default_prompt_agent_id.clone();
+        let default = self.settings.default_agent_id.clone();
         if !self.picked_by_user
             && self.more_agent(&default).is_some()
             && (self.agents_loading || self.agent(&default).is_some_and(|agent| agent.installed))

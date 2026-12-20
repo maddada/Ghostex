@@ -670,7 +670,7 @@ How to use this file:
 - **Auto-name sessions & coordinators** `backgroundModelAutoNameSessions` (boolean, default true): Automatically name sessions when their agent doesn't, and name coordinators from their first request. On-demand Generate name still works while this is off.
 - **Name untitled board items** `backgroundModelNameBoardItems` (boolean, default true): Generate a short task title when you create a board or Beads item without one.
 - **GBot memory reflection** `backgroundModelGbotMemory` (boolean, default true): A few minutes after a GBot finishes a turn, reflect on the conversation and save up to three lasting notes.
-- **Git commit messages** `backgroundModelCommitMessages` (boolean, default true): Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.
+- **Git commit messages** `backgroundModelCommitMessages` (boolean, default true): Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.
 ### Custom command
 
 - **Custom background command** `customTitleCommand` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.

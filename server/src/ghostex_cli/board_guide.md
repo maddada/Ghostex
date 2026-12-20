@@ -164,7 +164,7 @@ gx board start-work <bead-id> [--agent <agentId>] [--model <model>] [--effort <l
   worker, so automation can call it idempotently.
 - Without `--agent`, the bead's assignee is matched case-insensitively against
   the configured agents' ids and names; an assignee that matches no configured
-  agent falls back to the default prompt agent.
+  agent falls back to the agent for Ghostex's own prompts.
 
 ## Create A Review Bead
 
