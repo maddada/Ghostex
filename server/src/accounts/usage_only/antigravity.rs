@@ -7,7 +7,7 @@
 //! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux, macOS and Windows (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. On Linux only the CLI’s own file-backed login can be linked into a temporary home for the read. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`). The user's agy settings are never edited.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
 //! User: "Please make AGY check the usage. Just use the "agy usage" command, and you can have JSON with --json also." agy 1.5.22 added `agy usage`, which prints the account's quota and exits without starting a session (no terminal, no status line, no MCP servers to keep out). So every read on an agy that has it runs `agy usage --json` (`usage_command`) with the same own home and environment as the hidden read, at the same times, and maps its `command.data.groups[].buckets[]` onto the same windows. The hidden interactive read above stays for what `agy usage` does not give: an agy older than 1.5.22, an `agy usage` that fails or prints no quota (a signed-out agy is then told apart by the hidden read's screen), and the signed-in email, which only agy's status line names (the read through it runs while the entry knows no email: when it is added, and after Switch Google account or Sign in). `agy usage` names no plan either, so the entry keeps the plan the status line last named in its own saved data (`PLAN_KEY`). agy reports only the account it is signed in with, and Ghostex keeps one Antigravity entry per computer (`IDENTITY`), so there is nothing to read for other accounts.
@@ -639,6 +639,8 @@ fn read_json(path: &Path) -> Option<Value> {
 /// The hidden agy's own folder: its home, the folder it runs in, its session settings and the file
 /// its status line command writes.
 struct Folder {
+    #[cfg(target_os = "linux")]
+    _login: (tempfile::TempDir, Option<std::fs::File>),
     home: PathBuf,
     work: PathBuf,
     settings: PathBuf,
@@ -758,6 +760,11 @@ impl Folder {
         // The read's folder, and the home, work and launcher folders in it, are real folders
         // private to the user; the read does not start until they are.
         let root = private_dir_below(&root, &[])?;
+        #[cfg(target_os = "linux")]
+        let login = linux_login_home(&root, real_home).ok()?;
+        #[cfg(target_os = "linux")]
+        let home = login.0.path().to_owned();
+        #[cfg(not(target_os = "linux"))]
         let home = private_dir_below(&root, &["home"])?;
         let work = private_dir_below(&root, &["work"])?;
         #[cfg(windows)]
@@ -800,6 +807,8 @@ impl Folder {
         });
         write_private(&settings, &serde_json::to_vec_pretty(&body).ok()?).ok()?;
         Some(Self {
+            #[cfg(target_os = "linux")]
+            _login: login,
             home,
             work,
             settings,
@@ -812,6 +821,54 @@ impl Folder {
             exe,
         })
     }
+}
+
+/// CDXC:AgentProviders 2026-12-20 WHY:
+/// Without Secret Service, agy uses one login file. Pin each component without
+/// following links, then let agy open only that inode. A fresh home prevents
+/// reuse of a stale login across reads. Drop the home before releasing the fd.
+#[cfg(target_os = "linux")]
+fn linux_login_home(
+    root: &Path,
+    real_home: &Path,
+) -> std::io::Result<(tempfile::TempDir, Option<std::fs::File>)> {
+    use std::fs::OpenOptions;
+    use std::io::ErrorKind;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt};
+
+    const LOGIN: &str = "antigravity-oauth-token";
+    let open = |path: &Path| {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+            .open(path)
+    };
+    let home = tempfile::Builder::new().prefix("home-").tempdir_in(root)?;
+    if !real_home.is_absolute() {
+        return Ok((home, None));
+    }
+    let mut file = open(real_home)?;
+    let owner = file.metadata()?.uid();
+    for component in [".gemini", "antigravity-cli", LOGIN] {
+        if !file.metadata()?.is_dir() {
+            return Ok((home, None));
+        }
+        let parent = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        file = match open(&parent.join(component)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok((home, None)),
+            Err(e) => return Err(e),
+        };
+    }
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != owner {
+        return Ok((home, None));
+    }
+    let cli = real_dir_below(home.path(), &[".gemini", "antigravity-cli"])?;
+    let target = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+    symlink(target, cli.join(LOGIN))?;
+    Ok((home, Some(file)))
 }
 
 /// `real_dir_below`, then made private to the user (`owner_only::restrict_dir_or_fail`; on Mac
