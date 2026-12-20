@@ -295,6 +295,24 @@ impl Render for ConnectorsTab {
                 true,
             )));
         }
+        let failures = self
+            .connectors
+            .as_ref()
+            .and_then(|data| data["codexMcpFailures"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some(widgets::note_row(
+                    &p,
+                    &format!("{} — {}", row["name"].as_str()?, row["reason"].as_str()?),
+                ))
+            })
+            .collect();
+        if let Some(section) = super::super::fields::settings_section(
+            &p, "Codex MCP servers", Some("Last startup failures on this computer. Each clears when the server starts successfully.".into()), None, failures,
+        ) {
+            blocks.push(PageBlock::section("codex-mcp", section));
+        }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
         let workspaces_enabled = self

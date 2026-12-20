@@ -2258,7 +2258,6 @@ fn restart_codex_process(
         s.file_change_items.clear();
         s.pending_requests.clear();
         s.clear_live_turn_output();
-        s.notices.restart();
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
             s.thread_id.clone().filter(|_| !s.unprompted),
@@ -3253,6 +3252,12 @@ fn spawn_codex_stdout_reader(
                     if own_thread.is_some_and(|own| own != event_thread) {
                         return;
                     }
+                }
+                if method == "mcpServer/startupStatus/updated" {
+                    if let Err(error) = crate::connectors::codex_mcp::record(params) {
+                        eprintln!("Could not update Codex MCP status: {error}");
+                    }
+                    return;
                 }
                 if notices::CodexNotices::handles(method) {
                     let changed = st_out
