@@ -108,7 +108,7 @@ pub(crate) fn insert_custom_session_tags_presentation_payload(
 
 /*
 CDXC:SessionChat 2026-08-21:
-`queuedPromptCount` is the sidebar badge's whole input: how many Ghostex-owned
+`queuedPromptCount` is the operational total: how many Ghostex-owned
 prompts are waiting for this session. It rides the presentation projection for
 the same reason Delayed Send's countdown does — the sidebar already renders
 every session from this snapshot, so the badge needs no second round trip and
@@ -124,7 +124,7 @@ turn red instead of yellow, and so a consumer that means "more work is coming"
 ABSENT keys at zero, never `0`, so a session that drained its queue clears the
 badge through the same whole-object session upsert every other field uses.
 
-Cost: one grouped read of a table that is empty on almost every daemon, mirroring
+Cost: one read of a table that is empty on almost every daemon, mirroring
 `read_all_delayed_send_projections`. Never one query per session — presentation
 snapshots publish many times a second on a busy sidebar.
 */
@@ -132,39 +132,64 @@ snapshots publish many times a second on a busy sidebar.
 pub(crate) struct SessionChatQueuePresentationCounts {
     total: u64,
     failed: u64,
+    user: u64,
+}
+
+impl SessionChatQueuePresentationCounts {
+    fn add(&mut self, text: &str, state: &str) {
+        self.total += 1;
+        self.failed += u64::from(state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED);
+        // CDXC:Sidebar 2026-12-20 DECISION: Count only user prompts on the row.
+        // A startup send can also be the user's own message, so use the sender
+        // envelope and the bare notices emitted by the coordinator runtime.
+        let text = text.trim();
+        if !text.starts_with("Ghostex thread report:")
+            && !text.starts_with("Ghostex thread note:")
+            && !text.starts_with("Ghostex active pipeline check:")
+            && !text.starts_with("Ghostex active trigger:")
+            && crate::coordinators::split_agent_message(text).is_none()
+        {
+            self.user += 1;
+        }
+    }
+
+    fn insert(self, object: &mut serde_json::Map<String, Value>) {
+        if self.total > 0 {
+            object.insert("queuedPromptCount".into(), json!(self.total));
+        }
+        if self.failed > 0 {
+            object.insert("queuedPromptFailedCount".into(), json!(self.failed));
+        }
+        // Zero is explicit: absence means an older server or an unfiltered count.
+        if self.user != self.total {
+            object.insert("queuedUserPromptCount".into(), json!(self.user));
+        }
+    }
 }
 
 pub(crate) fn read_session_chat_queue_counts(
     db: &Connection,
 ) -> HashMap<(String, String), SessionChatQueuePresentationCounts> {
-    let Ok(mut statement) = db.prepare(&format!(
-        r#"
-        SELECT
-          projectId,
-          sessionId,
-          COUNT(*),
-          SUM(CASE WHEN state = '{failed}' THEN 1 ELSE 0 END)
-        FROM session_chat_queued_prompts
-        GROUP BY projectId, sessionId
-        "#,
-        failed = crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED,
-    )) else {
-        return HashMap::new();
+    let mut counts = HashMap::new();
+    let Ok(mut statement) = db.prepare(
+        "SELECT projectId, sessionId, text, state FROM session_chat_queued_prompts",
+    ) else {
+        return counts;
     };
-    let Ok(rows) = statement.query_map([], |row| {
-        Ok((
-            (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
-            SessionChatQueuePresentationCounts {
-                total: row.get::<_, i64>(2)?.max(0) as u64,
-                failed: row.get::<_, i64>(3).unwrap_or(0).max(0) as u64,
-            },
-        ))
-    }) else {
-        return HashMap::new();
+    let Ok(mut rows) = statement.query([]) else {
+        return counts;
     };
-    rows.filter_map(Result::ok)
-        .filter(|(_, counts)| counts.total > 0)
-        .collect()
+    while let Ok(Some(row)) = rows.next() {
+        if let (Ok(project), Ok(session), Some(text), Some(state)) = (
+            row.get::<_, String>(0),
+            row.get::<_, String>(1),
+            row.get_ref(2).ok().and_then(|v| v.as_str().ok()),
+            row.get_ref(3).ok().and_then(|v| v.as_str().ok()),
+        ) {
+            counts.entry((project, session)).or_default().add(text, state);
+        }
+    }
+    counts
 }
 
 pub(crate) fn insert_session_chat_queue_presentation_payload(
@@ -195,10 +220,7 @@ pub(crate) fn insert_session_chat_queue_presentation_payload(
                 .to_string(),
         );
         if let Some(counts) = counts.get(&key) {
-            object.insert("queuedPromptCount".to_string(), json!(counts.total));
-            if counts.failed > 0 {
-                object.insert("queuedPromptFailedCount".to_string(), json!(counts.failed));
-            }
+            counts.insert(object);
         }
     }
 }
@@ -212,16 +234,12 @@ pub(crate) fn insert_session_chat_queue_session_projection(
     let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
         db, project_id, session_id,
     );
-    let count = snapshot.queued_count();
-    if count == 0 {
-        return;
-    }
-    let failed_count = snapshot.failed_count();
     if let Some(object) = session.as_object_mut() {
-        object.insert("queuedPromptCount".to_string(), json!(count));
-        if failed_count > 0 {
-            object.insert("queuedPromptFailedCount".to_string(), json!(failed_count));
+        let mut counts = SessionChatQueuePresentationCounts::default();
+        for prompt in &snapshot.queue {
+            counts.add(&prompt.text, &prompt.state);
         }
+        counts.insert(object);
     }
 }
 
