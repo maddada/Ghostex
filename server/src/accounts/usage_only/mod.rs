@@ -636,6 +636,7 @@ pub(crate) fn handle(
             })));
         }
         "remove" => {
+            let mut generation = antigravity::login_generation();
             let (removed, antigravity) = {
                 let _lock = store::lock();
                 let mut accounts = store::read(paths).map_err(io_error)?;
@@ -647,7 +648,11 @@ pub(crate) fn handle(
                 store::write(paths, &accounts).map_err(io_error)?;
                 (accounts.len() != before, antigravity)
             };
+            if antigravity {
+                *generation = generation.wrapping_add(1);
+            }
             forget_reading(id);
+            drop(generation);
             // Fable's review, item 10: the folder its reads used goes with the entry. Outside the
             // store lock: it waits for a read in progress (up to 45 s), and every accounts listing
             // takes that lock.

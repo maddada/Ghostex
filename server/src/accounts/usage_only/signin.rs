@@ -125,24 +125,38 @@ pub(crate) fn start(
     std::thread::spawn(move || {
         let progress = Progress { job: job.clone() };
         let mut first_reading = None;
+        let started = (provider == UsageProvider::Antigravity)
+            .then(|| *super::antigravity::login_generation());
         let result = match provider {
             UsageProvider::Cursor => super::cursor::sign_in(&progress),
             UsageProvider::Copilot => super::copilot::sign_in(&progress),
-            UsageProvider::Antigravity => super::antigravity::sign_in(&paths, &progress),
+            UsageProvider::Antigravity => {
+                super::antigravity::sign_in(&paths, &progress).map(|(account, reading)| {
+                    first_reading = Some(reading);
+                    account
+                })
+            }
             UsageProvider::Grok => super::grok::sign_in(&progress).map(|(account, reading)| {
-                first_reading = Some(reading);
+                first_reading = Some(super::fresh_reading(reading));
                 account
             }),
             UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
-        .and_then(|signed_in| save(&paths, provider, account_id, signed_in))
-        .inspect(|id| {
-            if let Some(reading) = first_reading {
-                // Show the verified quota immediately without launching Grok again.
-                super::keep_reading(id, super::fresh_reading(reading));
-            } else if provider == UsageProvider::Antigravity {
-                super::antigravity::keep_first_reading(id);
+        .and_then(|signed_in| {
+            let mut generation = started.map(|_| super::antigravity::login_generation());
+            if generation.as_deref().copied() != started {
+                return Err(Failure::Unavailable(
+                    "The Antigravity account changed. Try adding it again.".into(),
+                ));
             }
+            let id = save(&paths, provider, account_id, signed_in)?;
+            if let Some(current) = generation.as_mut() {
+                **current = current.wrapping_add(1);
+            }
+            if let Some(reading) = first_reading {
+                super::keep_reading(&id, reading);
+            }
+            Ok(id)
         });
         if result.is_err() && provider == UsageProvider::Antigravity {
             super::antigravity::forget_folder(&paths);

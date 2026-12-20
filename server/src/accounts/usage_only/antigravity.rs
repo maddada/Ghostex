@@ -107,9 +107,6 @@ pub(super) fn fresh_for() -> Duration {
     }
 }
 
-/// What the sign-in read, kept for the entry it saves so adding it starts agy once.
-static FIRST_READ: Mutex<Option<super::Cached>> = Mutex::new(None);
-
 /// The signed-in email agy handed its status line, if any.
 fn status_email(status: &Value) -> String {
     status["email"]
@@ -147,13 +144,16 @@ pub(super) fn display_name(name: &str, email: &str) -> String {
 }
 
 /// Adding Antigravity in Settings > Accounts: no browser and no token, only a first read from agy.
-pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<SignedIn, Failure> {
+pub(super) fn sign_in(
+    paths: &GxserverPaths,
+    progress: &Progress,
+) -> Result<(SignedIn, super::Cached), Failure> {
     if !supported_here() {
         return Err(Failure::Unavailable(NOT_HERE.into()));
     }
     progress.saving();
     // Adding the entry names who is signed in, which only the status line tells.
-    let (email, reading) = match read_status(paths, true) {
+    let (email, reading) = match read_status(paths, true, true) {
         Ok(status) => (status_email(&status), super::fresh_reading(map(&status))),
         Err(Failure::FileLogin) => (String::new(), file_login_reading()),
         Err(error) => return Err(error),
@@ -165,13 +165,15 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
             .extra
             .insert(PLAN_KEY.into(), Value::String(plan));
     }
-    *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
-    Ok(SignedIn {
-        identity: IDENTITY.into(),
-        name,
-        email,
-        credential,
-    })
+    Ok((
+        SignedIn {
+            identity: IDENTITY.into(),
+            name,
+            email,
+            credential,
+        },
+        reading,
+    ))
 }
 
 /// The plan the entry keeps from the status line's last read.
@@ -185,14 +187,6 @@ fn saved_plan(credential: &Credential) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The saved entry's first reading is the one its sign-in made (Fable's review, item 9: adding it
-/// started agy twice).
-pub(super) fn keep_first_reading(id: &str) {
-    if let Some(reading) = FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        super::keep_reading(id, reading);
-    }
-}
-
 // Never hold this across agy. A completed switch invalidates outstanding reads
 // and cannot interleave with saving the identity and publishing its quota.
 pub(super) fn login_generation() -> std::sync::MutexGuard<'static, u64> {
@@ -202,11 +196,26 @@ pub(super) fn login_generation() -> std::sync::MutexGuard<'static, u64> {
 
 pub(super) fn refresh(paths: &GxserverPaths, account: &UsageAccount) {
     let started = *login_generation();
+    // The caller may have queued this row before a switch or a remove and re-add.
+    let Some(account) = ({
+        let _store = super::store::lock();
+        super::store::read(paths).ok().and_then(|rows| {
+            rows.into_iter()
+                .find(|row| row.id == account.id && !row.user_disabled)
+        })
+    }) else {
+        return;
+    };
     // The status line is read for who is signed in only while the entry knows no email and has
     // no reading yet (after Switch Google account or Sign in, which clear both), so an entry whose
     // status line never names an email reads through it once per gxserver run, not every time.
     let need_identity = account.email.trim().is_empty() && super::reading(&account.id).is_none();
-    finish_refresh(paths, account, started, read_status(paths, need_identity));
+    finish_refresh(
+        paths,
+        &account,
+        started,
+        read_status(paths, need_identity, false),
+    );
 }
 
 fn finish_refresh(
@@ -444,7 +453,7 @@ fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Option<Stri
 
 /// The account's quota, from `agy usage --json` when this agy has it and `need_identity` is false,
 /// else (or when that fails) from what agy handed its status line; or why there is none.
-fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Failure> {
+fn read_status(paths: &GxserverPaths, need_identity: bool, adding: bool) -> Result<Value, Failure> {
     if !supported_here() {
         return Err(Failure::Unavailable(NOT_HERE.into()));
     }
@@ -471,7 +480,14 @@ fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Fail
             ),
         }
     }
-    status_line_read(program, &folder, &home)
+    let result = status_line_read(&program, &folder, &home);
+    #[cfg(target_os = "linux")]
+    if matches!(result, Err(Failure::FileLogin)) && has_usage_command {
+        return retry_file_login(&program, &home, adding);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = adding;
+    result
 }
 
 fn usage_process(program: &str, folder: &Folder, home: &Path) -> std::process::Command {
@@ -638,9 +654,9 @@ fn file_login_explains_missing_usage_without_reconnect() {
 }
 
 /// The hidden interactive agy's read: what it handed its status line once it knew its quota.
-fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Value, Failure> {
+fn status_line_read(program: &str, folder: &Folder, home: &Path) -> Result<Value, Failure> {
     let _ = std::fs::remove_file(&folder.status);
-    let mut command = CommandBuilder::new(&program);
+    let mut command = CommandBuilder::new(program);
     command.arg("--settings");
     command.arg(&folder.settings);
     command.cwd(&folder.work);
@@ -691,11 +707,18 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
     agy.press(b"\x03", 500);
     drop(agy);
     let _ = std::fs::remove_file(&folder.status);
-    #[cfg(target_os = "linux")]
-    if matches!(result, Err(Failure::FileLogin)) {
-        return file_login_usage(&program, home).unwrap_or(Err(Failure::FileLogin));
-    }
     result
+}
+
+// A file login can still be registered when quota is unavailable. Refresh
+// reports a temporary command failure separately from an inaccessible file.
+#[cfg(target_os = "linux")]
+fn retry_file_login(program: &str, home: &Path, adding: bool) -> Result<Value, Failure> {
+    match file_login_usage(program, home) {
+        None => Err(Failure::FileLogin),
+        Some(Err(_)) if adding => Err(Failure::FileLogin),
+        Some(result) => result,
+    }
 }
 
 // CDXC:AgentProviders 2026-12-21 WHY: agy 1.6.1 can launch MCP even for usage.
@@ -1518,7 +1541,11 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
     std::os::unix::fs::symlink(&login, &cached).unwrap();
     let folder = Folder::prepare(&paths, home).unwrap();
     assert!(cached.symlink_metadata().is_err());
-    let read = || status_line_read(program.to_string_lossy().into_owned(), &folder, home);
+    let program = program.to_str().unwrap();
+    let read = || match status_line_read(program, &folder, home) {
+        Err(Failure::FileLogin) => retry_file_login(program, home, false),
+        result => result,
+    };
     for account in ["first@example.invalid", "second@example.invalid"] {
         write_private(&login, account.as_bytes()).unwrap();
         let status = read().unwrap();
@@ -1547,6 +1574,10 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
     ));
     write_private(&login, b"unavailable").unwrap();
     assert!(matches!(read(), Err(Failure::Unavailable(_))));
+    assert!(matches!(
+        retry_file_login(program, home, true),
+        Err(Failure::FileLogin)
+    ));
     std::fs::hard_link(&login, home.join("other")).unwrap();
     assert!(matches!(read(), Err(Failure::FileLogin)));
     std::fs::remove_file(login).unwrap();
