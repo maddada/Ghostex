@@ -30,17 +30,6 @@ const COMMAND_BOX_ROWS: usize = 8;
 /// rows of its command, so several cards scroll as a list instead of each shrinking to nothing.
 const APPROVALS_CARD_FLOOR: f32 = 230.0;
 
-/// "2:15 PM" for an ISO time, empty when it does not parse.
-fn clock(at: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-I:%M %p")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 impl NativeChatView {
     fn relayed_cards(&self) -> &[Value] {
         self.snapshot["relayedApprovals"]
@@ -503,7 +492,8 @@ impl NativeChatView {
         let key = format!("relay-settled:{place}:{}", text(card, "key"));
         let open = self.is_expanded(&key, false);
         let motion = self.disclosure_frame(&key, open, cx);
-        let time = clock(&text(card, "settledAt"));
+        let time = text(card, "settledTime");
+        let detail = text(card, "settledDetail");
         let lead = text(card, "settledLead");
         let title = lead.trim_end_matches('.').to_string();
         let sentence = text(card, "settledText");
@@ -530,7 +520,7 @@ impl NativeChatView {
         let header = div()
             .id(gpui::SharedString::from(format!("{key}:header")))
             .role(gpui::Role::Button)
-            .aria_label(format!("{lead} {sentence}"))
+            .aria_label(format!("{lead} {detail} {sentence}"))
             .aria_expanded(open)
             .h(px(shape.header_height(s)))
             .px(px(shape.padding_x * s))
@@ -554,10 +544,29 @@ impl NativeChatView {
             })
             .child(tile)
             .child(
-                shape
-                    .title(div().flex_1().min_w_0().truncate(), p)
-                    .text_color(p.foreground)
-                    .child(title),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .child(
+                        shape
+                            .title(div().min_w_0().truncate(), p)
+                            .text_color(p.foreground)
+                            .child(title),
+                    )
+                    .when(!detail.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(shape.title_size * s))
+                                .text_color(p.muted)
+                                .child(detail),
+                        )
+                    }),
             )
             .when(!time.is_empty(), |row| {
                 row.child(
@@ -571,9 +580,8 @@ impl NativeChatView {
             });
         let opened = (open || motion.is_some()).then(|| {
             let code = text(card, "code");
-            let body = div()
-                .border_t_1()
-                .border_color(shape.hairline(p))
+            let body = shape
+                .open_body(div(), p)
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -597,7 +605,7 @@ impl NativeChatView {
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
         shape
-            .boxed_shell(div(), p)
+            .shell(div(), p)
             .id(gpui::SharedString::from(key.clone()))
             .w_full()
             .min_w_0()

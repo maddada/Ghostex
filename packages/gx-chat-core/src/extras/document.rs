@@ -134,6 +134,7 @@ pub fn document_with_board(
     into.agent_tasks_panel = Tri::Value(tasks_panel);
     into.coordinator_threads_panel = Tri::Value(threads_panel);
     into.side_chats_panel = Tri::Value(side_chats_panel);
+    into.can_attach_secret = Tri::Value(state.session.can_attach_secret);
     into.secret_requests = Tri::Value(secret_requests::project(state));
     into.composer_cards = Tri::Value(crate::extras::composer_cards::project(state, context));
     into.coordinator_control = Tri::Value(Value::Bool(coordinator_threads::is_coordinator(

@@ -548,22 +548,7 @@ pub(crate) fn answer(
             request.status = SecretRequestStatus::Declined;
         }
         SecretAnswer::Save(value, keep) => {
-            if value.trim().is_empty() {
-                return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
-            }
-            if value.len() > MAX_SECRET_BYTES {
-                return Err(SecretRequestError::Invalid(
-                    "That is too long for a key or a token.",
-                ));
-            }
-            let kept = KeepRecord {
-                keep,
-                expires_at_ms: keep
-                    .lifetime()
-                    .map(|lifetime| now + lifetime.as_millis() as i64),
-            };
-            let file = write_private_file(&files_dir(paths), &request.id, &value, &kept)
-                .map_err(|_| SecretRequestError::StoreFailed)?;
+            let (file, kept) = save_file(paths, &request.id, &value, keep)?;
             request.file = Some(file);
             request.kept = Some(kept);
             request.status = SecretRequestStatus::Saved;
@@ -658,6 +643,42 @@ pub(crate) fn files_dir(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join(FILES_DIR)
 }
 
+/// An attachment has no waiting agent or public request row. The id and location
+/// are always chosen here, never taken from the name or the caller.
+pub(crate) fn attach(
+    paths: &GxserverPaths,
+    value: &str,
+    keep: SecretKeep,
+) -> Result<PathBuf, SecretRequestError> {
+    save_file(paths, &random_id(), value, keep).map(|(file, _)| file)
+}
+
+fn save_file(
+    paths: &GxserverPaths,
+    id: &str,
+    value: &str,
+    keep: SecretKeep,
+) -> Result<(PathBuf, KeepRecord), SecretRequestError> {
+    if value.trim().is_empty() {
+        return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
+    }
+    if value.len() > MAX_SECRET_BYTES {
+        return Err(SecretRequestError::Invalid(
+            "That is too long for a key or a token.",
+        ));
+    }
+    let kept = KeepRecord {
+        keep,
+        expires_at_ms: keep
+            .lifetime()
+            .map(|lifetime| now_ms() + lifetime.as_millis() as i64),
+    };
+    let file = write_private_file(&files_dir(paths), id, value, &kept)
+        .map_err(|_| SecretRequestError::StoreFailed)?;
+
+    Ok((file, kept))
+}
+
 /// Writes `value` to `<dir>/<id>` and how long it is kept to `<dir>/<id>.keep`: the folder is 0700,
 /// the files 0600 and created fresh, never through an existing path. Expired files are swept first.
 /// The record goes first, so the sweep never finds the secret without it.
@@ -673,7 +694,7 @@ fn write_private_file(
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
-    crate::platform::owner_only::restrict_dir(dir);
+    crate::platform::owner_only::restrict_dir_or_fail(dir).map_err(std::io::Error::other)?;
     sweep_expired_files(dir);
     let record = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
     let record_file = dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"));

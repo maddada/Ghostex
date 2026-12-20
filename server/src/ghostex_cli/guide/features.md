@@ -4555,6 +4555,12 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
+For Claude Swap, the sidebar and pop-up show the newest readable limits for
+the same account across connected computers. The pop-up names the source
+when another computer supplied the numbers. If it goes offline, the last
+reading stays visible with its age while available. Refresh asks the source
+computer. You still sign in separately wherever you want to run Claude.
+On the phone, **Usage > Limits** also shows readings from other computers.
 When an account saved on several computers is signed out on one of them, its
 meter gets an amber dot. At the top of its usage pop-up, a bar says where it is
 signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
@@ -9626,11 +9632,17 @@ voice agent's xAI and OpenAI key fields, where the key is then read from
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
 whether it worked.
 
-Only you answer a secret request, and only you can have Ghostex read a
-1Password reference: from Ghostex on your computer or your paired phone. An
-agent, a script using the token file, the browser version (`ghostex web`) and
-another computer's agents are refused, for the card, for "Check a 1Password reference"
-and for a reference pasted into a voice key.
+Choose Attach > Secret or type /secret in an empty chat box and select Secret.
+Enter a public name and a private value. Choose Save privately. The attachment appears
+above your draft and below your sent message. The agent gets the name and
+file path. Pasting a recognized key fills an open request or offers a new
+private file. Paste as text puts it in the ordinary message instead.
+The agent's computer keeps the file until you delete it at that path, unless
+you pick 1 week or 1 month under Keep. Select the attachment and choose
+Copy private file path to locate it. Removing the attachment leaves its file in place.
+
+Only the owner can save a secret or ask Ghostex to read a 1Password reference.
+Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,

@@ -209,6 +209,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         side_chats_panel,
         side_chat_of,
         secret_requests,
+        can_attach_secret: _,
         composer_cards,
         coordinator_v2,
         coordinator_control,

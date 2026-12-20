@@ -112,6 +112,9 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|parent| session.side_chat_of.as_ref() != Some(parent))
         || side
+            .can_attach_secret
+            .is_some_and(|can| can != session.can_attach_secret)
+        || side
             .secret_requests
             .as_ref()
             .is_some_and(|rows| session.secret_requests.as_ref() != Some(rows))

@@ -663,10 +663,10 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
-    /// How each fenced block the reader has touched wraps; the rest follow `code_wrap_default`.
+    /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
-    /// scroll into view after a toggle start the way the reader last asked for.
+    /// scroll into view after a transcript toggle start the way the reader last asked for.
     pub(super) code_wrap_default: bool,
     /// The long fenced blocks the reader expanded to their full height (keyed like `code_wrap`).
     pub(super) code_expanded: Arc<HashSet<String>>,

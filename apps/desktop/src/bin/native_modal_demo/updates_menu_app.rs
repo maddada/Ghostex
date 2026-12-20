@@ -696,6 +696,10 @@ pub(crate) mod helpers {
 /// Usage's Limits view reads the sidebar's account helpers; the preview's accounts are one copy
 /// each, on this computer, named by their own `name`.
 pub(crate) mod titlebar {
+    #[allow(dead_code)]
+    pub(crate) mod account_readings {
+        include!("../../app/titlebar/account_readings.rs");
+    }
     pub(crate) mod account_usage {
         use serde_json::Value;
 

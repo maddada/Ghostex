@@ -693,7 +693,7 @@ pub(crate) fn bracket_spaced_image_references(markdown: &str) -> std::borrow::Co
 }
 
 /// The byte ranges of every code span and code block in `markdown`.
-fn code_ranges(markdown: &str) -> Vec<(usize, usize)> {
+pub(crate) fn code_ranges(markdown: &str) -> Vec<(usize, usize)> {
     fn walk(node: &Node, found: &mut Vec<(usize, usize)>) {
         if matches!(node, Node::Code(_) | Node::InlineCode(_)) {
             if let Some(position) = node.position() {

@@ -106,6 +106,8 @@ pub struct PanelsState {
     pub side_chat_request: Option<(u64, crate::extras::side_chats::SideChatCall)>,
     /// The secret request answers in flight (`extras::secret_requests`), by RPC id, and the
     /// last refusal of each card by its id. Never the typed value.
+    pub attaching_secret: bool,
+    pub secret_attachment_name: String,
     pub secret_request_calls: std::collections::BTreeMap<u64, PendingSecretCall>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
     /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
@@ -223,6 +225,8 @@ impl Default for PanelsState {
             threads_open_request: None,
             threads_open_terminal: false,
             side_chat_request: None,
+            attaching_secret: false,
+            secret_attachment_name: String::new(),
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
             secret_request_optimistic_closed: Default::default(),

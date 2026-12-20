@@ -839,7 +839,7 @@ pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
+/// tooltip }], note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -929,13 +929,29 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
             } else {
                 settled_words(&shown)
             };
+            // CDXC:SessionChat 2026-12-20 DECISION: Show what was allowed and for which
+            // thread on the answered row, with the same local clock as its neighbours.
+            let thread = crate::questions::approval_text::plain_visible_prose(text(card, "title"));
+            let settled_detail = if status == "open" {
+                String::new()
+            } else {
+                [thread.trim(), title_display.preview_text.trim()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .replace(['\n', '\r'], " ")
+            };
+            let settled_time = crate::jstime::parse_iso_millis_utc(text(card, "settledAt"))
+                .map(|at| crate::transcript::message_time::clock_label(at as i64, context))
+                .unwrap_or_default();
             json!({
                 "key": key,
                 "projectId": text(card, "projectId"),
                 "sessionId": text(card, "sessionId"),
                 // Drawn as plain strings (the card's detail line, a tooltip), so their markers
                 // are written into them.
-                "threadTitle": crate::questions::approval_text::plain_visible_prose(text(card, "title")),
+                "threadTitle": thread,
                 "globalRef": text(card, "globalRef"),
                 "kind": text(card, "kind"),
                 "status": status,
@@ -975,6 +991,8 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "autopilot": autopilot,
                 "busy": busy,
                 "error": local.errors.get(key).cloned().unwrap_or_default(),
+                "settledDetail": settled_detail,
+                "settledTime": settled_time,
                 "settledTone": settled_tone,
                 "settledLead": crate::questions::approval_text::plain_visible(&settled_lead),
                 "settledText": crate::questions::approval_text::plain_visible(&settled_text),
@@ -1397,6 +1415,32 @@ mod tests {
         assert_eq!(params["kind"], "terminalChoice");
         assert_eq!(params["choiceIndex"], 2);
         assert_eq!(params["noticeDetectedAt"], "2026-11-05T10:00:00.000Z");
+    }
+
+    #[test]
+    fn settled_rows_use_the_chat_clock_and_keep_arguments_out_of_the_preview() {
+        let mut context = crate::state::ChatContext::default();
+        context.utc_offset_minutes = 240;
+        context.clock_format.hour24 = true;
+        for (status, answer, tone) in [
+            ("answeredHere", "Allow", "good"),
+            ("answeredHere", "Deny", "bad"),
+            ("expired", "", "warn"),
+        ] {
+            let mut raw = connector_card();
+            raw["status"] = json!(status);
+            raw["answer"] = json!(answer);
+            raw["settledAt"] = json!("2026-12-20T16:49:00Z");
+            let state = state_with(json!([raw]));
+            let card = &project(&state, &context)[0];
+            assert_eq!(card["settledTime"], "20:49");
+            assert_eq!(card["settledTone"], tone);
+            assert_eq!(card["settledDetail"], "Outdated deps audit · Allow this agent to run COMPOSIO_REMOTE_BASH_TOOL through Composio?");
+        }
+        let waiting = state_with(json!([connector_card()]));
+        let card = &project(&waiting, &context)[0];
+        assert_eq!(card["open"], true);
+        assert_eq!(card["settledDetail"], "");
     }
 
     #[test]

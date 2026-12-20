@@ -147,6 +147,7 @@ pub struct SuggestionSources {
     pub agent: Option<String>,
     /// The chat is Native (structured host), whose `/` list is its own (`slash_commands_for_session`).
     pub non_cli: bool,
+    pub can_attach_secret: bool,
     pub session_agent_id: Option<String>,
     /// The draft session's agent rows, for the `$` heading.
     pub available_agents: Vec<AvailableAgent>,
@@ -196,6 +197,7 @@ impl Default for SuggestionSources {
         Self {
             agent: None,
             non_cli: false,
+            can_attach_secret: false,
             session_agent_id: None,
             available_agents: Vec::new(),
             skills: None,
@@ -313,13 +315,25 @@ pub fn composer_suggestions(
     let commands = slash_commands_for_session(sources.agent.as_deref(), sources.non_cli);
     let slash_query = slash_query(draft).map(str::to_string);
     let skills = sources.skills.clone().unwrap_or_default();
-    let (slash_matches, slash_skills) = match &slash_query {
+    let (mut slash_matches, slash_skills) = match &slash_query {
         Some(query) if !dismissed.slash => (
             filter_slash_commands(commands, query),
             ranked_skill_matches(&skills, query),
         ),
         _ => (Vec::new(), Vec::new()),
     };
+    if sources.can_attach_secret && !dismissed.slash {
+        if let Some(query) = &slash_query {
+            slash_matches.extend(filter_slash_commands(
+                &[SlashCommand {
+                    name: "secret",
+                    description: "Add a private key or password",
+                    insert_text: Some(""),
+                }],
+                query,
+            ));
+        }
+    }
     let slash_commands_first = slash_query.as_deref().is_some_and(|query| {
         slash_matches.iter().any(|command| command.name == query)
             && !slash_skills.iter().any(|skill| skill.name == query)

@@ -43,7 +43,9 @@ impl NativeChatView {
         let indicator = self.delivery_indicator(message, p, cx);
         // A message with pictures and no words draws only its pictures and icons, the icons still
         // at the row's right end under Band (as the phone does).
-        let has_body = !body.trim().is_empty() || self.attaching_pictures(id) > 0;
+        let secrets = self.secret_tiles(Some(message), p, cx);
+        let has_body =
+            secrets.is_some() || !body.trim().is_empty() || self.attaching_pictures(id) > 0;
         let prompt = div()
             .min_w_0()
             // A slash command reads as one, in the chat's monospace (gx-chat-core `is_slash_command_line`).
@@ -55,7 +57,8 @@ impl NativeChatView {
                 self.prompt_body(id, message, body.clone(), &text_look, p, cx),
                 !body.trim().is_empty(),
                 p,
-            ));
+            ))
+            .children(secrets);
         let frame = match style {
             _ if !has_body => match style {
                 UserStyle::Default => div().children(indicator.map(|(icon, _)| icon)),

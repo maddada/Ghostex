@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## 13.9.0 - 2026-12-20
+
+**Ghostex 13.9.0 is out.** Ghostex tools work again in Native Codex chats on Linux. You can also set how loud notifications sound on your computer.
+
+### 🐧 Codex on Linux
+
+- **Codex can use Ghostex tools again.** If a chat you started before updating still says “Unknown gxserver command”, start a new Native Codex chat.
+
+### 🔊 Notification sounds
+
+- **Set the volume in Settings > Notifications.** Sounds start at 30% on Mac, Windows and Linux. Press Play to hear how loud they’ll be.
+
+### 📂 Project groups
+
+- **Removing a project from a group now syncs correctly when both computers have a copy.** The project stays out of the group after the next sync.
+
+### 👤 Codex accounts and models
+
+- **The Codex Swap dashboard updates when your main login changes.** Separate labels show which account is signed in and which one new chats use by default.
+- **Coordinator thread rules list all available Codex models.** You can choose GPT 6.2 Sol even when a newer model is the default.
+
+### 💬 Chat
+
+- **Choose a default agent in Settings > Agents.** New chats on your computer and phone use it unless you picked another agent for that project. Leave it unset to keep using the last agent you picked.
+- **The sidebar badge counts only messages you queued.** Automatic messages no longer inflate the count, and the 99+ badge stays clear of the chat icon and title.
+- **The model picker opens right away in New Session.** You can choose a model on your computer or phone while the chat loads.
+- **The model picker stays in place when you choose reasoning effort.** The list opens on the right by default and switches to the left if opening on the right would move the picker.
+- **Interrupting Antigravity clears “Thinking” again.** You can send a follow-up while Antigravity works, stop it, and start a new message without getting stuck.
+- **Antigravity on Linux explains when usage is unavailable.** Ghostex tells you when it can’t read usage because Antigravity keeps your login in a file.
+
+### 🖥️ Tray menu
+
+- **The tray menu is shorter on Mac, Linux and Windows.** Chats that need you come first. Open a computer to see its projects, or use the “more” rows to find the rest.
+- **Long names end in “…” so the menu stays narrow.** On Omarchy, point at a name to see it in full and scroll to reach the bottom of long menus.
+
+### 🧩 Extensions
+
+- **Right-clicking a row in the right panel opens its menu there.** The menu stays beside the row, even near the edge of the window.
+
+### 🍎 Remote screen on Mac
+
+- **macOS asks to let GhostexScreen record your screen.** When you set up Remote screen, the permission request now names the helper that shares your screen.
+
+### 📱 Android
+
+- **Show only chats that need you in the ongoing notification.** In Settings > Notifications, set Ongoing notification to Needs you only. Your other alerts keep their own settings.
+
 ## 13.8.0 - 2026-12-19
 
 **Ghostex 13.8.0 is out.** The new Media Gen makes images and video from one place with the models you choose, the Ghostex docs open in a window with search and Ask Ghostex AI, settings can be set once on your main computer, Native Codex chats use Ghostex through tools, coordinator chats are much quieter, your computer stays awake while Ghostex is open, and Windows no longer freezes every few minutes.

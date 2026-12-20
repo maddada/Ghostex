@@ -447,6 +447,9 @@ pub struct ChatSideState {
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,
+    /// Owner can save a private file without an agent prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_attach_secret: Option<bool>,
     /// The to-dos for the user this session's agent added with `ghostex needs-you add`
     /// (`{ items: [{ tag, title, detail, command, answers, askedAt }] }`,
     /// server/src/session_needs_you/); rows of the dock above its composer. gxserver writes it on
