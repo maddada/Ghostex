@@ -4,7 +4,8 @@
 //!   to answer `once`, `always`, or `decline` via `/api/remoteScreenApprove`.
 
 use std::{
-    path::{Path, PathBuf},
+    io::Write,
+    path::PathBuf,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -12,6 +13,7 @@ use std::{
 use rand::TryRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tempfile::NamedTempFile;
 use tokio::sync::oneshot;
 
 use crate::paths::GxserverPaths;
@@ -80,25 +82,22 @@ pub(crate) fn list_approved(paths: &GxserverPaths) -> Vec<ApprovedScreenDevice> 
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
-fn save_approved(paths: &GxserverPaths, devices: &[ApprovedScreenDevice]) -> Result<(), String> {
-    let path = approved_path(paths);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create state dir: {e}"))?;
-    }
-    let tmp = path.with_extension("json.tmp");
+fn stage_approved(
+    paths: &GxserverPaths,
+    devices: &[ApprovedScreenDevice],
+) -> Result<NamedTempFile, String> {
+    std::fs::create_dir_all(&paths.app_state_dir).map_err(|e| format!("create state dir: {e}"))?;
+    let mut tmp = NamedTempFile::new_in(&paths.app_state_dir)
+        .map_err(|e| format!("create approved devices file: {e}"))?;
     let body = serde_json::to_vec_pretty(devices).map_err(|e| format!("encode approved: {e}"))?;
-    write_private_file(&tmp, &body)?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("commit approved devices: {e}"))?;
-    Ok(())
+    tmp.write_all(&body)
+        .map_err(|e| format!("write approved devices: {e}"))?;
+    Ok(tmp)
 }
 
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+fn commit_approved(paths: &GxserverPaths, tmp: NamedTempFile) -> Result<(), String> {
+    tmp.persist(approved_path(paths))
+        .map_err(|e| format!("commit approved devices: {e}"))?;
     Ok(())
 }
 
@@ -108,11 +107,11 @@ pub(crate) fn is_approved(paths: &GxserverPaths, device_id: &str) -> bool {
         .any(|d| d.device_id == device_id)
 }
 
-pub(crate) fn remember_device(
+fn stage_device_approval(
     paths: &GxserverPaths,
     device_id: &str,
     device_name: &str,
-) -> Result<(), String> {
+) -> Result<NamedTempFile, String> {
     let mut devices = list_approved(paths);
     let now = now_ms();
     if let Some(existing) = devices.iter_mut().find(|d| d.device_id == device_id) {
@@ -125,17 +124,19 @@ pub(crate) fn remember_device(
             approved_at_ms: now,
         });
     }
-    save_approved(paths, &devices)
+    stage_approved(paths, &devices)
 }
 
 pub(crate) fn revoke_device(paths: &GxserverPaths, device_id: &str) -> Result<bool, String> {
+    // Serialize both writers of the approved list so a staged grant cannot undo a revocation.
+    let _guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let mut devices = list_approved(paths);
     let before = devices.len();
     devices.retain(|d| d.device_id != device_id);
     if devices.len() == before {
         return Ok(false);
     }
-    save_approved(paths, &devices)?;
+    commit_approved(paths, stage_approved(paths, &devices)?)?;
     Ok(true)
 }
 
@@ -153,20 +154,24 @@ pub(crate) fn list_pending() -> Vec<PendingApprovalInfo> {
 /// Registers (or joins an already-open) pending approval request for `device_id`, returning its
 /// public metadata and a waiter that resolves when the owner answers.
 pub(crate) fn request_approval(
+    paths: &GxserverPaths,
     device_id: &str,
     device_name: &str,
-) -> (
+) -> Option<(
     PendingApprovalInfo,
     oneshot::Receiver<ApprovalDecision>,
     bool,
-) {
+)> {
+    let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if !super::gate::remote_screen_enabled(paths) {
+        return None;
+    }
     let now = now_ms();
     let (tx, rx) = oneshot::channel();
-    let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     prune_expired(&mut guard, now);
     if let Some(existing) = guard.iter_mut().find(|e| e.info.device_id == device_id) {
         existing.waiters.push(tx);
-        return (existing.info.clone(), rx, false);
+        return Some((existing.info.clone(), rx, false));
     }
     let info = PendingApprovalInfo {
         approval_id: random_id(),
@@ -179,7 +184,7 @@ pub(crate) fn request_approval(
         info: info.clone(),
         waiters: vec![tx],
     });
-    (info, rx, true)
+    Some((info, rx, true))
 }
 
 pub(crate) fn remove_pending(approval_id: &str) {
@@ -187,40 +192,60 @@ pub(crate) fn remove_pending(approval_id: &str) {
     guard.retain(|entry| entry.info.approval_id != approval_id);
 }
 
-/// Turning sharing off invalidates every outstanding prompt. Dropping the senders wakes
-/// waiting viewers immediately, including multiple requests from the same device.
-pub(super) fn cancel_pending() -> bool {
+/// Sample the switch and cancel under the same lock as registration. An older settings
+/// callback must never cancel requests registered after sharing was turned back on.
+pub(super) fn sync_sharing(paths: &GxserverPaths) -> (bool, bool) {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    let had_requests = !guard.is_empty();
-    guard.clear();
-    had_requests
+    let enabled = super::gate::remote_screen_enabled(paths);
+    let cancelled = !enabled && !guard.is_empty();
+    if cancelled {
+        guard.clear();
+    }
+    (enabled, cancelled)
+}
+
+pub(super) enum ApprovalResolution {
+    Answered(PendingApprovalInfo),
+    NotFound,
+    SharingOff,
 }
 
 /// Resolves a pending approval request by ID, persisting the device when `decision == Always`.
-pub(crate) fn resolve_approval(
+pub(super) fn resolve_approval(
     paths: &GxserverPaths,
     approval_id: &str,
     decision: ApprovalDecision,
-) -> Result<Option<PendingApprovalInfo>, String> {
-    let now = now_ms();
-    let entry = {
-        let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-        prune_expired(&mut guard, now);
-        guard
-            .iter()
-            .position(|e| e.info.approval_id == approval_id)
-            .map(|idx| guard.remove(idx))
-    };
-    let Some(entry) = entry else {
-        return Ok(None);
+) -> Result<ApprovalResolution, String> {
+    let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if !super::gate::remote_screen_enabled(paths) {
+        guard.clear();
+        return Ok(ApprovalResolution::SharingOff);
+    }
+    prune_expired(&mut guard, now_ms());
+    let Some(idx) = guard.iter().position(|e| e.info.approval_id == approval_id) else {
+        return Ok(ApprovalResolution::NotFound);
     };
     if decision == ApprovalDecision::Always {
-        remember_device(paths, &entry.info.device_id, &entry.info.device_name)?;
+        let info = &guard[idx].info;
+        let staged = stage_device_approval(paths, &info.device_id, &info.device_name)?;
+        // The desktop can change the settings file during disk I/O. Check again at
+        // publication, before the grant becomes visible or any waiter gets an Allow.
+        if !super::gate::remote_screen_enabled(paths) {
+            guard.clear();
+            return Ok(ApprovalResolution::SharingOff);
+        }
+        if info.expires_at_ms <= now_ms() {
+            guard.remove(idx);
+            return Ok(ApprovalResolution::NotFound);
+        }
+        commit_approved(paths, staged)?;
     }
+    let entry = guard.remove(idx);
+    drop(guard);
     for waiter in entry.waiters {
         let _ = waiter.send(decision);
     }
-    Ok(Some(entry.info))
+    Ok(ApprovalResolution::Answered(entry.info))
 }
 
 pub(crate) fn snapshot_json(paths: &GxserverPaths) -> Value {
