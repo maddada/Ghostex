@@ -259,13 +259,28 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
     {
         return;
     }
-    let result = match account.provider {
-        UsageProvider::Cursor => cursor::read(account),
-        UsageProvider::Copilot => copilot::read(account),
-        UsageProvider::Antigravity => antigravity::read(paths, account),
-        UsageProvider::Grok => grok::read(paths, account),
-        UsageProvider::Gemini => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
-    };
+    match account.provider {
+        UsageProvider::Antigravity => antigravity::refresh(paths, account),
+        UsageProvider::Cursor => publish(paths, account, cursor::read(account)),
+        UsageProvider::Copilot => publish(paths, account, copilot::read(account)),
+        UsageProvider::Grok => publish(paths, account, grok::read(paths, account)),
+        UsageProvider::Gemini => publish(
+            paths,
+            account,
+            Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
+        ),
+    }
+    reading_now()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&account.id);
+}
+
+fn publish(
+    paths: &GxserverPaths,
+    account: &store::UsageAccount,
+    result: Result<(Reading, Option<store::Credential>), http::Failure>,
+) {
     let previous = reading(&account.id);
     let cached = match result {
         Ok((reading, renewed)) => {
@@ -307,10 +322,6 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(account.id.clone(), cached);
-    reading_now()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&account.id);
 }
 
 /// How a read waits for usage.
@@ -403,6 +414,8 @@ pub(crate) fn rows(
     }
     // A read may update the account it found (Antigravity or Grok Build), so
     // the names and emails are read again after the reads above, not from before them.
+    // Take the identity and quota from the same side of an Antigravity switch.
+    let _login = antigravity::login_generation();
     let identities: std::collections::HashMap<String, (String, String)> = {
         let _lock = store::lock();
         store::read(paths)

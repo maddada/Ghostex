@@ -193,15 +193,41 @@ pub(super) fn keep_first_reading(id: &str) {
     }
 }
 
-pub(crate) fn read(
-    paths: &GxserverPaths,
-    account: &UsageAccount,
-) -> Result<(Reading, Option<Credential>), Failure> {
+// Never hold this across agy. A completed switch invalidates outstanding reads
+// and cannot interleave with saving the identity and publishing its quota.
+pub(super) fn login_generation() -> std::sync::MutexGuard<'static, u64> {
+    static LOGIN: Mutex<u64> = Mutex::new(0);
+    LOGIN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn refresh(paths: &GxserverPaths, account: &UsageAccount) {
+    let started = *login_generation();
     // The status line is read for who is signed in only while the entry knows no email and has
     // no reading yet (after Switch Google account or Sign in, which clear both), so an entry whose
     // status line never names an email reads through it once per gxserver run, not every time.
     let need_identity = account.email.trim().is_empty() && super::reading(&account.id).is_none();
-    let status = read_status(paths, need_identity)?;
+    finish_refresh(paths, account, started, read_status(paths, need_identity));
+}
+
+fn finish_refresh(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+    started: u64,
+    result: Result<Value, Failure>,
+) {
+    let current = login_generation();
+    if *current != started {
+        return;
+    }
+    let result = result.and_then(|status| apply_status(paths, account, status));
+    super::publish(paths, account, result);
+}
+
+fn apply_status(
+    paths: &GxserverPaths,
+    account: &UsageAccount,
+    status: Value,
+) -> Result<(Reading, Option<Credential>), Failure> {
     // The entry names whoever agy is signed in as now (Switch account signs in someone else),
     // unless the user gave it a custom name.
     let email = status_email(&status);
@@ -217,7 +243,7 @@ pub(crate) fn read(
         account.name.clone()
     };
     if ((file_login || !email.is_empty()) && email != account.email) || next_name != account.name {
-        let _ = super::store::update(paths, &account.id, |saved| {
+        let updated = super::store::update(paths, &account.id, |saved| {
             let follow = is_auto_name(&saved.name, &saved.email);
             if file_login || !email.is_empty() {
                 saved.email = email.clone();
@@ -226,6 +252,9 @@ pub(crate) fn read(
                 saved.name = display_name("", &saved.email);
             }
         });
+        if !matches!(updated, Ok(true)) {
+            return Err(Failure::Unavailable("Ghostex couldn't save the Antigravity account details. Refresh usage to try again.".into()));
+        }
     }
     let mut reading = map(&status);
     let saved = saved_plan(&account.credential);
@@ -291,6 +320,8 @@ pub(crate) fn switch_account(
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
     let (landed_paths, landed_id) = (paths.clone(), id.to_string());
     let landed = move || {
+        let mut generation = login_generation();
+        *generation = generation.wrapping_add(1);
         SWITCHED.store(now_secs(), Ordering::Relaxed);
         super::forget_reading(&landed_id);
         // Any completed sign-in (Switch Google account or the signed-out card) may have landed on
@@ -300,6 +331,7 @@ pub(crate) fn switch_account(
                 saved.name = FALLBACK_NAME.to_string();
             }
             saved.email.clear();
+            saved.credential.extra.remove(PLAN_KEY);
         });
     };
     let already_signed_in = crate::agent_sign_in::start_antigravity_from_settings(
@@ -322,7 +354,10 @@ pub(crate) fn switch_account(
         // agy signed in some other way since the entry last read it: the entry reads its usage
         // again, so it stops saying it needs a sign-in. The computer shows it signed in; the phone
         // is told the account changes with Switch Google account there.
+        let mut generation = login_generation();
+        *generation = generation.wrapping_add(1);
         super::forget_reading(id);
+        drop(generation);
         if on_phone {
             return Err(DomainStateError::bad_request(
                 crate::agent_sign_in::ALREADY_SIGNED_IN,
@@ -658,7 +693,7 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
     let _ = std::fs::remove_file(&folder.status);
     #[cfg(target_os = "linux")]
     if matches!(result, Err(Failure::FileLogin)) {
-        return file_login_usage(&program, home).ok_or(Failure::FileLogin);
+        return file_login_usage(&program, home).unwrap_or(Err(Failure::FileLogin));
     }
     result
 }
@@ -668,7 +703,7 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
 // command a disposable home and a private snapshot, never a writable link.
 // agy can replace the snapshot on refresh. Never sync those changes back.
 #[cfg(target_os = "linux")]
-fn file_login_usage(program: &str, home: &Path) -> Option<Value> {
+fn file_login_usage(program: &str, home: &Path) -> Option<Result<Value, Failure>> {
     use std::fs::{File, OpenOptions};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -724,10 +759,7 @@ fn file_login_usage(program: &str, home: &Path) -> Option<Value> {
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .env_remove("XDG_RUNTIME_DIR")
         .env("TMPDIR", root.path());
-    let output = crate::managed_tools::run::output_within(command, USAGE_COMMAND_TIMEOUT).ok()?;
-    if !output.status.success() {
-        return None;
-    }
+    let output = crate::managed_tools::run::output_within(command, USAGE_COMMAND_TIMEOUT);
     // Discard a result across logout, account replacement or an in-place refresh.
     let after = open_login(home)?.metadata().ok()?;
     if (
@@ -739,9 +771,16 @@ fn file_login_usage(program: &str, home: &Path) -> Option<Value> {
     {
         return None;
     }
-    let mut status = usage_command_status(&output.stdout)?;
+    let mut status = match output
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| usage_command_status(&out.stdout))
+    {
+        Some(status) => status,
+        None => return Some(Err(Failure::Unavailable(NO_USAGE.into()))),
+    };
     status["ghostexFileLogin"] = Value::Bool(true);
-    Some(status)
+    Some(Ok(status))
 }
 
 /// What agy printed when it stopped: its first line that reads like an error, or else its first
@@ -1465,6 +1504,7 @@ file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
 test ! -L "$file"
 test "$(stat -c %a "$file")" = 600
 account=$(cat "$file")
+if [ "$account" = unavailable ]; then exit 1; fi
 echo rewritten > "$file"
 echo "$HOME" > "$0.last"
 printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0.75}]}],"email":"%s"}}}\n' "$account"
@@ -1488,6 +1528,25 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
         let last = std::fs::read_to_string(home.join("agy.last")).unwrap();
         assert!(!Path::new(last.trim()).exists());
     }
+    let old = UsageAccount {
+        id: "removed".into(),
+        provider: UsageProvider::Antigravity,
+        identity: IDENTITY.into(),
+        name: "old@example.invalid".into(),
+        email: "old@example.invalid".into(),
+        user_disabled: false,
+        show_in_titlebar: false,
+        credential: Credential::default(),
+    };
+    let stale = login_generation().wrapping_sub(1);
+    finish_refresh(&paths, &old, stale, Ok(json!({"ghostexFileLogin":true})));
+    assert!(super::reading(&old.id).is_none());
+    assert!(matches!(
+        apply_status(&paths, &old, json!({"ghostexFileLogin":true})),
+        Err(Failure::Unavailable(_))
+    ));
+    write_private(&login, b"unavailable").unwrap();
+    assert!(matches!(read(), Err(Failure::Unavailable(_))));
     std::fs::hard_link(&login, home.join("other")).unwrap();
     assert!(matches!(read(), Err(Failure::FileLogin)));
     std::fs::remove_file(login).unwrap();
