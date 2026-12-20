@@ -145,7 +145,7 @@ impl AgentsTab {
                     DropdownOption::plain(
                         agent.agent_id.clone(),
                         if agent.agent_id == default_agent {
-                            format!("Same as Default agent ({name})")
+                            format!("Default ({name})")
                         } else {
                             name
                         },

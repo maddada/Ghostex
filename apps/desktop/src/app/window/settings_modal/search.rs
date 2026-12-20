@@ -591,10 +591,14 @@ pub(crate) fn pages_with_row_named(
         return Vec::new();
     }
     let catalog = settings_catalog();
-    let general = catalog
-        .general_sections
-        .iter()
-        .filter_map(|section| Some((general_page_of_section(&section.id)?, section)));
+    let general = catalog.general_sections.iter().filter_map(|section| {
+        // The Interface pages are one section each, named after their page (Themes' is `theming`).
+        let page = match section.id.as_str() {
+            "theming" => Some(SettingsTabId::Theme),
+            id => general_page_of_section(id).or_else(|| SettingsTabId::from_id(id)),
+        }?;
+        Some((page, section))
+    });
     let others = catalog.extra_tabs.iter().flat_map(|tab| {
         let page = SettingsTabId::from_id(&tab.id);
         tab.sections
