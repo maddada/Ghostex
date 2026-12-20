@@ -32,7 +32,7 @@ pub(crate) const REMOTE_SCREEN_APPROVE_ENDPOINT: &str = "/api/remoteScreenApprov
 pub(crate) const REMOTE_SCREEN_REVOKE_ENDPOINT: &str = "/api/remoteScreenRevoke";
 pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
-/// Shows macOS's prompts for GhostexScreen's permissions on this Mac (its own Settings asks).
+/// Opens or checks the floating permission guide on this Mac (its own Settings asks).
 pub(crate) const REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT: &str = "/api/remoteScreenAskPermissions";
 pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
 pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
@@ -97,8 +97,15 @@ fn may_answer_screen_request(caller: &Principal) -> bool {
 
 /// `remoteScreenStateChanged`: the whole status, with the frame header every client checks.
 pub(super) fn broadcast_state_changed(state: &AppState) {
+    broadcast_screen(state, false);
+}
+
+pub(super) fn broadcast_screen(state: &AppState, guide: bool) {
     let enabled = gate::remote_screen_enabled(&state.paths);
     let mut payload = status_json(state, enabled);
+    if guide {
+        payload["openPermissionGuide"] = Value::Bool(true);
+    }
     super::watch::LAST_RUNNING.store(
         payload.get("running").and_then(Value::as_bool) == Some(true),
         std::sync::atomic::Ordering::Relaxed,
@@ -123,6 +130,14 @@ async fn ensure_helper_for_agent(
 ) -> Result<helper::HelperTarget, (StatusCode, &'static str, String)> {
     if let Some(target) = helper::active_target() {
         return Ok(target);
+    }
+    if cfg!(target_os = "macos") && helper::current().is_some() {
+        // A display-list request from the phone must not replace its waiting ticket.
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            diagnose::NEEDS_SCREEN_RECORDING,
+            "Waiting for screen access on the Mac.".into(),
+        ));
     }
     let options = helper::StartOptions {
         view_only: false,
@@ -260,8 +275,25 @@ pub(crate) async fn handle_remote_screen_http(
                     "Only this computer can ask for its own permissions.".to_string(),
                 );
             }
-            let _ = tokio::task::spawn_blocking(permissions::ask).await;
-            broadcast_state_changed(state);
+            if params.get("probeGuide").and_then(Value::as_bool) == Some(true) {
+                let previous = permissions::cached();
+                let result = tokio::task::spawn_blocking(permissions::guide_probe)
+                    .await
+                    .unwrap_or_default();
+                if previous != permissions::cached() {
+                    broadcast_state_changed(state);
+                }
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                );
+            }
+            let now = tokio::task::spawn_blocking(permissions::check_now)
+                .await
+                .ok()
+                .flatten();
+            broadcast_screen(state, now.is_some_and(|p| !p.all_on()));
             status_json(state, enabled)
         }
         REMOTE_SCREEN_STOP_ENDPOINT => {
@@ -677,14 +709,21 @@ pub(crate) async fn handle_remote_screen_http(
                 viewer_name,
             };
             let viewer = options.viewer_name.clone();
-            let (status, problem) = match helper::start(&state.paths, options).await {
+            // Probe only after the existing viewer approval gate. Keep the approved ticket
+            // through setup, even when macOS cannot start capture yet.
+            let grants = if cfg!(target_os = "macos") {
+                tokio::task::spawn_blocking(permissions::check_now)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let (status, problem) = match helper::start_viewer(&state.paths, options, grants).await
+            {
                 Ok(info) => {
                     diagnose::record(&state.paths, viewer.as_deref(), &info.problems);
-                    // The screen showed, so a check that still says Screen Recording is off is old.
-                    if permissions::cached().is_some_and(|now| !now.screen_recording) {
-                        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
-                    }
-                    broadcast_state_changed(state);
+                    broadcast_screen(state, grants.is_some_and(|p| !p.all_on()));
                     return routed_json(
                         Some(endpoint_path),
                         StatusCode::OK,
@@ -758,7 +797,7 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         }),
         "platform": gate::platform_label(),
         // macOS only: whether GhostexScreen may record the screen and use Accessibility.
-        "permissions": permissions::cached().map(permissions::Permissions::json),
+        "permissions": permissions::cached(),
         "portalTokenSaved": gate::portal_token_saved(&state.paths),
         "askOnce": gate::remote_screen_ask_once(&state.paths),
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),
