@@ -58,8 +58,7 @@ impl GhostexGpuiApp {
             return;
         }
         #[cfg(not(ghostex_web))]
-        if crate::app::gx_store::linked::server(&key.remote_machine_id).is_some() {
-            self.connect_for_full_access(cx);
+        if self.offer_link_access(&key.remote_machine_id, cx) {
             return;
         }
         let scoped_project_id =

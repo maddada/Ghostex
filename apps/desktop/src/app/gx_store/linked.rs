@@ -38,6 +38,7 @@ pub(super) struct Link {
     pub allowed: bool,
     registered: bool,
     revision: Option<i64>,
+    last_snapshot: Option<std::time::Instant>,
 }
 
 fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
@@ -65,6 +66,7 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
                     allowed: v["agentAccess"] == true && v["waitingForApproval"].is_null(),
                     registered: true,
                     revision: None,
+                    last_snapshot: None,
                 },
             ))
         })
@@ -112,6 +114,12 @@ fn discovered(
         saved.unwrap_or(&Value::Null),
     );
     for (id, old) in previous {
+        if server(id)
+            .and_then(gpui_remote_machine_for_server_id)
+            .is_some()
+        {
+            continue;
+        }
         if answer.is_none() || (!old.registered && saved.is_none()) {
             rows.entry(id.clone()).or_insert_with(|| Link {
                 registered: false,
@@ -123,6 +131,26 @@ fn discovered(
 }
 
 impl GhostexGpuiApp {
+    // A tab can outlive its link when a saved machine takes over. A draft
+    // and the user's choice of chat or terminal belong to that exact tab.
+    // Never move draft text or bypass a mode switch on the saved machine.
+    pub(crate) fn offer_link_access(&mut self, id: &str, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(sid) = server(id) else {
+            return false;
+        };
+        if gpui_remote_machine_for_server_id(sid).is_some() {
+            self.dispatch_gpui_app_modal_toast(
+                "info",
+                "Computer already connected",
+                "Open the saved computer in the sidebar for full access. Your draft stays here.",
+                cx,
+            );
+        } else {
+            self.connect_for_full_access(cx);
+        }
+        true
+    }
+
     pub(crate) fn connect_for_full_access(&mut self, cx: &mut gpui::Context<Self>) {
         self.open_app_modal_from_bridge(
             json!({"type":"open","modal":"remoteSetup","device":"computer"}),
@@ -171,6 +199,7 @@ impl GhostexGpuiApp {
             if let Some(row) = next.get_mut(id) {
                 if old.allowed && row.allowed {
                     row.revision = old.revision;
+                    row.last_snapshot = old.last_snapshot;
                 }
                 if row.allowed {
                     if !row.registered && old.registered {
@@ -240,7 +269,25 @@ impl GhostexGpuiApp {
         }
     }
 
-    pub(crate) fn apply_link(
+    pub(crate) fn link_check_failed(
+        &mut self,
+        id: &str,
+        started: std::time::Instant,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self
+            .gx_store
+            .remote
+            .links
+            .get(id)
+            .and_then(|row| row.last_snapshot)
+            .is_none_or(|at| at < started)
+        {
+            self.apply_link(id, None, cx);
+        }
+    }
+
+    fn apply_link(
         &mut self,
         id: &str,
         snapshot: Option<PresentationSnapshot>,
@@ -264,6 +311,7 @@ impl GhostexGpuiApp {
         let machine = MachineId::Remote(id.into());
         let mut events = Vec::new();
         if let Some(snapshot) = snapshot {
+            row.last_snapshot = Some(std::time::Instant::now());
             if !transition && row.revision == Some(snapshot.revision) {
                 return;
             }

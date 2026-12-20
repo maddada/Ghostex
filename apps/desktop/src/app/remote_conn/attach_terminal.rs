@@ -64,19 +64,39 @@ impl GhostexGpuiApp {
                 .and_then(crate::app::session_chat_surfaces::session_chat_agent_for_icon)
                 .is_some();
             let wake = supported && !keep && row.is_some_and(|r| r["lifecycleState"] == "sleeping");
-            let failed = wake
-                && crate::app::gx_store::gx_rpc(
+            let wake_error = if wake {
+                if !this
+                    .update(cx, |app, _| app.remote_attach_request_is_focused(&key))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                match crate::app::gx_store::gx_rpc(
                     Some(target),
                     "/api/wakeSession",
                     serde_json::json!({"projectId":key.project_id,"sessionId":key.session_id}),
                 )
                 .await
-                .is_err();
+                {
+                    Ok(reply) => reply["attach"]
+                        .as_object()
+                        .ok_or_else(|| "Could not wake the chat.".to_owned())
+                        .and_then(gpui_validate_local_workspace_attach_not_restore_blocked)
+                        .err(),
+                    Err(error) => Some(error.message),
+                }
+            } else {
+                None
+            };
             let _ = this.update(cx, |app, cx| {
                 if !app.remote_attach_request_is_focused(&key) {
                     return;
                 }
-                let Some(metadata) = metadata.filter(|_| !failed) else {
+                if let Some(reason) = wake_error {
+                    app.dispatch_gpui_app_modal_toast("warning", "Chat unavailable", &reason, cx);
+                    return;
+                }
+                let Some(metadata) = metadata else {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Chat unavailable",
@@ -86,7 +106,7 @@ impl GhostexGpuiApp {
                     return;
                 };
                 if !supported {
-                    app.connect_for_full_access(cx);
+                    app.offer_link_access(&key.remote_machine_id, cx);
                     return;
                 }
                 if wake

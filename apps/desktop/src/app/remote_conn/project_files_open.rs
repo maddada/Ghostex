@@ -23,13 +23,9 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if project
-            .machine
-            .remote_id()
-            .and_then(crate::app::gx_store::linked::server)
-            .is_some()
+        if let Some(id) = project.machine.remote_id()
+            && self.offer_link_access(id, cx)
         {
-            self.connect_for_full_access(cx);
             return;
         }
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Manage) {

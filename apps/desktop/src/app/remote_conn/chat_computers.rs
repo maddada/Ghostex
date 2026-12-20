@@ -145,6 +145,7 @@ impl GhostexGpuiApp {
         machine_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        let started = std::time::Instant::now();
         let target = self.gpui_remote_gxserver_request_target(&machine_id);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -181,7 +182,7 @@ impl GhostexGpuiApp {
                     }
                 }
                 if !answered && crate::app::gx_store::linked::server(&machine_id).is_some() {
-                    this.apply_link(&machine_id, None, cx);
+                    this.link_check_failed(&machine_id, started, cx);
                 }
                 this.publish_session_chat_computers();
                 cx.notify();
