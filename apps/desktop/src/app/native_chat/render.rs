@@ -9,15 +9,15 @@ use gpui::{
 };
 use serde_json::json;
 
-/// Paint-time clip wrapper for `TranscriptHost` under translucent window glass without artwork:
-/// `request_layout` and `prepaint` pass through with invariant bounds and content mask so the
-/// cached `TranscriptHost` replays without relayout across the 240ms composer collapse/expand
-/// animation, while `paint` clips the transcript at the composer band's current top edge using
-/// GPUI's fragment rounded-clip path (zero intermediate render targets).
+/// CDXC:SessionChat 2026-12-21 WHY: The list reserves the expanded composer's extra
+/// height as end padding. While reading earlier lines, that padding scrolls away
+/// (#1919). Mask the same strip for hit testing and paint, including cached rows.
+/// During motion the mask stays fixed and the glass clip follows the moving edge.
 struct TranscriptGlassClip {
     child: gpui::AnyElement,
     composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     active: bool,
+    settled_inset: gpui::Pixels,
 }
 
 impl gpui::IntoElement for TranscriptGlassClip {
@@ -29,7 +29,7 @@ impl gpui::IntoElement for TranscriptGlassClip {
 
 impl gpui::Element for TranscriptGlassClip {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<gpui::ContentMask<gpui::Pixels>>;
 
     fn id(&self) -> Option<gpui::ElementId> {
         None
@@ -53,12 +53,18 @@ impl gpui::Element for TranscriptGlassClip {
         &mut self,
         _id: Option<&gpui::GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
-        _bounds: gpui::Bounds<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Self::PrepaintState {
-        self.child.prepaint(window, cx);
+        let mask = (self.settled_inset > px(0.)).then(|| {
+            let mut visible = bounds;
+            visible.size.height = (bounds.size.height - self.settled_inset).max(px(0.));
+            gpui::ContentMask { bounds: visible }
+        });
+        window.with_content_mask(mask, |window| self.child.prepaint(window, cx));
+        mask
     }
 
     fn paint(
@@ -67,7 +73,18 @@ impl gpui::Element for TranscriptGlassClip {
         _inspector_id: Option<&gpui::InspectorElementId>,
         bounds: gpui::Bounds<gpui::Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        mask: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        window.with_content_mask(*mask, |window| self.paint_transcript(bounds, window, cx));
+    }
+}
+
+impl TranscriptGlassClip {
+    fn paint_transcript(
+        &mut self,
+        bounds: gpui::Bounds<gpui::Pixels>,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
@@ -108,6 +125,40 @@ impl gpui::Element for TranscriptGlassClip {
             self.child.paint(window, cx);
         });
     }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+#[gpui::test]
+fn transcript_mask_stops_at_the_expanded_composer(cx: &mut gpui::TestAppContext) {
+    use gpui::{Bounds, canvas, point, size};
+
+    let cx = cx.add_empty_window();
+    // The collapsed composer reserves 66px. The expanded stack starts 93px higher.
+    let viewport = size(px(874.), px(782.));
+    let composer = Bounds::new(point(px(0.), px(689.)), size(px(874.), px(159.)));
+    cx.draw(point(px(0.), px(0.)), viewport, |_, _| {
+        TranscriptGlassClip {
+            child: gpui::div()
+                .size_full()
+                .overflow_hidden()
+                .child(
+                    canvas(
+                        |_, window, _| window.content_mask().bounds.bottom(),
+                        |bounds, prepaint_bottom, window, _| {
+                            assert_eq!(bounds.bottom(), px(837.), "keep the entire row");
+                            assert_eq!(prepaint_bottom, px(689.), "hit testing");
+                            assert_eq!(window.content_mask().bounds.bottom(), px(689.), "painting");
+                        },
+                    )
+                    .w_full()
+                    .h(px(837.)),
+                )
+                .into_any_element(),
+            composer_outer_bounds: std::rc::Rc::new(std::cell::Cell::new(composer)),
+            active: false,
+            settled_inset: px(93.),
+        }
+    });
 }
 
 impl NativeChatView {
@@ -361,8 +412,8 @@ impl Render for NativeChatView {
         // Overlay `ComposerHost` over full-height `TranscriptHost` in all window modes (opaque,
         // art-themed, and translucent window glass without artwork via paint-time clipping in
         // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
-        // padding invariant across the 240ms collapse/expand animation so `TranscriptHost` replays
-        // from cache with zero row relayouts.
+        // padding stable during motion. The mask changes only at the expanded endpoint,
+        // so intermediate frames can replay cached rows.
         let can_overlay = !covered
             && !maximized
             && rows > 0
@@ -465,6 +516,13 @@ impl Render for NativeChatView {
                     child: transcript_box.into_any_element(),
                     composer_outer_bounds: self.composer_outer_bounds.clone(),
                     active: clip_glass_transcript,
+                    settled_inset: if self.composer_animation.is_animating()
+                        || self.composer_animation.shown_collapsed()
+                    {
+                        px(0.)
+                    } else {
+                        px(self.transcript_bottom_pad())
+                    },
                 };
                 let stage = div()
                     .id("chat-transcript")
