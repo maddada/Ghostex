@@ -1,6 +1,6 @@
 //! Antigravity: the usage of the Antigravity CLI (`agy`) signed in on this computer, read from what
-//! agy hands its own status line command. Ghostex never signs in to Google for it, never holds or
-//! reads a token and never calls a Google service: a plain interactive agy asks with its own
+//! agy hands its own status line command. Ghostex never signs in to Google for it, never calls a Google service and
+//! never saves a token in its accounts. Linux file logins use a temporary copy for one usage command. A plain interactive agy asks with its own
 //! sign-in, as itself, and Ghostex only keeps the numbers it prints to its status line.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
@@ -205,7 +205,8 @@ pub(crate) fn read(
     // The entry names whoever agy is signed in as now (Switch account signs in someone else),
     // unless the user gave it a custom name.
     let email = status_email(&status);
-    let effective_email = if email.is_empty() {
+    let file_login = status.get("ghostexFileLogin").is_some();
+    let effective_email = if email.is_empty() && !file_login {
         account.email.as_str()
     } else {
         email.as_str()
@@ -215,10 +216,10 @@ pub(crate) fn read(
     } else {
         account.name.clone()
     };
-    if (!email.is_empty() && email != account.email) || next_name != account.name {
+    if ((file_login || !email.is_empty()) && email != account.email) || next_name != account.name {
         let _ = super::store::update(paths, &account.id, |saved| {
             let follow = is_auto_name(&saved.name, &saved.email);
-            if !email.is_empty() {
+            if file_login || !email.is_empty() {
                 saved.email = email.clone();
             }
             if follow {
@@ -229,7 +230,7 @@ pub(crate) fn read(
     let mut reading = map(&status);
     let saved = saved_plan(&account.credential);
     let mut renewed = None;
-    if status.get(FROM_USAGE_COMMAND).is_some() && reading.plan.is_none() {
+    if !file_login && status.get(FROM_USAGE_COMMAND).is_some() && reading.plan.is_none() {
         reading.plan = saved;
     } else if reading.plan != saved {
         let mut credential = account.credential.clone();
@@ -395,29 +396,14 @@ fn kept_variables() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
         .collect()
 }
 
-/// `agy --version` for the usage read: the read's environment (`kept_variables`) with the real home.
-fn usage_agy_version(program: &str, home: &Path) -> Option<String> {
+/// Keep even the version probe in the isolated home.
+fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Option<String> {
     let mut command = crate::platform::process::background_command(program);
-    command.arg("--version").current_dir(home).env_clear();
-    command.envs(kept_variables());
-    command.env("HOME", home);
-    #[cfg(not(windows))]
-    command.env(
-        "PATH",
-        crate::agent_hooks::probing::normalize_gxserver_process_path(
-            std::env::var("PATH").ok().as_deref(),
-            home,
-        ),
-    );
-    // agy finds its home through `USERPROFILE` on Windows, and a `.cmd` it is started through
-    // needs a Windows `PATH`.
-    #[cfg(windows)]
     command
-        .env("USERPROFILE", home)
-        .env("PATH", windows_path(None))
-        .env("NoDefaultCurrentDirectoryInExePath", "1");
-    let (key, value) = crate::agent_hooks::probing::AGY_BACKGROUND_AUTO_UPDATE_OFF;
-    command.env(key, value);
+        .arg("--version")
+        .current_dir(&folder.work)
+        .env_clear()
+        .envs(folder.environment(home));
     crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
 }
 
@@ -431,14 +417,14 @@ fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Fail
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
-    let version = usage_agy_version(&program, &home);
+    let folder =
+        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
+    let version = usage_agy_version(&program, &folder, &home);
     if let Some(message) =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), OLDEST_AGY)
     {
         return Err(Failure::Unavailable(message));
     }
-    let folder =
-        Folder::prepare(paths, &home).ok_or_else(|| Failure::Unavailable(NO_FOLDER.into()))?;
     let has_usage_command =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), USAGE_COMMAND_AGY)
             .is_none();
@@ -453,16 +439,21 @@ fn read_status(paths: &GxserverPaths, need_identity: bool) -> Result<Value, Fail
     status_line_read(program, &folder, &home)
 }
 
-/// `agy usage --json` in the read's own home and environment (`Folder::environment`), at most
-/// `USAGE_COMMAND_TIMEOUT`: the quota as `usage_command_status` shapes it, or why there is none.
-fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, String> {
-    use crate::managed_tools::run::{output_within, Unfinished};
+fn usage_process(program: &str, folder: &Folder, home: &Path) -> std::process::Command {
     let mut command = crate::platform::process::background_command(program);
     command
         .args(["usage", "--json"])
         .current_dir(&folder.work)
         .env_clear()
         .envs(folder.environment(home));
+    command
+}
+
+/// `agy usage --json` in the read's own home and environment (`Folder::environment`), at most
+/// `USAGE_COMMAND_TIMEOUT`: the quota as `usage_command_status` shapes it, or why there is none.
+fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, String> {
+    use crate::managed_tools::run::{output_within, Unfinished};
+    let command = usage_process(program, folder, home);
     let finished =
         output_within(command, USAGE_COMMAND_TIMEOUT).map_err(|unfinished| match unfinished {
             Unfinished::Start => "it did not start".to_string(),
@@ -614,7 +605,7 @@ fn file_login_explains_missing_usage_without_reconnect() {
 /// The hidden interactive agy's read: what it handed its status line once it knew its quota.
 fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Value, Failure> {
     let _ = std::fs::remove_file(&folder.status);
-    let mut command = CommandBuilder::new(program);
+    let mut command = CommandBuilder::new(&program);
     command.arg("--settings");
     command.arg(&folder.settings);
     command.cwd(&folder.work);
@@ -665,7 +656,92 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
     agy.press(b"\x03", 500);
     drop(agy);
     let _ = std::fs::remove_file(&folder.status);
+    #[cfg(target_os = "linux")]
+    if matches!(result, Err(Failure::FileLogin)) {
+        return file_login_usage(&program, home).ok_or(Failure::FileLogin);
+    }
     result
+}
+
+// CDXC:AgentProviders 2026-12-21 WHY: agy 1.6.1 can launch MCP even for usage.
+// Only retry after the keyring read asks for sign-in. Give the noninteractive
+// command a disposable home and a private snapshot, never a writable link.
+// agy can replace the snapshot on refresh. Never sync those changes back.
+#[cfg(target_os = "linux")]
+fn file_login_usage(program: &str, home: &Path) -> Option<Value> {
+    use std::fs::{File, OpenOptions};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    const LOGIN: &str = "antigravity-oauth-token";
+    // Pin each directory while opening the next so a concurrent rename can't
+    // redirect the read through a symlink. Reject pipes and shared files.
+    fn open_login(home: &Path) -> Option<File> {
+        let mut dir = File::open(home).ok()?;
+        for part in [".gemini", "antigravity-cli"] {
+            dir = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+                .open(format!("/proc/self/fd/{}/{part}", dir.as_raw_fd()))
+                .ok()?;
+        }
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(format!("/proc/self/fd/{}/{LOGIN}", dir.as_raw_fd()))
+            .ok()
+    }
+    let source = open_login(home)?;
+    let before = source.metadata().ok()?;
+    if !before.is_file()
+        || before.nlink() != 1
+        || !(1..=65536).contains(&before.len())
+        || before.uid() != std::fs::metadata(home).ok()?.uid()
+    {
+        return None;
+    }
+    let root = tempfile::Builder::new()
+        .prefix("gx-agy-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in("/dev/shm")
+        .ok()?;
+    let mut paths = crate::paths::get_gxserver_paths(Some(root.path().to_owned()));
+    paths.app_cache_dir = root.path().to_owned();
+    let folder = Folder::prepare(&paths, home)?;
+    let cli = private_dir_below(&folder.home, &[".gemini", "antigravity-cli"])?;
+    let mut copy = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(cli.join(LOGIN))
+        .ok()?;
+    if std::io::copy(&mut source.take(before.len()), &mut copy).ok()? != before.len() {
+        return None;
+    }
+    drop(copy);
+    let mut command = usage_process(program, &folder, home);
+    command
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", root.path());
+    let output = crate::managed_tools::run::output_within(command, USAGE_COMMAND_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // Discard a result across logout, account replacement or an in-place refresh.
+    let after = open_login(home)?.metadata().ok()?;
+    if (
+        before.dev(),
+        before.ino(),
+        before.ctime(),
+        before.ctime_nsec(),
+    ) != (after.dev(), after.ino(), after.ctime(), after.ctime_nsec())
+    {
+        return None;
+    }
+    let mut status = usage_command_status(&output.stdout)?;
+    status["ghostexFileLogin"] = Value::Bool(true);
+    Some(status)
 }
 
 /// What agy printed when it stopped: its first line that reads like an error, or else its first
@@ -840,6 +916,16 @@ impl Folder {
         let old_link = home.join(".gemini").join("antigravity-cli");
         if std::fs::symlink_metadata(&old_link).is_ok_and(|meta| meta.file_type().is_symlink()) {
             let _ = std::fs::remove_file(&old_link).or_else(|_| std::fs::remove_dir(&old_link));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Never let a stale login or link in the reusable home shadow the keyring.
+            let cli = real_dir_below(&home, &[".gemini", "antigravity-cli"]).ok()?;
+            if let Err(error) = std::fs::remove_file(cli.join("antigravity-oauth-token")) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return None;
+                }
+            }
         }
         make_repository_root(&work).ok()?;
         copy_saved_scope(real_home, &home);
@@ -1356,4 +1442,54 @@ fn family_name(family: &str) -> String {
             }
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn file_login_reads_only_the_current_disposable_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let paths = crate::paths::get_gxserver_paths(Some(home.to_owned()));
+    let cli = home.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli).unwrap();
+    let login = cli.join("antigravity-oauth-token");
+    let program = home.join("agy");
+    std::fs::write(&program, r#"#!/bin/sh
+set -eu
+if [ "$1" = "--settings" ]; then echo 'Not signed in'; exit 1; fi
+test "$*" = "usage --json"
+test "$(cat "$HOME/.gemini/config/mcp_config.json")" = '{"mcpServers":{}}'
+test ! -e "$HOME/.gemini/antigravity-cli/settings.json"
+file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+test ! -L "$file"
+test "$(stat -c %a "$file")" = 600
+account=$(cat "$file")
+echo rewritten > "$file"
+echo "$HOME" > "$0.last"
+printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0.75}]}],"email":"%s"}}}\n' "$account"
+"#).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(cli.join("settings.json"), "private").unwrap();
+    let folder = Folder::prepare(&paths, home).unwrap();
+    let cached = folder
+        .home
+        .join(".gemini/antigravity-cli/antigravity-oauth-token");
+    std::os::unix::fs::symlink(&login, &cached).unwrap();
+    let folder = Folder::prepare(&paths, home).unwrap();
+    assert!(cached.symlink_metadata().is_err());
+    let read = || status_line_read(program.to_string_lossy().into_owned(), &folder, home);
+    for account in ["first@example.invalid", "second@example.invalid"] {
+        write_private(&login, account.as_bytes()).unwrap();
+        let status = read().unwrap();
+        assert_eq!(status_email(&status), account);
+        assert_eq!(status["quota"]["gemini-5h"]["remaining_fraction"], 0.75);
+        assert_eq!(std::fs::read_to_string(&login).unwrap(), account);
+        let last = std::fs::read_to_string(home.join("agy.last")).unwrap();
+        assert!(!Path::new(last.trim()).exists());
+    }
+    std::fs::hard_link(&login, home.join("other")).unwrap();
+    assert!(matches!(read(), Err(Failure::FileLogin)));
+    std::fs::remove_file(login).unwrap();
+    assert!(matches!(read(), Err(Failure::NeedsSignIn(_))));
 }
