@@ -97,6 +97,7 @@ pub(crate) async fn handle_events(
     let cut_outputs = query_value(&uri, "toolOutputs").as_deref() == Some("cut");
     // Project icons by ref on the sessions list for a phone that asked (sessions/icon_refs.rs).
     let icon_refs = query_value(&uri, "iconRefs").as_deref() == Some("1");
+    let recent_preview = query_value(&uri, "recentPreview").as_deref() == Some("1");
     // The sign-in page's address and its sign-in id go to sockets on the main token or the owner's
     // session from outside a Ghostex pane, and to the owner's paired phones (a device token that
     // names its phone), Q216 in gx-chat-core questions/sign_in.rs. That includes the owner's other
@@ -127,6 +128,7 @@ pub(crate) async fn handle_events(
                 catalog_revision,
                 cut_outputs,
                 icon_refs,
+                recent_preview,
                 sign_in_link,
             },
             authentication.flatten(),
@@ -144,6 +146,7 @@ pub(crate) struct SocketOptions {
     pub(crate) catalog_revision: Option<String>,
     pub(crate) cut_outputs: bool,
     pub(crate) icon_refs: bool,
+    pub(crate) recent_preview: bool,
     pub(crate) sign_in_link: bool,
 }
 
@@ -260,6 +263,7 @@ pub(crate) async fn handle_event_socket_scoped(
         catalog_revision,
         cut_outputs,
         icon_refs,
+        recent_preview,
         sign_in_link,
     } = options;
     let (mut socket_sender, mut socket_receiver) = socket.split();
@@ -447,6 +451,7 @@ pub(crate) async fn handle_event_socket_scoped(
             state.clone(),
             outbound_tx.clone(),
             icon_refs,
+            recent_preview,
         )
     });
     use super::phone_link_log::PhoneLinkEnd;
