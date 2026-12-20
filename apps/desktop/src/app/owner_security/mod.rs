@@ -216,6 +216,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
+        | "/api/approvedComputerPair"
         | "/api/signManagerEnroll"
         // Having that computer connect to another (CDXC:RemotePairing 2026-12-17 in
         // server/src/remote_access/connect_back.rs).
@@ -290,8 +291,9 @@ fn door_token_for(
     }
     // Showing a pairing code is the user's own window (Connect a device, Settings > Devices), and
     // having a computer connect to another is the user's own click (Link these computers).
-    let own_click =
-        path == "/api/remotePairingCode" || path == crate::app::link_computers::OWNER_CONNECT_BACK;
+    let own_click = path == "/api/approvedComputerPair"
+        || path == "/api/remotePairingCode"
+        || path == crate::app::link_computers::OWNER_CONNECT_BACK;
     if own_click {
         ask_again_after_lapse(transport);
     }

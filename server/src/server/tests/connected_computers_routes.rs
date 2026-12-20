@@ -1048,3 +1048,66 @@ fn a_peers_user_send_needs_the_relays_header() {
     super::route_http::drop_unrelayed_user_send(&peer, &headers, &mut with);
     assert_eq!(with["params"]["userSend"], true);
 }
+
+// Run in a separate process per participant, each using test_app_state_for's
+// own temporary profile. No real device keys or desktop approvals are used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "three private test servers on a Tailnet"]
+async fn private_pair_participant() {
+    use crate::connected_computers::pairs;
+    use std::io::{BufRead, Write};
+    let server = std::env::var("GX_PAIR_TEST_ID").unwrap();
+    let (_dir, state) = temp_state(&server);
+    crate::server::peer_http::start_peer_listener(state.clone()).await;
+    let owner = state
+        .security
+        .session_tokens
+        .mint_door("test-owner", u64::MAX, 0);
+    let (status, _) = post(
+        &state,
+        pairs::ENDPOINT,
+        &state.auth_token,
+        json!({"version":1,"action":"prepare","expected":server}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut lines = std::io::stdin().lock().lines();
+    println!("PRIVATE READY");
+    std::io::stdout().flush().unwrap();
+    while let Some(Ok(line)) = lines.next() {
+        let mut params: Value = serde_json::from_str(&line).unwrap();
+        params["version"] = json!(1);
+        params["expected"] = json!(server);
+        let result = match params["action"].as_str().unwrap() {
+            "exit" => break,
+            "mixed" => {
+                // Existing desktop registrations, including a queued send's lookup by
+                // machine id, must never bypass an explicit off switch on the pair.
+                let id = params["target"].as_str().unwrap();
+                register(&state,json!({"serverId":id,"machineId":"private-test","name":"Existing","baseUrl":"http://127.0.0.1:1","token":"test-only","agentAccess":true})).await;
+                let denied = pairs::legacy_blocked(id);
+                crate::connected_computers::unregister(id);
+                json!({"denied":denied})
+            }
+            "probe" => {
+                pairs::block_test_direct(params["blocked"] == true);
+                let id = params["target"].as_str().unwrap();
+                let (status, body) = post(
+                    &state,
+                    &format!("/api/computers/{id}/relay/api/listSessions"),
+                    &state.auth_token,
+                    json!({"includeStopped":false,"slim":true}),
+                )
+                .await;
+                json!({"status":status.as_u16(),"ok":body["ok"],"error":body["error"],"message":body["message"]})
+            }
+            _ => {
+                let (status, response) = post(&state, pairs::ENDPOINT, &owner, params).await;
+                assert_eq!(status, StatusCode::OK, "Owner could not manage the pair");
+                response["result"].clone()
+            }
+        };
+        println!("PRIVATE {result}");
+        std::io::stdout().flush().unwrap();
+    }
+}

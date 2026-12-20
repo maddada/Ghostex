@@ -83,6 +83,34 @@ pub(crate) enum OffBy {
 }
 
 impl ConnectedComputer {
+    pub(super) fn pair(server: &str, name: &str, enabled: bool) -> Self {
+        Self {
+            server_id: server.into(),
+            name: name.into(),
+            base_url: String::new(),
+            token: String::new(),
+            direction: Direction::Outbound,
+            agent_access: enabled,
+            off_by: (!enabled).then_some(OffBy::ThisComputer),
+            machine_id: None,
+            waiting: None,
+            platform: None,
+            expires_at: Instant::now(),
+        }
+    }
+
+    // Apply the same veto to callers outside the HTTP relay (held sends,
+    // coordinator lookups and diagnostics). Do not hand out a usable token.
+    fn effective(mut self) -> Self {
+        if super::pairs::off(&self.server_id) {
+            self.agent_access = false;
+            self.off_by = Some(OffBy::ThisComputer);
+            self.base_url.clear();
+            self.token.clear();
+        }
+        self
+    }
+
     pub(crate) fn token(&self) -> &str {
         &self.token
     }
@@ -313,9 +341,17 @@ fn loopback_base_url(value: &str) -> Option<String> {
 /// CDXC:RemoteMachines 2026-11-03 WHY:
 /// When two computers each connect to the other, both desktop apps renew both gxservers every minute, so one side's "on" used to overwrite the other side's "off" until the next renewal flipped it back. A switch this computer's own app turned off is a local deny: another computer's registration cannot turn access back on, and `issue_grant` mints nothing for it, until this computer's app turns it on again.
 pub(crate) fn register(registration: Registration) -> bool {
+    if registration.owner && registration.direction == Direction::Outbound {
+        if let Some(machine) = &registration.machine_id {
+            super::pairs::remember_saved_hub(&registration.server_id, machine);
+        }
+    }
     let mut registry = registry();
     let now = Instant::now();
     prune(&mut registry, now);
+    if !registration.agent_access && registration.waiting.is_none() {
+        super::pairs::disable(&registration.server_id);
+    }
     let denied_here = !registration.owner && registry.denied.contains_key(&registration.server_id);
     let agent_access = registration.agent_access && !denied_here;
     let waiting = registration.waiting.filter(|_| !denied_here);
@@ -500,6 +536,7 @@ pub(crate) fn has_grant(server_id: &str) -> bool {
 pub(crate) fn revoke_grant(server_id: &str, deny: bool, ttl: Duration) -> bool {
     let mut registry = registry();
     if deny {
+        super::pairs::disable(server_id);
         registry.denied.insert(
             server_id.to_string(),
             Instant::now() + ttl.clamp(Duration::from_secs(10), MAX_REGISTRATION_TTL),
@@ -519,7 +556,18 @@ pub(crate) fn unregister(server_id: &str) -> bool {
 
 /// Every connected computer, without tokens.
 pub(crate) fn list() -> Vec<ConnectedComputer> {
-    snapshot().1
+    let mut all = snapshot().1;
+    for paired in super::pairs::list() {
+        if let Some(old) = all.iter_mut().find(|old| old.server_id == paired.server_id) {
+            if !paired.agent_access {
+                old.agent_access = false;
+                old.off_by = paired.off_by;
+            }
+        } else {
+            all.push(paired);
+        }
+    }
+    all
 }
 
 /// Capture the observation time while holding the same lock as registration
@@ -528,7 +576,15 @@ pub(super) fn snapshot() -> (Instant, Vec<ConnectedComputer>) {
     let mut registry = registry();
     let at = Instant::now();
     prune(&mut registry, at);
-    (at, registry.computers.values().cloned().collect())
+    let computers: Vec<_> = registry.computers.values().cloned().collect();
+    drop(registry);
+    (
+        at,
+        computers
+            .into_iter()
+            .map(ConnectedComputer::effective)
+            .collect(),
+    )
 }
 
 /// The connected computer a held message names: by its server id, or by the desktop app's own id
@@ -539,25 +595,24 @@ pub(crate) fn find_by_server_or_machine(
 ) -> Option<ConnectedComputer> {
     let mut registry = registry();
     prune(&mut registry, Instant::now());
-    if let Some(computer) = registry
+    let found = registry
         .computers
         .get(server_id)
         .filter(|_| !server_id.is_empty())
-    {
-        return Some(computer.clone());
-    }
-    let machine_id = machine_id.filter(|id| !id.is_empty())?;
-    registry
-        .computers
-        .values()
-        .find(|computer| computer.machine_id.as_deref() == Some(machine_id))
-        .cloned()
+        .or_else(|| {
+            let machine_id = machine_id.filter(|id| !id.is_empty())?;
+            registry
+                .computers
+                .values()
+                .find(|computer| computer.machine_id.as_deref() == Some(machine_id))
+        })
+        .cloned();
+    drop(registry);
+    found.map(ConnectedComputer::effective)
 }
 
 pub(crate) fn find(server_id: &str) -> Option<ConnectedComputer> {
-    let mut registry = registry();
-    prune(&mut registry, Instant::now());
-    registry.computers.get(server_id).cloned()
+    find_by_server_or_machine(server_id, None)
 }
 
 /// Who a bearer token belongs to when it is not this gxserver's own token.
@@ -567,14 +622,26 @@ pub(crate) enum PeerAuthorization {
     AccessOff { name: String },
 }
 
+pub(super) fn switch_permits(server: &str) -> bool {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    !r.denied.contains_key(server)
+        && r.computers
+            .get(server)
+            .is_none_or(|c| c.agent_access && c.waiting.is_none())
+}
 pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> {
+    if provided.starts_with("gxpeer_pair_") {
+        return super::pairs::authorize(provided);
+    }
+
     let mut registry = registry();
     prune(&mut registry, Instant::now());
     registry.grants.iter().find_map(|(server_id, grant)| {
         (grant.token.len() == provided.len()
             && bool::from(grant.token.as_bytes().ct_eq(provided.as_bytes())))
         .then(|| {
-            if grant.agent_access {
+            if grant.agent_access && !super::pairs::off(server_id) {
                 PeerAuthorization::Allowed {
                     server_id: server_id.clone(),
                     name: grant.name.clone(),

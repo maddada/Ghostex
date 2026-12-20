@@ -289,7 +289,23 @@ pub(crate) async fn relay(
             format!("Agents can't use {forwarded} on another computer."),
         );
     }
-    let Some(computer) = registry::find(server_id) else {
+    let direct = registry::find(server_id);
+    let pair = super::pairs::list()
+        .into_iter()
+        .find(|p| p.server_id == server_id);
+    if pair.as_ref().is_some_and(|p| !p.agent_access) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "agentAccessOff",
+            "Agent access is off for this pair in Devices.".into(),
+        );
+    }
+    let use_pair = pair.is_some()
+        && direct
+            .as_ref()
+            .is_none_or(|d| d.agent_access && d.waiting.is_none())
+        && super::pairs::allowed(forwarded);
+    let Some(computer) = (if use_pair { pair } else { direct }) else {
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
@@ -433,6 +449,34 @@ pub(crate) async fn relay(
         let call = blocking_call;
         // The grant goes only to a listener of this account: the tunnel's port, once freed, could
         // be someone else's (ghostex_paths::loopback_owner).
+        if use_pair {
+            let result = super::pairs::send(&call.server_id, &call.forwarded, &bytes);
+            match &result {
+                Ok((status, _, body)) => {
+                    let error = relay_watch::remote_error_message(*status, body);
+                    call.finish(
+                        *status,
+                        if error.is_none() { "ok" } else { "remoteError" },
+                        error.as_ref().map(|_| "remoteError"),
+                        error,
+                        relay_watch::created_session(
+                            &call.forwarded,
+                            &call.server_id,
+                            *status,
+                            body,
+                        ),
+                    );
+                }
+                Err(e) => call.finish(
+                    502,
+                    "unreachable",
+                    Some("computerUnreachable"),
+                    Some(e.to_string()),
+                    None,
+                ),
+            }
+            return Ok(result.map_err(|e| e.to_string()));
+        }
         if let Err(foreign) = computer.check_listener(&url) {
             let message = foreign.to_string();
             call.finish(
@@ -661,7 +705,7 @@ pub(crate) fn relayed_user_header(
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
 }
 
-fn forward(
+pub(super) fn forward(
     method: &Method,
     url: &str,
     token: &str,

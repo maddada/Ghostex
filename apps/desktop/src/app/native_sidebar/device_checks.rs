@@ -8,6 +8,8 @@ use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgb};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
+#[cfg(not(ghostex_web))]
+mod approved_pairs;
 mod controls;
 mod evidence;
 mod link_pair;
@@ -18,6 +20,8 @@ mod selected;
 use look::{Look, action, button, detail_card, fact, note};
 #[derive(Default)]
 pub(crate) struct Checks {
+    #[cfg(not(ghostex_web))]
+    pairs: approved_pairs::Panel,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
     search_flash: (Option<&'static str>, u64),
@@ -536,6 +540,10 @@ impl GhostexGpuiApp {
         }
         body = body.child(self.graph_tools(checks, cx));
         body = body.child(self.mesh_panel(checks, caption, cx));
+        #[cfg(not(ghostex_web))]
+        {
+            body = body.child(self.approved_pair_panel(checks, cx));
+        }
         if trouble {
             body = body.child(
                 h_flex().child(

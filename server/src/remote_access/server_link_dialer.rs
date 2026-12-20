@@ -916,6 +916,7 @@ pub fn forget_link(paths: &GxserverPaths, link: &OutgoingLink, tell: bool) -> bo
         super::computer_pairing::cancel_computer_pairing(pending_id);
     }
     if let Some(server_id) = &link.server_id {
+        crate::connected_computers::pairs::forget_backup(paths, server_id);
         if tell && link.state == LinkState::Linked {
             let own = OWN_SERVER_ID.get().cloned();
             if let (Some(own), Ok(port)) = (own, ensure_tunnel(link, server_id)) {
@@ -1210,6 +1211,7 @@ pub(crate) fn answer_local(
                 }
             });
             if !on {
+                crate::connected_computers::pairs::disable(&server_id);
                 crate::connected_computers::revoke_grant(
                     &server_id,
                     false,

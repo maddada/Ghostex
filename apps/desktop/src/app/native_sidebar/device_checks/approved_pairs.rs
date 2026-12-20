@@ -1,0 +1,360 @@
+//! CDXC:RemotePairing 2026-12-20 DECISION: Q2061. The computer managing both
+//! endpoints can approve one named pair. The agents' switch is a separate click.
+//! No pairing, grant or SSH change on discovery. Older computers keep Link computers.
+use super::*;
+use crate::app::{gx_store::gx_rpc_with_timeout, model::GpuiRemoteGxserverRequestTarget};
+use std::time::Duration;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    busy: bool,
+    rows: Vec<Value>,
+    notice: String,
+    loaded: bool,
+}
+type Target = Option<GpuiRemoteGxserverRequestTarget>;
+const UPDATE: &str =
+    "Update Ghostex on all three computers to use direct connections with a backup.";
+
+async fn call(target: Target, mut params: Value) -> Result<Value, String> {
+    params["version"] = json!(1);
+    let reply = gx_rpc_with_timeout(
+        target,
+        "/api/approvedComputerPair",
+        params,
+        Duration::from_secs(20),
+    )
+    .await
+    .map_err(|e| {
+        if e.code.as_deref() == Some("notFound")
+            || crate::app::link_computers::is_unknown_route(&e.message)
+        {
+            UPDATE.into()
+        } else {
+            e.message
+        }
+    })?;
+    if reply["version"] != 1 {
+        return Err(UPDATE.into());
+    }
+    Ok(reply)
+}
+
+#[derive(Clone)]
+struct Participant {
+    server: String,
+    target: Target,
+}
+
+impl Participant {
+    async fn request(&self, mut params: Value) -> Result<Value, String> {
+        params["expected"] = json!(self.server);
+        call(self.target.clone(), params).await
+    }
+}
+
+#[derive(Clone)]
+enum Operation {
+    List,
+    Allow([Participant; 3]),
+    RemoveBackup(Participant, Value),
+    Change(Vec<Participant>, Value, Option<bool>),
+}
+
+async fn change(ends: &[Participant], id: &Value, access: Option<bool>) -> Result<(), String> {
+    let mut error = None;
+    for end in ends {
+        let action = if access.is_some() { "access" } else { "remove" };
+        if let Err(e) = end
+            .request(json!({"action":action,"id":id,"enabled":access}))
+            .await
+        {
+            error = Some(e);
+        }
+    }
+    if let Some(e) = error {
+        return Err(e);
+    }
+    Ok(())
+}
+
+async fn run(op: Operation) -> Result<String, String> {
+    match op {
+        Operation::List => Ok("".into()),
+        Operation::RemoveBackup(end, id) => {
+            end.request(json!({"action":"removeBackup","id":id}))
+                .await?;
+            Ok("Backup removed in both directions. Only the direct link remains.".into())
+        }
+        Operation::Change(ends, id, access) => {
+            if let Err(error) = change(&ends, &id, access).await {
+                if access == Some(true) && ends.len() > 1 {
+                    let _ = change(&ends, &id, Some(false)).await;
+                }
+                return Err(format!("{error} Check Approved pairs on both computers."));
+            }
+            Ok(match access {
+                Some(true) if ends.len() > 1 => "Agent access is on for both computers.",
+                Some(true) => "Agent access is on here. The other computer must also allow it.",
+                Some(false) => "Agent access off. Both directions are blocked.",
+                None => "Pair removed. Its direct and backup paths are closed.",
+            }
+            .into())
+        }
+        Operation::Allow(ends) => {
+            let mut prepared = vec![];
+            for end in &ends {
+                let reply = end.request(json!({"action":"prepare"})).await?;
+                if reply["end"]["serverId"] != end.server {
+                    return Err("A computer changed. Check Devices again.".into());
+                }
+                prepared.push(reply);
+            }
+            let id = &prepared[2]["nonce"];
+            let entry = json!({"pair":{"id":id,"ends":[prepared[0]["end"],prepared[1]["end"]],"hub":prepared[2]["end"]["address"]},
+                "hub_id":ends[2].server,"hub_name":prepared[2]["end"]["name"],"enabled":false});
+            let allow = async {
+                for end in &ends {
+                    end.request(json!({"action":"allow","id":id,"entry":entry}))
+                        .await?;
+                }
+                Ok::<_, String>(())
+            }
+            .await;
+            if let Err(error) = allow {
+                if change(&ends, id, None).await.is_err() {
+                    return Err(format!(
+                        "{error} Open Approved pairs on each computer to check for an unfinished link."
+                    ));
+                }
+                return Err(error);
+            }
+            Ok("Approved both ways. Agent access is off until you turn it on.".into())
+        }
+    }
+}
+
+impl GhostexGpuiApp {
+    fn pair_action(&mut self, op: Operation, cx: &mut Context<Self>) {
+        let panel = &mut self.native_sidebar.checks.pairs;
+        if panel.busy {
+            return;
+        }
+        panel.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = run(op).await;
+            let rows = call(None, json!({"action":"list"})).await;
+            let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.pairs;
+                panel.busy = false;
+                panel.loaded = rows.is_ok();
+                panel.rows = rows
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r["pairs"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                panel.notice = match (result, rows) {
+                    (Err(e), _) | (_, Err(e)) => e,
+                    (Ok(msg), _) => msg,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn approved_pair_panel(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+        let panel = &c.pairs;
+        let mut body = v_flex().w_full().gap(px(8.));
+        if panel.busy {
+            return body
+                .child(muted("Checking computer permissions…"))
+                .into_any_element();
+        }
+        let local = ghostex_gx_core::LOCAL_MACHINE_ID;
+        let hub = server_id(c, local).unwrap_or_default();
+        let pc = computers(c);
+        let participant = |id: &str| {
+            Some(Participant {
+                server: server_id(c, id)?.to_owned(),
+                target: self.link_pair_target(id)?,
+            })
+        };
+        let mut index = 9700;
+        let mut press = |label, look, op: Operation| {
+            index += 1;
+            button(label, index, look, None)
+                .on_click(cx.listener(move |app, _, _, cx| app.pair_action(op.clone(), cx)))
+        };
+        body = body.child(h_flex().child(press(
+            if panel.loaded {
+                "Refresh approved pairs"
+            } else {
+                "Approved pairs"
+            },
+            Look::Secondary,
+            Operation::List,
+        )));
+        if !panel.notice.is_empty() {
+            body = body.child(muted(panel.notice.clone()))
+        }
+        if panel.loaded && panel.rows.is_empty() {
+            body = body.child(muted("No approved pairs on this computer."));
+        }
+        for row in &panel.rows {
+            let server = if row["other"].is_string() {
+                hub
+            } else {
+                row["hubId"].as_str().unwrap_or_default()
+            };
+            let id = &row["id"];
+            let mut actions = h_flex().flex_wrap().gap(px(8.));
+            let mut ends = vec![];
+            if row["other"].is_string() {
+                ends.push(Participant {
+                    server: server.into(),
+                    target: None,
+                });
+                if row["backupRemoved"] != true {
+                    actions = actions.child(press(
+                        "Remove backup",
+                        Look::Secondary,
+                        Operation::RemoveBackup(ends[0].clone(), id.clone()),
+                    ));
+                }
+                let enabled = row["enabled"] == true;
+                actions = actions.child(press(
+                    if enabled {
+                        "Agent access on · Turn off"
+                    } else {
+                        "Agent access off · Turn on"
+                    },
+                    Look::Secondary,
+                    Operation::Change(ends.clone(), id.clone(), Some(!enabled)),
+                ));
+            } else {
+                for key in row["servers"].as_array().into_iter().flatten() {
+                    if let Some(p) = pc
+                        .iter()
+                        .filter_map(|p| participant(&p.id))
+                        .find(|p| key == &p.server)
+                    {
+                        ends.push(p)
+                    }
+                }
+                if ends.len() == 2 {
+                    actions = actions
+                        .child(press(
+                            "Turn Agent access on",
+                            Look::Secondary,
+                            Operation::Change(ends.clone(), id.clone(), Some(true)),
+                        ))
+                        .child(press(
+                            "Turn Agent access off",
+                            Look::Secondary,
+                            Operation::Change(ends.clone(), id.clone(), Some(false)),
+                        ));
+                }
+                ends.push(Participant {
+                    server: server.into(),
+                    target: None,
+                });
+            }
+            let label = format!(
+                "{} ↔ {} · {}",
+                row["names"][0].as_str().unwrap_or_default(),
+                row["names"][1].as_str().unwrap_or_default(),
+                if row["backupRemoved"] == true {
+                    "Direct only".into()
+                } else {
+                    format!("Backup via {}", text(row, "hub"))
+                }
+            );
+            body = body.child(muted(label))
+                .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. Turn off Agent access in Saved computers to block those links too."));
+            if row["other"].is_string()
+                && let Some(saved) = pc
+                    .iter()
+                    .find(|p| server_id(c, &p.id) == row["other"].as_str())
+            {
+                body = body.child(muted(format!("{} will stay saved separately.", saved.name)));
+            }
+            if row["other"].is_string() || ends.len() == 3 {
+                actions = actions.child(press(
+                    "Remove pair",
+                    Look::Danger,
+                    Operation::Change(ends, id.clone(), None),
+                ));
+            } else {
+                body=body.child(muted("Reconnect both computers to manage them here, or remove this pair on either computer."));
+            }
+            body = body.child(actions);
+        }
+        // A manager sees the suggestion as soon as it knows both endpoints.
+        // For larger sets use the existing pair picker, never a guessed pair.
+        let remotes = pc.iter().filter(|p| !local_id(&p.id)).collect::<Vec<_>>();
+        let suggested = match remotes.as_slice() {
+            [a, b] => Some((a.id.clone(), b.id.clone())),
+            _ => None,
+        };
+        if c.pair.is_none() && remotes.len() > 2 {
+            body=body.child(muted("Select two other computers on the map to offer a direct link with this computer as backup."));
+        }
+        if let Some((a, b)) = c.pair.as_ref().or(suggested.as_ref())
+            && a != b
+            && !local_id(a)
+            && !local_id(b)
+        {
+            let ids = [a.as_str(), b.as_str(), local];
+            let ready = ids.iter().all(|id| report(c, id).is_some());
+            if !ready {
+                body = body
+                    .child(muted("Check the three computers before approving a link."))
+                    .child(h_flex().child(
+                        button("Check connections", 9901, Look::Secondary, None).on_click(
+                            cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)),
+                        ),
+                    ));
+            } else if ids
+                .iter()
+                .any(|id| report(c, id).is_none_or(|r| r["pairVersion"] != 1))
+            {
+                body = body.child(muted(UPDATE));
+            } else if let (Some(left), Some(right), Some(main)) =
+                (participant(a), participant(b), participant(local))
+            {
+                let exists = panel.rows.iter().any(|row| {
+                    row["servers"].as_array().is_some_and(|v| {
+                        v.iter().any(|s| s == &left.server) && v.iter().any(|s| s == &right.server)
+                    })
+                });
+                if !exists {
+                    let name = |id: &str| {
+                        pc.iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_default()
+                    };
+                    let label = format!(
+                        "Locked · Allow {} and {} to connect both ways?",
+                        name(a),
+                        name(b)
+                    );
+                    let detail = format!(
+                        "Try direct first, then use {} as backup. All three need Tailscale.",
+                        name(local)
+                    );
+                    body=body.child(v_flex().gap(px(8.)).rounded(px(12.)).bg(card_fill()).p(px(14.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(muted(detail))
+                        .child(muted("Agent access starts off. Turning it on lets both computers’ agents read, message and start chats."))
+                        .child(muted("Only an owner of both computers can approve here. Remove the pair on either computer to stop both paths."))
+                        .child(h_flex().child(press("Allow both ways",Look::Primary,Operation::Allow([left,right,main])))));
+                }
+            }
+        }
+        body.into_any_element()
+    }
+}

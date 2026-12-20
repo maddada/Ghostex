@@ -13,6 +13,7 @@ use crate::{
 use super::registry::{self, Registration};
 
 pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
+    super::pairs::ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -81,6 +82,18 @@ pub(crate) fn handle_connected_computers_http(
         );
     }
     let result = match endpoint_path.as_str() {
+        super::pairs::ENDPOINT => {
+            match super::pairs::manage(&state.paths, &state.metadata.server_id, caller, &params) {
+                Ok(value) => value,
+                Err(error) => {
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::FORBIDDEN,
+                        rpc_error("pairRefused", error.to_string(), Some(request_id)),
+                    )
+                }
+            }
+        }
         "/api/registerConnectedComputer" => {
             match Registration::from_params(&params, &state.metadata.server_id) {
                 Ok(registration) => {
