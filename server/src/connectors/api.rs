@@ -90,6 +90,7 @@ pub(crate) fn read_connectors(
         "workspaces": workspaces,
         "executor": super::executor::status(&state.paths),
         "serverCatalog": super::servers::catalog_json(),
+        "codexMcpFailures": super::codex_mcp::failures(&state.paths),
     }))
 }
 

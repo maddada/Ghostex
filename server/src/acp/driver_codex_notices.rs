@@ -1,8 +1,6 @@
-//! What Codex's app-server reports beside a reply and a Native chat used to drop: MCP servers that
-//! failed to start, hook warnings and stops, and why Auto-review denied a command.
+//! Codex chat notices for read-only starts, hooks and Auto-review denials.
 
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 /// How many Auto-review denials one reply keeps for its notice.
 const MAX_DENIALS: usize = 5;
@@ -39,19 +37,10 @@ impl ReadOnlyStart {
     }
 }
 
-struct McpFailure {
-    error: String,
-    needs_sign_in: bool,
-}
-
-/// CDXC:SessionChat 2026-11-29 DECISION:
-/// User (agent GUI picks, item 3): "Notices we drop: show MCP servers that failed to start, a hook's stop reason, and why Auto-review denied a command, as notices in the chat (reuse the existing notice look, no new UI)."
-/// Codex sends all three as notifications no rollout records (`mcpServer/startupStatus/updated`, `hook/completed`, `item/autoApprovalReview/completed`), so a Native chat showed a reply that stopped short, a command that never ran or a missing tool with no reason. The host keeps them and its state lists them as `notices`; gxserver draws the first as the chat's notice card (`acp_terminal_notice`), under the kind `agentNote`, which no recovery or queue rule reads (an `agentError` would make account recovery retry the reply).
-/// A hook's reason and the denials belong to one reply and go when the next one starts. A failed MCP server stays listed until Codex reports it ready or the app-server starts again; the card keeps the time of the first failure, so dismissing it holds.
+/// CDXC:SessionChat 2026-11-29 DECISION: Show hook stops and Auto-review denials in chat.
+/// MCP startup failures moved to Settings (connectors/codex_mcp.rs).
 #[derive(Default)]
 pub(super) struct CodexNotices {
-    mcp_failed: BTreeMap<String, McpFailure>,
-    mcp_failed_at: Option<String>,
     hook_stop: Option<(String, String)>,
     hook_warnings: Vec<(String, String)>,
     denials: Vec<(String, String)>,
@@ -63,13 +52,11 @@ pub(super) struct CodexNotices {
 }
 
 impl CodexNotices {
-    /// Whether `method` is one of the three notifications kept here.
+    /// Whether `method` is one of the two notifications kept here.
     pub(super) fn handles(method: &str) -> bool {
         matches!(
             method,
-            "mcpServer/startupStatus/updated"
-                | "hook/completed"
-                | "item/autoApprovalReview/completed"
+            "hook/completed" | "item/autoApprovalReview/completed"
         )
     }
 
@@ -81,7 +68,6 @@ impl CodexNotices {
     fn own_time(&self, now: &str) -> String {
         let taken = |time: &str| {
             [
-                self.mcp_failed_at.as_deref(),
                 self.hook_stop.as_ref().map(|(_, at)| at.as_str()),
                 self.denials_at.as_deref(),
                 self.read_only_start.as_ref().map(|(_, at)| at.as_str()),
@@ -96,8 +82,8 @@ impl CodexNotices {
         let Ok(mut at) = chrono::DateTime::parse_from_rfc3339(now) else {
             return now.to_string();
         };
-        // Four fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
-        for _ in 0..=(4 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
+        // Three fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
+        for _ in 0..=(3 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
             at += chrono::Duration::milliseconds(1);
             let time = at
                 .with_timezone(&chrono::Utc)
@@ -119,43 +105,6 @@ impl CodexNotices {
                 .filter(|value| !value.is_empty())
         };
         match method {
-            "mcpServer/startupStatus/updated" => {
-                let Some(name) = text("/name") else {
-                    return false;
-                };
-                match text("/status") {
-                    Some("failed") => {
-                        let another = self
-                            .mcp_failed
-                            .insert(
-                                name.to_string(),
-                                McpFailure {
-                                    error: text("/error")
-                                        .unwrap_or("It gave no reason.")
-                                        .to_string(),
-                                    needs_sign_in: text("/failureReason")
-                                        == Some("reauthenticationRequired"),
-                                },
-                            )
-                            .is_none();
-                        // Another server failing makes it a new card, also when the person
-                        // closed the one that named fewer.
-                        if another || self.mcp_failed_at.is_none() {
-                            self.mcp_failed_at = None;
-                            self.mcp_failed_at = Some(self.own_time(now));
-                        }
-                        true
-                    }
-                    Some("ready") => {
-                        let had = self.mcp_failed.remove(name).is_some();
-                        if self.mcp_failed.is_empty() {
-                            self.mcp_failed_at = None;
-                        }
-                        had
-                    }
-                    _ => false,
-                }
-            }
             "hook/completed" => {
                 let Some(entries) = params.pointer("/run/entries").and_then(Value::as_array) else {
                     return false;
@@ -276,12 +225,6 @@ impl CodexNotices {
         self.denials_at = None;
     }
 
-    /// The app-server started again and reports its MCP servers afresh.
-    pub(super) fn restart(&mut self) {
-        self.mcp_failed.clear();
-        self.mcp_failed_at = None;
-    }
-
     /// The person closed the notice first seen at `detected_at`.
     ///
     /// CDXC:SessionChat 2026-11-30 WHY:
@@ -386,42 +329,6 @@ impl CodexNotices {
                 "detectedAt": at,
             }));
         }
-        if !self.mcp_failed.is_empty() {
-            let names: Vec<&str> = self.mcp_failed.keys().map(String::as_str).collect();
-            let title = if names.len() == 1 {
-                "MCP server did not start".to_string()
-            } else {
-                format!("{} MCP servers did not start", names.len())
-            };
-            let sign_in: Vec<&str> = self
-                .mcp_failed
-                .iter()
-                .filter(|(_, failure)| failure.needs_sign_in)
-                .map(|(name, _)| name.as_str())
-                .collect();
-            let fix = match sign_in.first() {
-                Some(name) => format!("Sign in to it again with `codex mcp login {name}`."),
-                None => "Check its setup in your Codex config.".to_string(),
-            };
-            let detail = format!(
-                "Codex could not start {}, so {} tools are missing in this chat. {fix}",
-                join_names(&names),
-                if names.len() == 1 { "its" } else { "their" },
-            );
-            let details = self
-                .mcp_failed
-                .iter()
-                .map(|(name, failure)| format!("{name}: {}", failure.error))
-                .collect::<Vec<_>>()
-                .join("\n");
-            notices.push(json!({
-                "severity": "warning",
-                "title": title,
-                "detail": detail,
-                "details": details,
-                "detectedAt": self.mcp_failed_at,
-            }));
-        }
         notices
     }
 }
@@ -437,13 +344,4 @@ fn inline_reason(reason: &str) -> Option<String> {
     } else {
         format!("{reason}.")
     })
-}
-
-/// "a", "a and b", "a, b and c".
-fn join_names(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
