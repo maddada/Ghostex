@@ -180,6 +180,9 @@ impl GhostexGpuiApp {
                         check.answered_at_ms = Some(now_ms());
                     }
                 }
+                if !answered && crate::app::gx_store::linked::server(&machine_id).is_some() {
+                    this.apply_link(&machine_id, None, cx);
+                }
                 this.publish_session_chat_computers();
                 cx.notify();
             });

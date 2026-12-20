@@ -25,6 +25,9 @@ impl GhostexGpuiApp {
         self.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
         if let Some(&session) = self.remote_attach_sessions.get(&key)
             && self.native_chat_views.contains_key(&session)
+            && self.agents_workspace.session(session).is_some_and(|tab| {
+                tab.presentation_state != TerminalSessionPresentationState::Sleeping
+            })
             && let Some(pane) = self.agents_workspace.pane_id_for_session(session)
         {
             self.agents_workspace.select_tab(pane, session);
@@ -38,7 +41,7 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             let result = crate::app::gx_store::gx_rpc(
-                Some(target),
+                Some(target.clone()),
                 "/api/readPresentationSnapshot",
                 serde_json::json!({}),
             )
@@ -52,11 +55,28 @@ impl GhostexGpuiApp {
                         r["projectId"] == key.project_id && r["sessionId"] == key.session_id
                     })
                 });
+            let metadata =
+                row.map(|row| serde_json::json!({"attach":{"session":row,"title":row["title"]}}));
+            let supported = metadata
+                .as_ref()
+                .and_then(|meta| meta["attach"].as_object())
+                .and_then(gpui_workspace_attach_agent_icon)
+                .and_then(crate::app::session_chat_surfaces::session_chat_agent_for_icon)
+                .is_some();
+            let wake = supported && !keep && row.is_some_and(|r| r["lifecycleState"] == "sleeping");
+            let failed = wake
+                && crate::app::gx_store::gx_rpc(
+                    Some(target),
+                    "/api/wakeSession",
+                    serde_json::json!({"projectId":key.project_id,"sessionId":key.session_id}),
+                )
+                .await
+                .is_err();
             let _ = this.update(cx, |app, cx| {
                 if !app.remote_attach_request_is_focused(&key) {
                     return;
                 }
-                let Some(row) = row else {
+                let Some(metadata) = metadata.filter(|_| !failed) else {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Chat unavailable",
@@ -65,6 +85,23 @@ impl GhostexGpuiApp {
                     );
                     return;
                 };
+                if !supported {
+                    app.connect_for_full_access(cx);
+                    return;
+                }
+                if wake
+                    && let Some(&id) = app.remote_attach_sessions.get(&key)
+                    && let Some(tab) = app
+                        .agents_workspace
+                        .terminal_sessions
+                        .iter_mut()
+                        .find(|tab| tab.id == id)
+                {
+                    tab.set_presentation_state_with_startup_eligibility(
+                        TerminalSessionPresentationState::Mounting,
+                        false,
+                    );
+                }
                 let workspace = GpuiWorkspaceTerminalSessionKey::Remote(key.clone());
                 app.pending_agents_chat_launch_follow_view
                     .remove(&workspace);
@@ -72,7 +109,7 @@ impl GhostexGpuiApp {
                     .insert(workspace.clone());
                 app.show_pending_agents_chat_launch(
                     workspace,
-                    &serde_json::json!({"attach":{"session":row,"title":row["title"]}}),
+                    &metadata,
                     app.agents_workspace.focused_pane,
                     keep,
                     cx,

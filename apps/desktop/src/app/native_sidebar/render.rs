@@ -65,25 +65,34 @@ impl GhostexGpuiApp {
             } else {
                 "Terminal, files and screen need a full connection."
             };
+            let scale = appearance.scale;
+            let element = div()
+                .id("computer-link-access")
+                .role(gpui::Role::Button)
+                .px(px(12. * scale))
+                .py(px(6. * scale))
+                .text_size(px(12. * scale))
+                .text_color(appearance.muted)
+                .cursor_pointer()
+                .child(format!("{name} · {text}"))
+                .child(
+                    div()
+                        .text_color(appearance.foreground)
+                        .child("Connect computer…"),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.connect_for_full_access(cx);
+                }));
             Some(
-                div()
-                    .id("computer-link-access")
-                    .px(px(12.))
-                    .py(px(6.))
-                    .text_size(px(12.))
-                    .text_color(appearance.muted)
-                    .cursor_pointer()
-                    .child(format!("{name} · {text}"))
-                    .child(
-                        div()
-                            .text_color(appearance.foreground)
-                            .child("Connect computer…"),
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        cx.stop_propagation();
-                        app.connect_for_full_access(cx);
-                    }))
-                    .into_any_element(),
+                self.sidebar_focus_stop(
+                    element,
+                    "computer-link-access",
+                    super::focus_order::SidebarStopPlace::Fixed,
+                    appearance,
+                    cx,
+                )
+                .into_any_element(),
             )
         }
     }

@@ -2390,6 +2390,18 @@ impl NativeChatView {
                         "errorMessage": error["message"],
                     }),
                 );
+                // A peer interrupt stops work, but cannot exercise the owner's
+                // authority over Autopilot (gxserver interrupt_is_a_persons_stop).
+                #[cfg(not(ghostex_web))]
+                if diagnostic_method == "interruptSessionChat" && error.is_null()
+                    && crate::app::gx_store::linked::server(&this.config.machine_id).is_some()
+                    && let Some(app) = this.config.app.clone()
+                {
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |app,cx| app.dispatch_gpui_app_modal_toast(
+                            "info", "Stop sent", "This link stops the current task. Pause Autopilot on the other computer.", cx));
+                    });
+                }
                 if let Some((after_enter_ms, started)) = delivery_call {
                     this.log_send_call(&diagnostic_method, after_enter_ms, started, &error);
                 }

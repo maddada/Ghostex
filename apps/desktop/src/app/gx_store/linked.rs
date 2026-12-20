@@ -32,7 +32,7 @@ pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
     })
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Link {
     pub name: String,
     pub allowed: bool,
@@ -100,6 +100,28 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
     rows
 }
 
+// A failed discovery call is not a removal. Keep only the rows whose
+// source failed, offline until it answers. A successful empty list clears them.
+fn discovered(
+    answer: Option<&Value>,
+    saved: Option<&Value>,
+    previous: &BTreeMap<String, Link>,
+) -> BTreeMap<String, Link> {
+    let mut rows = links(
+        answer.unwrap_or(&Value::Null),
+        saved.unwrap_or(&Value::Null),
+    );
+    for (id, old) in previous {
+        if answer.is_none() || (!old.registered && saved.is_none()) {
+            rows.entry(id.clone()).or_insert_with(|| Link {
+                registered: false,
+                ..old.clone()
+            });
+        }
+    }
+    rows
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn connect_for_full_access(&mut self, cx: &mut gpui::Context<Self>) {
         self.open_app_modal_from_bridge(
@@ -123,9 +145,15 @@ impl GhostexGpuiApp {
                     gx_rpc_with_timeout(None, "/api/listConnectedComputers", json!({}), TIMEOUT),
                     gx_rpc_with_timeout(None, "/api/serverLinks", json!({"op":"list"}), TIMEOUT)
                 );
-                let rows = links(&answer.unwrap_or_default(), &saved.unwrap_or_default());
                 if this
-                    .update(cx, |app, cx| app.refresh_links(rows, cx))
+                    .update(cx, |app, cx| {
+                        let rows = discovered(
+                            answer.as_ref().ok(),
+                            saved.as_ref().ok(),
+                            &app.gx_store.remote.links,
+                        );
+                        app.refresh_links(rows, cx);
+                    })
                     .is_err()
                 {
                     break;
@@ -212,7 +240,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn apply_link(
+    pub(crate) fn apply_link(
         &mut self,
         id: &str,
         snapshot: Option<PresentationSnapshot>,
@@ -277,6 +305,17 @@ impl GhostexGpuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_discovery_keeps_offline_rows_until_a_confirmed_removal() {
+        let live = json!({"computers":[{"serverId":"S1","agentAccess":true}]});
+        let rows = links(&live, &Value::Null);
+        let unknown = discovered(None, None, &rows);
+        assert!(!unknown["remote-link-S1"].registered);
+        assert_eq!(discovered(None, None, &unknown).len(), 1);
+        assert_eq!(discovered(None, Some(&Value::Null), &unknown).len(), 1);
+        assert!(discovered(Some(&Value::Null), Some(&Value::Null), &unknown).is_empty());
+    }
+
     #[test]
     fn offline_links_do_not_grant_access_or_duplicate_live_rows() {
         let rows = links(

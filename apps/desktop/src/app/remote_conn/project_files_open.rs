@@ -23,6 +23,15 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        if project
+            .machine
+            .remote_id()
+            .and_then(crate::app::gx_store::linked::server)
+            .is_some()
+        {
+            self.connect_for_full_access(cx);
+            return;
+        }
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Manage) {
             self.upsert_gpui_app_toast(
                 GpuiAppToast {

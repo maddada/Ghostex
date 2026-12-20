@@ -1226,6 +1226,7 @@ fn tell_apart_same_names(tabs: &mut [MachineTabInput]) {
             continue;
         }
         let tag = address(&tab.machine_id)
+            .or_else(|| super::linked::server(&tab.machine_id).map(str::to_owned))
             .unwrap_or_else(|| tab.machine_id.chars().take(4).collect::<String>());
         tab.label = format!("{} · {tag}", tab.label.trim());
     }

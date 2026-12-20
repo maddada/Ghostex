@@ -237,9 +237,15 @@ impl GhostexGpuiApp {
         }
         self.agents_workspace.select_tab(pane_id, session_id);
         self.help_chat_timing_tab_step(session_id, "chatTabShown", serde_json::json!({}));
-        let _ = keep_view;
-        self.activate_preferred_agents_chat_launch_intent(session_id, cx);
-        self.focus_shell_target(ShellFocusTarget::AgentsPane(pane_id), cx);
+        // A full attach owns its existing focus handoff. Linked chats have
+        // no later SSH attach, so honor keep_view here on their first open.
+        let keep_view = keep_view
+            && matches!(&key, GpuiWorkspaceTerminalSessionKey::Remote(remote)
+            if crate::app::gx_store::linked::server(&remote.remote_machine_id).is_some());
+        self.activate_chat_launch_with_focus(session_id, !keep_view, cx);
+        if !keep_view {
+            self.focus_shell_target(ShellFocusTarget::AgentsPane(pane_id), cx);
+        }
         self.scroll_workspace_pane_active_tab(pane_id);
         self.update_active_mode_cef_child_visibility(cx);
         self.persist_shell_layout_state();

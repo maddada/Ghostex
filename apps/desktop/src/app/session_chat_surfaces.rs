@@ -724,6 +724,15 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.activate_chat_launch_with_focus(session_id, true, cx)
+    }
+
+    pub(crate) fn activate_chat_launch_with_focus(
+        &mut self,
+        session_id: TerminalSessionId,
+        focus: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) else {
             return false;
         };
@@ -751,7 +760,9 @@ impl GhostexGpuiApp {
         self.pending_agents_chat_launch_intents.remove(&key);
         self.agents_chat_mode_sessions.insert(session_id);
         self.help_chat_timing_tab_step(session_id, "chatActivated", serde_json::json!({}));
-        self.request_keyboard_handoff_for_session(session_id);
+        if focus {
+            self.request_keyboard_handoff_for_session(session_id);
+        }
         // A staged first-input draft (Handoff / Export's transcript mention)
         // belongs in the chat composer the user is about to see, not in the
         // terminal this launch parks. See `request_session_chat_launch_draft`.

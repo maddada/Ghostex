@@ -767,12 +767,26 @@ impl GhostexGpuiApp {
             return;
         }
         #[cfg(not(ghostex_web))]
-        if self
-            .agents_chat_remote_key_for_session(session_id)
-            .is_some_and(|key| {
-                crate::app::gx_store::linked::server(&key.remote_machine_id).is_some()
-            })
+        if let Some(key) = self.agents_chat_remote_key_for_session(session_id)
+            && let Some(server) = crate::app::gx_store::linked::server(&key.remote_machine_id)
         {
+            if let Some(remote_machine_id) =
+                crate::app::remote_conn::connected_computers::gpui_remote_machine_for_server_id(
+                    server,
+                )
+            {
+                self.request_gpui_remote_attach_terminal_open(
+                    GpuiRemoteAttachSessionReference {
+                        remote_machine_id,
+                        project_id: key.project_id,
+                        session_id: key.session_id,
+                    },
+                    None,
+                    AgentsWorkspaceNewTerminalPlacement::Tab,
+                    cx,
+                );
+                return;
+            }
             self.connect_for_full_access(cx);
             return;
         }
