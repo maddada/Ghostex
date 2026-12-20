@@ -207,32 +207,22 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
     let caps = options.caps();
     let descriptors = visible_options(&options.option_descriptors, caps);
     let model_id = catalog.model.id.clone();
-    let default_pair = (state.messages.snapshot.is_none()
-        && !options.state.contains_key(&model_id))
-    .then(|| {
-        crate::menus::catalog::resolved_default_model(&state.menus.model_catalog, provider.as_str())
-    })
-    .flatten();
     let model_value = options
         .state
         .get(&model_id)
-        .map(|entry| entry.value.clone())
-        .or_else(|| default_pair.as_ref().map(|(model, _, _)| model.clone()));
-    let effort_value = options
-        .state
-        .get("effort")
-        .map(|entry| entry.value.clone())
-        .or_else(|| {
-            default_pair
-                .as_ref()
-                .and_then(|(_, _, effort)| effort.clone())
-        });
+        .map(|entry| entry.value.clone());
+    let effort_value = options.state.get("effort").map(|entry| entry.value.clone());
     let selection_error = state.pickers.model_selection.selection_error.clone();
     let mut raw = Map::new();
     raw.insert("provider".into(), json!(provider.as_str()));
     raw.insert("modelId".into(), json!(model_id));
     // `modelDefault: undefined` is a key `JSON.stringify` leaves out.
-    if let Some(default_value) = &catalog.model.default_value {
+    if let Some(default_value) = catalog
+        .model
+        .default_value
+        .as_ref()
+        .filter(|_| state.messages.snapshot.is_some())
+    {
         raw.insert("modelDefault".into(), json!(default_value));
     }
     raw.insert("modelLabel".into(), json!(options.option_labels.model));

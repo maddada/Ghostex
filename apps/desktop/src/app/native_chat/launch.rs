@@ -70,6 +70,21 @@ impl GhostexGpuiApp {
             .or_else(|| self.new_thread_picker_agents.clone())
             .unwrap_or_default();
 
+        // gxserver saves picks atomically before the next HUD refresh. Read once
+        // per launch so every agent tab sees the same confirmed generation.
+        let pins: ghostex_gx_chat_core::menus::launch_preview::LaunchPins = is_local
+            .then(|| {
+                std::fs::read(
+                    shared_settings::ghostex_storage_paths()
+                        .state_dir
+                        .join("agent-model-pins.json"),
+                )
+                .ok()
+            })
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+
         let mut available_agents: Vec<Value> = Vec::new();
         let mut enabled_agent_icons: Vec<String> = Vec::new();
         let mut agent_rows: Vec<StagedLaunchAgentRow> = Vec::new();
@@ -78,7 +93,7 @@ impl GhostexGpuiApp {
                 continue;
             }
             let Some(resolved) = resolve_staged_agent_row(
-                raw_row,
+                &pins.preview(raw_row, project_id),
                 is_local,
                 local_settings,
                 parsed_catalog.as_ref(),
