@@ -1,3 +1,4 @@
+use super::account_readings::{meter_reading, readable};
 use crate::*;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
@@ -216,7 +217,7 @@ pub(crate) enum MeterSignIn {
     SignedOutElsewhere,
 }
 
-/// A card's sign-in state, whether its shown copy's computer could not be reached, and the
+/// A card's sign-in state, whether the reading's computer could not be reached, and the
 /// tooltip that lists every computer's copy, for a card that draws amber or faded only.
 ///
 /// CDXC:AgentProviders 2026-11-19 DECISION:
@@ -224,7 +225,11 @@ pub(crate) enum MeterSignIn {
 /// state there; a card without one keeps no tooltip (the 2026-09-21 "please don't show tooltips
 /// for the account usage cards" still holds for them). A card whose computer did not answer fades
 /// its numbers, which are that computer's last reading.
-fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<String>) {
+fn meter_state(
+    label: &str,
+    copies: &[&Value],
+    reading: &Value,
+) -> (MeterSignIn, bool, Option<String>) {
     let unreachable = |account: &Value| account["machineUnreachable"] == true;
     let sign_in = if signed_out(copies[0]) {
         MeterSignIn::SignedOut
@@ -235,7 +240,7 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
     };
     // Only a card that looks different (amber, or faded) explains itself: another computer that
     // didn't answer leaves this card as it is, and so without a tooltip.
-    let problem = sign_in != MeterSignIn::SignedIn || unreachable(copies[0]);
+    let problem = sign_in != MeterSignIn::SignedIn || unreachable(reading);
     let tooltip = problem.then(|| {
         let mut lines = vec![format!(
             "{label} · {}",
@@ -246,8 +251,10 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
                 "signed out"
             } else if needs_sign_in(copy) {
                 "signed out, not used there"
-            } else if unreachable(copy) {
+            } else if unreachable(copy) && std::ptr::eq(*copy, reading) {
                 "can't reach it, showing its last reading"
+            } else if unreachable(copy) {
+                "can't reach it"
             } else {
                 "signed in"
             };
@@ -268,7 +275,7 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
         }
         lines.join("\n")
     });
-    (sign_in, unreachable(copies[0]), tooltip)
+    (sign_in, unreachable(reading), tooltip)
 }
 
 /// The account the usage popup `key` opens on, with every computer's copy of it listed in
@@ -313,6 +320,22 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         })
         .collect();
     let mut account = shown.clone();
+    let source = meter_reading(shown, &copies);
+    if source["provider"] == "claude" && source["hub"] != true && readable(source) {
+        for field in ["usage", "usageUpdatedAt", "usageStale"] {
+            account[field] = source[field].clone();
+        }
+        // Reconnect notices belong to the shown login, even when the reading changes.
+        let machine = text(source, "titlebarMachine");
+        if !matches!(machine, "" | "local") {
+            account["readingFrom"] = json!(machine_label(machine));
+        }
+        account["readingKey"] = source["titlebarKey"].clone();
+        if source["machineUnreachable"] == true {
+            account["readingOffline"] = json!(true);
+            account["usageStale"] = json!(true);
+        }
+    }
     account["signInComputers"] = if on_hub(shown) {
         json!([])
     } else {
@@ -1102,13 +1125,14 @@ impl GhostexGpuiApp {
                 let label = indicator
                     .clone()
                     .unwrap_or_else(|| account_display_name(account));
-                let (sign_in, unreachable, tooltip) = meter_state(&label, &copies);
+                let reading = meter_reading(account, &copies);
+                let (sign_in, unreachable, tooltip) = meter_state(&label, &copies, reading);
                 // CDXC:AgentProviders 2026-12-12 DECISION:
                 // Q21: a small reset icon at the logo's lower right, never a count in place
                 // of usage. Only banked resets count, independent of usage and refresh times.
                 let has_reset = matches!(provider, "codex" | "claude")
                     && account["resetCredits"].as_u64().is_some_and(|n| n > 0);
-                let badge_lines = badge_lines(account);
+                let badge_lines = badge_lines(reading);
                 let mut accessible_label = tooltip
                     .clone()
                     .unwrap_or_else(|| format!("{label} · {}", provider_label(provider)));
@@ -1556,7 +1580,7 @@ mod tests {
 
     fn state(accounts: &[Value]) -> (MeterSignIn, bool, Option<String>) {
         let copies = distinct_account_copies(accounts).remove(0);
-        meter_state("ST", &copies)
+        meter_state("ST", &copies, meter_reading(copies[0], &copies))
     }
 
     /// Q4198 A: signed out on this computer marks the card (the icon's dot since 2026-11-21).
@@ -1687,12 +1711,12 @@ mod tests {
         ];
         flag_stopped_machine_accounts(&mut accounts, "remote-a");
         let copies = distinct_account_copies(&accounts);
-        let (sign_in, unreachable, tooltip) = meter_state("ST", &copies[0]);
+        let (sign_in, unreachable, tooltip) = meter_state("ST", &copies[0], copies[0][0]);
         assert_eq!(
             (sign_in, unreachable, tooltip),
             (MeterSignIn::SignedIn, false, None)
         );
-        let (sign_in, unreachable, tooltip) = meter_state("OT", &copies[1]);
+        let (sign_in, unreachable, tooltip) = meter_state("OT", &copies[1], copies[1][0]);
         assert_eq!(sign_in, MeterSignIn::SignedIn);
         assert!(unreachable);
         assert!(tooltip.unwrap().contains("can't reach it"));

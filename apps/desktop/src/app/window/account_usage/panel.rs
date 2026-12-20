@@ -484,6 +484,17 @@ impl AccountUsagePanel {
         } else {
             updated_age(text(&self.account, "usageUpdatedAt"), self.now)
         };
+        let source = text(&self.account, "readingFrom");
+        let age = if source.is_empty() {
+            age
+        } else {
+            let state = if self.account["readingOffline"] == true {
+                format!("{source} offline")
+            } else {
+                format!("from {source}")
+            };
+            format!("{state} · {}", age.trim_start_matches("Updated "))
+        };
         let reading = h_flex()
             .id("account-usage-refresh")
             .flex_shrink_0()
@@ -493,7 +504,14 @@ impl AccountUsagePanel {
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(div().size(px(6.0)).rounded_full().bg(color))
-            .child(age);
+            .child(
+                div()
+                    .max_w(px(220.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(age),
+            );
         // Refresh now (CDXC:AgentProviders 2026-11-13 in server/src/accounts/usage_screen.rs): a
         // Claude account's limits are read off Claude Code's own usage screen, a Codex account's
         // from its usage service.
@@ -538,10 +556,14 @@ impl AccountUsagePanel {
         }
         self.refreshing = true;
         cx.notify();
-        let (id, app, panel) = (self.id, self.main_app.clone(), cx.entity().downgrade());
+        let key = self.account["readingKey"]
+            .as_str()
+            .unwrap_or(self.id.as_str())
+            .to_owned();
+        let (app, panel) = (self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(id.as_str(), cx, move |cx| {
+                app.refresh_account_usage_now(&key, cx, move |cx| {
                     let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
                 });
             });
