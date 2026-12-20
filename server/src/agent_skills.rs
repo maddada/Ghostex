@@ -515,7 +515,7 @@ pub fn agent_skill_global_dir(home_dir: &Path, agent_id: &str) -> Option<PathBuf
         "github-copilot" => ".copilot/skills",
         "qoder" => ".qoder/skills",
         "codebuddy" => ".codebuddy/skills",
-        "rovodev" => ".rovodev/skills",
+        "rovodev" => ".rovo/skills",
         "hermes-agent" => {
             return Some(
                 env::var_os("HERMES_HOME")
@@ -1688,6 +1688,25 @@ mod tests {
                     )))
             }));
         }
+    }
+
+    #[test]
+    fn rovo_dev_gets_no_link_and_its_old_folder_stays_known() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = temp.path();
+        assert_eq!(
+            agent_skill_global_dir(home, "rovodev"),
+            Some(home.join(".rovo/skills"))
+        );
+        // The Rovo CLI reads `~/.agents/skills` itself, so an install for it writes only that copy.
+        assert_eq!(
+            agent_skill_install_target_roots(home, &["rovodev".to_string()]).expect("roots"),
+            vec![home.join(CANONICAL_AGENT_SKILLS_DIR)]
+        );
+        // Older builds linked into the Rovo Dev CLI's folder; Uninstall still looks there.
+        let roots = agent_skills_remote::installed_skill_roots(home);
+        assert!(roots.contains(&home.join(".rovo/skills")));
+        assert!(roots.contains(&home.join(".rovodev/skills")));
     }
 
     #[test]
