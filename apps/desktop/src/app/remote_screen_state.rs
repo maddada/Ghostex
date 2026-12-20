@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
     ) {
         let key = machine_key(&machine);
         if machine.is_local() {
-            self.remote_screen_sync_asks(&status, cx);
+            self.remote_screen_sync_asks(&status, None, cx);
             // Broadcast mode follows this computer's screen being shared (broadcast_auto.rs). The
             // first status after a start also turns off a Broadcast mode this computer turned on
             // for a sharing that ended while the app was closed.
@@ -337,6 +337,7 @@ impl GhostexGpuiApp {
     fn remote_screen_sync_asks(
         &mut self,
         status: &RemoteScreenStatus,
+        retry: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
         let old = status_of("");
@@ -362,7 +363,10 @@ impl GhostexGpuiApp {
             }
         }
         for pending in &status.pending_approvals {
-            if same_words && shown.contains(&pending.approval_id) {
+            if same_words
+                && shown.contains(&pending.approval_id)
+                && retry != Some(pending.approval_id.as_str())
+            {
                 continue;
             }
             let device = if pending.device_name.trim().is_empty() {
@@ -399,6 +403,25 @@ impl GhostexGpuiApp {
         }
     }
 
+    // A click closes the notice. The same phone joins its pending request on reconnect,
+    // so no new event would bring it back. Ask again without replaying the decision.
+    fn retry_remote_screen_ask(&mut self, approval_id: &str, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(status) = status_of("") else {
+            return false;
+        };
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        if !status.enabled
+            || !status
+                .pending_approvals
+                .iter()
+                .any(|pending| pending.approval_id == approval_id && pending.expires_at_ms > now)
+        {
+            return false;
+        }
+        self.remote_screen_sync_asks(&status, Some(approval_id), cx);
+        true
+    }
+
     /// Decline, Allow once or Always allow on the ask-once notice.
     pub(crate) fn remote_screen_answer(
         &mut self,
@@ -412,14 +435,18 @@ impl GhostexGpuiApp {
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {
-                let message = match error.code.as_deref() {
-                    Some("unauthorized" | "forbidden") => {
-                        "Ghostex couldn't verify your answer. Try Open screen again on the other device."
-                    }
-                    Some("notFound" | "remoteScreenOff") => &error.message,
-                    _ => "Try Open screen again on the other device.",
-                };
                 let _ = this.update(cx, |this, cx| {
+                    let message = match error.code.as_deref() {
+                        Some("unauthorized" | "forbidden") => {
+                            if this.retry_remote_screen_ask(&approval_id, cx) {
+                                "Ghostex couldn't verify your answer. Choose again on this computer."
+                            } else {
+                                "Ghostex couldn't verify your answer. Try Open screen again on the other device."
+                            }
+                        }
+                        Some("notFound" | "remoteScreenOff") => &error.message,
+                        _ => "Try Open screen again on the other device.",
+                    };
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Answer did not go through",
