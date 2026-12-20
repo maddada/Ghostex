@@ -170,7 +170,7 @@ impl SingleLineCard {
     /// hover wash takes. Its border stays one transparent scaled pixel, which `header_height`
     /// leaves room for, so a card is as tall as before it lost its box.
     ///
-    /// CDXC:SessionChat 2026-12-05 DECISION: User, of the cards under "Working" (Edited 1 file, 5 tool calls, Message to "…") at 44px with a 28px icon tile and about 9px between them while the tool calls inside a group were already compact: "i want these to be more compact please ... i see that the tool calls inside are compact enough basically but i want the outer ones to be just as compact basically ... and we need this to apply on phone too". Picked on the options page (arch-pm pages/compact-tool-cards.html): C1 "slim" (Option 1, Slim cards: the inner rows' 36px height, their 22px tile and 14px text, cards 4px apart on an opened line's rail, `RAIL_ROW_GAP` in quiet_view.rs), C2 "without bg" (no fill and no border; an opened card's body sits indented under its header with a thin hairline on its left, `open_body`, so it is still clear what belongs to it; the header keeps the usual hover wash) and C3 "phone same". Every one-line card takes it, keeping the 2026-10-18 rule that they all look alike; the relayed approval keeps its box (`boxed_shell`), as the notices and approvals keep theirs. Supersedes the 44px height, 28px tile, fill and hairline of the 2026-10-18 decision below. The phone matches (singleLineCard.tsx `singleLineShell`).
+    /// CDXC:SessionChat 2026-12-05 DECISION: User, of the cards under "Working" (Edited 1 file, 5 tool calls, Message to "…") at 44px with a 28px icon tile and about 9px between them while the tool calls inside a group were already compact: "i want these to be more compact please ... i see that the tool calls inside are compact enough basically but i want the outer ones to be just as compact basically ... and we need this to apply on phone too". Picked on the options page (arch-pm pages/compact-tool-cards.html): C1 "slim" (Option 1, Slim cards: the inner rows' 36px height, their 22px tile and 14px text, cards 4px apart on an opened line's rail, `RAIL_ROW_GAP` in quiet_view.rs), C2 "without bg" (no fill and no border; an opened card's body sits indented under its header with a thin hairline on its left, `open_body`, so it is still clear what belongs to it; the header keeps the usual hover wash) and C3 "phone same". Every one-line card takes it, keeping the 2026-10-18 rule that they all look alike; waiting approvals keep their box. Supersedes the 44px height, 28px tile, fill and hairline of the 2026-10-18 decision below. The phone matches (singleLineCard.tsx `singleLineShell`).
     pub(super) fn shell<E: Styled>(&self, element: E, p: &ChatAppearance) -> E {
         element
             .rounded(px(self.radius * p.scale))
@@ -179,7 +179,7 @@ impl SingleLineCard {
     }
 
     /// The shell with its box: the input tone's fill and the hairline, for a one-line card that
-    /// waits on the reader (the relayed approval) and keeps standing out from the work around it.
+    /// waits on the reader (the workflow card) and keeps standing out from the work around it.
     pub(super) fn boxed_shell<E: Styled>(&self, element: E, p: &ChatAppearance) -> E {
         element
             .rounded(px(self.radius * p.scale))
