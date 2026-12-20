@@ -206,10 +206,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                     .and_then(Value::as_str)
                     .unwrap_or_default()
             };
+            let raw_reply = action.param("reply").and_then(Value::as_str);
             effects.extend(crate::questions::later::reply(
                 state,
                 field("id"),
                 field("text"),
+                raw_reply,
             ));
         }
         // A page the desktop floated itself (page_card.rs): the core never saw it open.

@@ -11,7 +11,6 @@
 //! (rather than the page calling `window.close()` after the hand-off), so the answers are with the
 //! app before the page goes away.
 
-use ghostex_gx_core::pending_actions::{PendingAction, page_action_kind};
 use gpui::{Context, Entity, Window};
 use serde_json::Value;
 
@@ -20,7 +19,7 @@ use crate::app::element::CefSurface;
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
 
 /// Added to every document the page window loads, with the page bridge's queue.
-const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
+pub(crate) const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
 
 impl GpuiVisualPageModalWindow {
     /// Installs the page's one bridge, for Dictate (where the app dictates) and for Send and
@@ -106,30 +105,14 @@ impl GpuiVisualPageModalWindow {
         } else {
             page_title.to_string()
         };
-        let address = self
-            .url
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(&self.url)
-            .trim_end_matches('/');
-        let action = PendingAction {
-            id: format!(
-                "page\u{1f}{}\u{1f}{page_id}",
-                machine_id.as_deref().unwrap_or("local")
-            ),
-            kind: page_action_kind(body),
+        crate::app::pending_actions::enqueue_live_page_submit(
+            &page_id,
+            &self.url,
+            body,
             subject,
             machine_id,
-            url: format!("{address}/answers"),
-            body: body.to_string(),
-            created_at_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as i64)
-                .unwrap_or_default(),
-            attempts: 0,
-            failure: None,
-        };
-        crate::app::pending_actions::enqueue(action, cx);
+            cx,
+        );
         // The page answered: its pill and question counts go with the window.
         self.page_answered = Some(true);
         let modal = cx.weak_entity();

@@ -19,15 +19,16 @@ use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
     PENDING_ACTION_AUTO_ATTEMPTS, PENDING_ACTION_TRY_TIMEOUT_MS, PendingAction, PendingActionKind,
-    PendingActionOutcome, pending_action_call_outcome, pending_action_outcome,
+    PendingActionOutcome, page_action_kind, pending_action_call_outcome, pending_action_outcome,
     pending_action_retry_delay_ms, pending_action_row,
 };
 use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{RecordStore, gx_rpc, remove_record, scan_record_raw, write_record};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
 
 const MIB: i64 = 1024 * 1024;
@@ -56,9 +57,172 @@ struct PendingActions {
     queued: Vec<Queued>,
     /// Every workspace window's app, redrawn when a row changes.
     apps: Vec<WeakEntity<GhostexGpuiApp>>,
+    /// Every open native chat view, notified synchronously when a Live page submit starts,
+    /// settles, or fails so the Inbox, Work panel, Catch up and counts update in the same frame.
+    chats: Vec<WeakEntity<NativeChatView>>,
 }
 
 impl Global for PendingActions {}
+
+enum PageActionPhase<'a> {
+    Pending,
+    Settled,
+    Failed(&'a str),
+}
+
+fn page_id_of(action: &PendingAction) -> Option<&str> {
+    match action.kind {
+        PendingActionKind::PageSend | PendingActionKind::PageArchive => action
+            .id
+            .rsplit('\u{1f}')
+            .next()
+            .filter(|id| !id.is_empty()),
+        PendingActionKind::ShareLink => None,
+    }
+}
+
+fn machine_matches(action_machine_id: Option<&str>, chat_machine_id: &str) -> bool {
+    match action_machine_id {
+        None => chat_machine_id.is_empty() || chat_machine_id == ghostex_gx_core::LOCAL_MACHINE_ID,
+        Some(id) => chat_machine_id == id,
+    }
+}
+
+/// Registers an open `NativeChatView` so pending Live page submits notify it synchronously.
+pub(crate) fn register_chat_view(chat: WeakEntity<NativeChatView>, cx: &mut App) {
+    let queue = cx.default_global::<PendingActions>();
+    queue.chats.retain(|existing| existing.upgrade().is_some());
+    if !queue.chats.iter().any(|existing| existing == &chat) {
+        queue.chats.push(chat);
+    }
+}
+
+/// Currently in-flight Live page submits for `chat_machine_id`, replayed into a newly started
+/// chat runtime so a reopened or refreshed chat never flashes an already-submitted page.
+pub(crate) fn in_flight_page_submits(
+    chat_machine_id: &str,
+    cx: &App,
+) -> Vec<(String, bool, i64)> {
+    let Some(queue) = cx.try_global::<PendingActions>() else {
+        return Vec::new();
+    };
+    queue
+        .queued
+        .iter()
+        .filter(|queued| {
+            queued.action.failure.is_none()
+                && machine_matches(queued.action.machine_id.as_deref(), chat_machine_id)
+        })
+        .filter_map(|queued| {
+            let page_id = page_id_of(&queued.action)?.to_string();
+            let seen_only = queued.action.kind == PendingActionKind::PageArchive;
+            Some((page_id, seen_only, queued.action.created_at_ms))
+        })
+        .collect()
+}
+
+/// Queues a Live page's Send / Skip all / Seen / Archive into the pending actions queue and
+/// notifies every open chat view on that computer in the same turn.
+pub(crate) fn enqueue_live_page_submit(
+    page_id: &str,
+    page_url: &str,
+    body: &str,
+    subject: String,
+    machine_id: Option<String>,
+    cx: &mut App,
+) {
+    let page_id = page_id.trim();
+    if page_id.is_empty() {
+        return;
+    }
+    let address = page_url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(page_url)
+        .trim_end_matches('/');
+    let url = if address.ends_with("/answers") {
+        address.to_string()
+    } else {
+        format!("{address}/answers")
+    };
+    let action = PendingAction {
+        id: format!(
+            "page\u{1f}{}\u{1f}{page_id}",
+            machine_id.as_deref().unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID)
+        ),
+        kind: page_action_kind(body),
+        subject,
+        machine_id,
+        url,
+        body: body.to_string(),
+        created_at_ms: now_ms(),
+        attempts: 0,
+        failure: None,
+    };
+    enqueue(action, cx);
+}
+
+fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'_>, cx: &mut App) {
+    let Some(page_id) = page_id_of(action) else {
+        return;
+    };
+    let seen_only = action.kind == PendingActionKind::PageArchive;
+    let chats: Vec<Entity<NativeChatView>> = cx
+        .try_global::<PendingActions>()
+        .map(|queue| {
+            queue
+                .chats
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .filter(|chat| {
+                    machine_matches(
+                        action.machine_id.as_deref(),
+                        &chat.read(cx).config.machine_id,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if chats.is_empty() {
+        return;
+    }
+    let toast_target = match phase {
+        PageActionPhase::Failed(err) if !err.is_empty() => chats
+            .iter()
+            .find(|chat| chat.read(cx).mentions_page(page_id))
+            .or_else(|| chats.first())
+            .map(Entity::entity_id),
+        _ => None,
+    };
+    for chat in chats {
+        let payload = match phase {
+            PageActionPhase::Pending => json!({
+                "type": "pageSubmitPending",
+                "pageId": page_id,
+                "seenOnly": seen_only,
+                "atMs": action.created_at_ms,
+            }),
+            PageActionPhase::Settled => json!({
+                "type": "pageSubmitSettled",
+                "pageId": page_id,
+                "seenOnly": seen_only,
+            }),
+            PageActionPhase::Failed(err) => {
+                let report_error = if toast_target == Some(chat.entity_id()) {
+                    err
+                } else {
+                    ""
+                };
+                json!({
+                    "type": "pageSubmitFailed",
+                    "pageId": page_id,
+                    "error": report_error,
+                })
+            }
+        };
+        chat.update(cx, |chat, cx| chat.invoke(payload, cx));
+    }
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -93,6 +257,7 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
         let kept = read.await;
         cx.update(|cx| {
             let mut start = Vec::new();
+            let mut notify_pending = Vec::new();
             let queue = cx.global_mut::<PendingActions>();
             for action in kept {
                 // An action queued since the read began is newer than its copy on disk.
@@ -105,11 +270,15 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
                 }
                 if action.failure.is_none() {
                     start.push(action.id.clone());
+                    notify_pending.push(action.clone());
                 }
                 queue.queued.push(Queued {
                     action,
                     sending: None,
                 });
+            }
+            for action in &notify_pending {
+                notify_chats_for_page_action(action, PageActionPhase::Pending, cx);
             }
             for id in start {
                 send(id, false, cx);
@@ -120,16 +289,27 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
     .detach();
 }
 
-/// Queues `action`, replacing a queued one with the same id, and starts sending it. Returns at
-/// once: the action is kept on disk and posted afterwards.
+/// Queues `action`, replacing a failed one with the same id, and starts sending it. Returns at
+/// once: any open chat hides the page in the same turn, and the disk write runs concurrently
+/// with the post so storage never stalls delivery.
 pub(crate) fn enqueue(action: PendingAction, cx: &mut App) {
     let queue = cx.default_global::<PendingActions>();
     let id = action.id.clone();
+    // Deduplicate double-clicks / double-hotkeys while an identical action is already in flight.
+    if queue
+        .queued
+        .iter()
+        .any(|queued| queued.action.id == id && queued.action.failure.is_none())
+    {
+        return;
+    }
     queue.queued.retain(|queued| queued.action.id != id);
+    let snapshot = action.clone();
     queue.queued.push(Queued {
         action,
         sending: None,
     });
+    notify_chats_for_page_action(&snapshot, PageActionPhase::Pending, cx);
     send(id, true, cx);
     publish(cx);
 }
@@ -138,39 +318,48 @@ pub(crate) fn enqueue(action: PendingAction, cx: &mut App) {
 fn run_command(command: PendingActionCommand, cx: &mut App) {
     match command {
         PendingActionCommand::Retry(id) => {
-            let Some(queued) = cx
-                .global_mut::<PendingActions>()
-                .queued
-                .iter_mut()
-                .find(|queued| queued.action.id == id)
-            else {
+            let Some(snapshot) = ({
+                let Some(queued) = cx
+                    .global_mut::<PendingActions>()
+                    .queued
+                    .iter_mut()
+                    .find(|queued| queued.action.id == id)
+                else {
+                    return;
+                };
+                queued.action.failure = None;
+                queued.action.attempts = 0;
+                Some(queued.action.clone())
+            }) else {
                 return;
             };
-            queued.action.failure = None;
-            queued.action.attempts = 0;
+            notify_chats_for_page_action(&snapshot, PageActionPhase::Pending, cx);
             send(id, true, cx);
         }
         PendingActionCommand::Dismiss(id) => {
-            cx.global_mut::<PendingActions>()
-                .queued
-                .retain(|queued| queued.action.id != id);
+            let removed = {
+                let queue = cx.global_mut::<PendingActions>();
+                let pos = queue.queued.iter().position(|queued| queued.action.id == id);
+                pos.map(|idx| queue.queued.remove(idx).action)
+            };
             forget(id, cx);
+            if let Some(action) = removed {
+                notify_chats_for_page_action(&action, PageActionPhase::Failed(""), cx);
+            }
         }
     }
     publish(cx);
 }
 
-/// Starts (or restarts) the tries of the queued action `id`; `write` keeps it on disk first.
+/// Starts (or restarts) the tries of the queued action `id`; `write` persists it concurrently so
+/// SQLite I/O never delays the network request.
 fn send(id: String, write: bool, cx: &mut App) {
+    if write && let Some(action) = queued_action(&id, cx) {
+        cx.spawn(async move |cx| keep(&action, cx).await).detach();
+    }
     let task = cx.spawn({
         let id = id.clone();
         async move |cx| {
-            if write {
-                let action = cx.update(|cx| queued_action(&id, cx));
-                if let Some(action) = action {
-                    keep(&action, cx).await;
-                }
-            }
             try_until_settled(id, cx).await;
         }
     });
@@ -259,7 +448,8 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
         .position(|queued| queued.action.id == id)?;
     let failed = match outcome {
         PendingActionOutcome::Done => {
-            queue.queued.remove(index);
+            let done_action = queue.queued.remove(index).action;
+            notify_chats_for_page_action(&done_action, PageActionPhase::Settled, cx);
             forget(id.to_string(), cx);
             publish(cx);
             return None;
@@ -280,8 +470,9 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
         }
     };
     let action = &mut queue.queued[index].action;
-    action.failure = Some(failed);
+    action.failure = Some(failed.clone());
     let action = action.clone();
+    notify_chats_for_page_action(&action, PageActionPhase::Failed(&failed), cx);
     cx.spawn(async move |cx| keep(&action, cx).await).detach();
     publish(cx);
     None

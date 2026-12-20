@@ -1401,8 +1401,10 @@ pub(crate) fn bump_queue_version(
     Ok(u64::try_from(version).unwrap_or(0))
 }
 
-fn inbox_versions() -> &'static Mutex<HashMap<(String, String), u64>> {
-    static VERSIONS: OnceLock<Mutex<HashMap<(String, String), u64>>> = OnceLock::new();
+fn inbox_versions() -> &'static std::sync::Mutex<std::collections::HashMap<(String, String), u64>> {
+    static VERSIONS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, String), u64>>,
+    > = std::sync::OnceLock::new();
     VERSIONS.get_or_init(Default::default)
 }
 

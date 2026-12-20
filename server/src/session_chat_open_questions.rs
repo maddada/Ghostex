@@ -374,6 +374,7 @@ fn recorded_count(session: &Value, ids_key: &str, count_key: &str, read: &[Strin
                 && !removed.iter().any(|skip| skip == id)
                 && !opened.iter().any(|skip| skip.eq_ignore_ascii_case(id))
                 && !read.iter().any(|skip| skip.eq_ignore_ascii_case(id))
+                && !crate::session_chat_resources::is_page_answered_immediately(id)
         })
         .count();
     if remaining == 0 {

@@ -516,3 +516,52 @@ pub(crate) fn pending_question_fill(
     (pending_question && settings["highlightPendingQuestions"].as_bool() == Some(true))
         .then(|| rgb(0xf472b6).opacity(0.12))
 }
+
+/// Live optimistic unread-ping counts reported by open `NativeChatView`s, keyed by
+/// `sidebar_session_id`. Entries hold a `WeakEntity` to the reporting chat view so they expire
+/// automatically once that chat view is dropped, keeping the sidebar pink dot and question
+/// highlight in lockstep with the Inbox in the exact same frame without timers.
+#[derive(Default)]
+pub(crate) struct OptimisticSidebarPings {
+    by_session: std::collections::HashMap<
+        String,
+        (gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>, u64),
+    >,
+}
+
+impl gpui::Global for OptimisticSidebarPings {}
+
+impl OptimisticSidebarPings {
+    /// Updates the optimistic unread-ping count for `sidebar_session_id`. Returns `true` when the
+    /// stored value changed (so the caller can notify the sidebar to repaint in the same frame).
+    pub(crate) fn set(
+        sidebar_session_id: &str,
+        view: gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+        count: u64,
+        cx: &mut gpui::App,
+    ) -> bool {
+        if sidebar_session_id.is_empty() {
+            return false;
+        }
+        let table = cx.default_global::<Self>();
+        table.by_session.retain(|_, (weak, _)| weak.upgrade().is_some());
+        if let Some((existing_view, existing_count)) = table.by_session.get_mut(sidebar_session_id) {
+            let changed = *existing_count != count;
+            *existing_view = view;
+            *existing_count = count;
+            return changed;
+        }
+        table
+            .by_session
+            .insert(sidebar_session_id.to_string(), (view, count));
+        true
+    }
+
+    /// Returns the live chat view's optimistic unread-ping count for `sidebar_session_id`, if a
+    /// mounted chat view currently owns it.
+    pub(crate) fn get(sidebar_session_id: &str, cx: &gpui::App) -> Option<u64> {
+        let table = cx.try_global::<Self>()?;
+        let (weak, count) = table.by_session.get(sidebar_session_id)?;
+        weak.upgrade().is_some().then_some(*count)
+    }
+}

@@ -178,6 +178,19 @@ pub(crate) fn forget_page_answered_immediately(page_id: &str) {
     }
 }
 
+/// Whether `page_id` has already been settled synchronously via `POST /visual/<id>/answers`
+/// (before the async transcript/open-questions refresh finishes).
+pub(crate) fn is_page_answered_immediately(page_id: &str) -> bool {
+    let key = page_id.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return false;
+    }
+    settled_pages_overlay()
+        .lock()
+        .ok()
+        .is_some_and(|map| map.contains_key(&key))
+}
+
 fn snapshot_settled_pages_overlay() -> HashMap<String, (bool, i64)> {
     settled_pages_overlay()
         .lock()

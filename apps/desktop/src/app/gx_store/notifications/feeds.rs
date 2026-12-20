@@ -20,6 +20,21 @@ use super::feed::read_notification_feed;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PendingFeedOpKind {
+    MarkRead(Vec<String>),
+    MarkUnread(String),
+    Dismiss(String),
+    MarkAllRead(Vec<String>),
+    ClearAll(Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PendingFeedOp {
+    pub(super) id: u64,
+    pub(super) kind: PendingFeedOpKind,
+}
+
 #[derive(Default)]
 pub(crate) struct NotificationFeedsHost {
     /// Each computer's last state message.
@@ -35,12 +50,15 @@ pub(crate) struct NotificationFeedsHost {
     /// `finished` -> `needsInput`). Overlaid during merge so in-flight refreshes, multi-machine
     /// merges, or older daemons predating `markAllSeen` never flash the badge back.
     optimistically_seen: BTreeMap<MachineId, HashSet<(String, String)>>,
-    /// Row ids currently being marked read on each machine (while `markShownRead` or its per-row
-    /// `markRead` fallback loop is in flight), so intermediate `notificationFeedChanged` refreshes
-    /// keep those rows marked `read: true, seen: true` with no count flash between rows.
-    pending_mark_read: BTreeMap<MachineId, HashSet<String>>,
-    /// Count of in-flight `markShownRead` / fallback `markRead` requests per machine.
-    in_flight_mark_read: BTreeMap<MachineId, usize>,
+    /// Monotonic id generator for optimistic bell operations.
+    next_op_id: u64,
+    /// Ordered in-flight optimistic operations per machine, replayed on top of every incoming feed
+    /// snapshot so intermediate refreshes never flicker rows back, and removed on settle or
+    /// rollback on failure.
+    pending_ops: BTreeMap<MachineId, Vec<PendingFeedOp>>,
+    /// Highest op id whose server response has been applied to `feeds[machine]`, preventing an
+    /// older out-of-order HTTP reply from overwriting a newer operation's server state.
+    last_applied_op_id: BTreeMap<MachineId, u64>,
 }
 
 impl NotificationFeedsHost {
@@ -68,45 +86,67 @@ impl NotificationFeedsHost {
                 self.optimistically_seen.remove(machine);
             }
         }
-        if let Some(pending) = self.pending_mark_read.get_mut(machine) {
-            pending.remove(id);
-            if pending.is_empty() {
-                self.pending_mark_read.remove(machine);
-            }
-        }
     }
 
-    pub(super) fn begin_mark_read(&mut self, machine: &MachineId, ids: &[String]) -> u64 {
+    /// Starts an optimistic feed mutation on `machine`. Returns `None` if an identical mutation is
+    /// already in flight (double-click deduplication).
+    pub(super) fn begin_op(
+        &mut self,
+        machine: &MachineId,
+        kind: PendingFeedOpKind,
+    ) -> Option<(u64, u64)> {
+        if self
+            .pending_ops
+            .get(machine)
+            .is_some_and(|ops| ops.iter().any(|op| op.kind == kind))
+        {
+            return None;
+        }
+        self.next_op_id = self.next_op_id.wrapping_add(1).max(1);
+        let op_id = self.next_op_id;
         let epoch = self.bump_epoch(machine);
-        let pending = self.pending_mark_read.entry(machine.clone()).or_default();
-        for id in ids {
-            pending.insert(id.clone());
-        }
-        *self.in_flight_mark_read.entry(machine.clone()).or_insert(0) += 1;
-        epoch
+        self.pending_ops
+            .entry(machine.clone())
+            .or_default()
+            .push(PendingFeedOp { id: op_id, kind });
+        Some((op_id, epoch))
     }
 
-    pub(super) fn finish_mark_read(&mut self, machine: &MachineId) {
-        let remaining = match self.in_flight_mark_read.get_mut(machine) {
-            Some(count) => {
-                *count = count.saturating_sub(1);
-                *count
+    /// Finishes an optimistic feed mutation. Applies `message` only if no newer operation already
+    /// applied its server reply; on `None` (failure), drops only this op so the item restores to
+    /// its exact previous position while other concurrent ops stay active.
+    pub(super) fn finish_op(
+        &mut self,
+        machine: &MachineId,
+        op_id: u64,
+        message: Option<Value>,
+    ) -> bool {
+        if let Some(ops) = self.pending_ops.get_mut(machine) {
+            ops.retain(|op| op.id != op_id);
+            if ops.is_empty() {
+                self.pending_ops.remove(machine);
             }
-            None => 0,
-        };
-        if remaining == 0 {
-            self.in_flight_mark_read.remove(machine);
-            self.pending_mark_read.remove(machine);
         }
+        let Some(message) = message else {
+            return false;
+        };
+        let last = self.last_applied_op_id.get(machine).copied().unwrap_or(0);
+        if op_id >= last {
+            self.last_applied_op_id.insert(machine.clone(), op_id);
+            self.hold(machine.clone(), message);
+        }
+        true
     }
 
-    pub(super) fn has_in_flight_mark_read(&self, machine: &MachineId) -> bool {
-        self.in_flight_mark_read.get(machine).copied().unwrap_or(0) > 0
+    pub(super) fn has_in_flight_ops(&self, machine: &MachineId) -> bool {
+        self.pending_ops
+            .get(machine)
+            .is_some_and(|ops| !ops.is_empty())
     }
 
     /// Keeps a computer's fresh feed without merging; the caller merges once for several.
     pub(super) fn hold(&mut self, machine: MachineId, message: Value) {
-        let in_flight = self.has_in_flight_mark_read(&machine);
+        let in_flight = self.has_in_flight_ops(&machine);
         if let Some(seen) = self.optimistically_seen.get_mut(&machine) {
             if let Some(items) = message.get("items").and_then(Value::as_array) {
                 seen.retain(|(id, kind)| {
@@ -127,8 +167,8 @@ impl NotificationFeedsHost {
     fn overlaid_feed(&self, machine: &MachineId) -> Option<Cow<'_, Value>> {
         let raw = self.feeds.get(machine)?;
         let seen = self.optimistically_seen.get(machine);
-        let pending_read = self.pending_mark_read.get(machine);
-        if seen.is_none_or(HashSet::is_empty) && pending_read.is_none_or(HashSet::is_empty) {
+        let ops = self.pending_ops.get(machine);
+        if seen.is_none_or(HashSet::is_empty) && ops.is_none_or(Vec::is_empty) {
             return Some(Cow::Borrowed(raw));
         }
         let mut message = raw.clone();
@@ -139,32 +179,97 @@ impl NotificationFeedsHost {
         let mut counts: Option<(u64, u64, bool)> = None;
         if let Some(items) = message.get_mut("items").and_then(Value::as_array_mut) {
             let mut changed = false;
-            for item in items.iter_mut() {
-                let Some(object) = item.as_object_mut() else {
-                    continue;
-                };
-                let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
-                let kind = object
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let awaiting_approval = object.get("awaitingApproval") == Some(&Value::Bool(true));
-                if !awaiting_approval && pending_read.is_some_and(|ids| ids.contains(id)) {
-                    if object.get("read") != Some(&Value::Bool(true)) {
-                        object.insert("read".into(), Value::Bool(true));
-                        changed = true;
-                    }
-                    if object.get("seen") != Some(&Value::Bool(true)) {
+            if let Some(rows) = seen.filter(|rows| !rows.is_empty()) {
+                for item in items.iter_mut() {
+                    let Some(object) = item.as_object_mut() else {
+                        continue;
+                    };
+                    let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+                    let kind = object
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if rows
+                        .iter()
+                        .any(|(seen_id, seen_kind)| seen_id == id && seen_kind == kind)
+                        && object.get("seen") != Some(&Value::Bool(true))
+                    {
                         object.insert("seen".into(), Value::Bool(true));
                         changed = true;
                     }
-                } else if seen.is_some_and(|rows| {
-                    rows.iter()
-                        .any(|(seen_id, seen_kind)| seen_id == id && seen_kind == kind)
-                }) && object.get("seen") != Some(&Value::Bool(true))
-                {
-                    object.insert("seen".into(), Value::Bool(true));
-                    changed = true;
+                }
+            }
+            if let Some(ops) = ops {
+                for op in ops {
+                    match &op.kind {
+                        PendingFeedOpKind::MarkRead(ids) | PendingFeedOpKind::MarkAllRead(ids) => {
+                            for item in items.iter_mut() {
+                                let Some(object) = item.as_object_mut() else {
+                                    continue;
+                                };
+                                let id =
+                                    object.get("id").and_then(Value::as_str).unwrap_or_default();
+                                let awaiting_approval =
+                                    object.get("awaitingApproval") == Some(&Value::Bool(true));
+                                if !awaiting_approval && ids.iter().any(|target| target == id) {
+                                    if object.get("read") != Some(&Value::Bool(true)) {
+                                        object.insert("read".into(), Value::Bool(true));
+                                        changed = true;
+                                    }
+                                    if object.get("seen") != Some(&Value::Bool(true)) {
+                                        object.insert("seen".into(), Value::Bool(true));
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        PendingFeedOpKind::MarkUnread(target) => {
+                            for item in items.iter_mut() {
+                                let Some(object) = item.as_object_mut() else {
+                                    continue;
+                                };
+                                if object.get("id").and_then(Value::as_str) == Some(target.as_str())
+                                {
+                                    if object.get("read") != Some(&Value::Bool(false)) {
+                                        object.insert("read".into(), Value::Bool(false));
+                                        changed = true;
+                                    }
+                                    if object.get("seen") != Some(&Value::Bool(false)) {
+                                        object.insert("seen".into(), Value::Bool(false));
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        PendingFeedOpKind::Dismiss(target) => {
+                            let before = items.len();
+                            items.retain(|item| {
+                                let awaiting_approval =
+                                    item.get("awaitingApproval") == Some(&Value::Bool(true));
+                                awaiting_approval
+                                    || item.get("id").and_then(Value::as_str)
+                                        != Some(target.as_str())
+                            });
+                            if items.len() != before {
+                                changed = true;
+                            }
+                        }
+                        PendingFeedOpKind::ClearAll(ids) => {
+                            let before = items.len();
+                            items.retain(|item| {
+                                let awaiting_approval =
+                                    item.get("awaitingApproval") == Some(&Value::Bool(true));
+                                if awaiting_approval {
+                                    return true;
+                                }
+                                let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                                !ids.iter().any(|target| target == id)
+                            });
+                            if items.len() != before {
+                                changed = true;
+                            }
+                        }
+                    }
                 }
             }
             if changed {
@@ -341,8 +446,8 @@ impl GhostexGpuiApp {
         host.epochs.retain(|machine, _| listed(machine));
         host.optimistically_seen
             .retain(|machine, _| listed(machine));
-        host.pending_mark_read.retain(|machine, _| listed(machine));
-        host.in_flight_mark_read
+        host.pending_ops.retain(|machine, _| listed(machine));
+        host.last_applied_op_id
             .retain(|machine, _| listed(machine));
         host.remote_machines = machines
             .iter()

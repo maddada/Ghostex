@@ -745,24 +745,30 @@ pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
     effects
 }
 
-/// `questionsReply {id, text}`: the reader's own words on a whole form or page, from its dock
-/// row's Reply, sent to the agent as a message without touching the chat box. `text` comes already
-/// after its title and the questions it still asks ("Triage (Q12 to Q14): words", `extras::work_cards`), as a work
-/// item ask's Reply comes as "W7 Q12: words". The form or page stays open: the words answer none
-/// of its questions by themselves.
-pub fn reply(state: &mut ChatState, id: &str, text: &str) -> Vec<Effect> {
+/// `questionsReply {id, text, reply?}`: the reader's own words on a whole form or page, from its
+/// dock row's Reply, sent to the agent as a message without touching the chat box. `text` comes
+/// already after its title and the questions it still asks ("Triage (Q12 to Q14): words",
+/// `extras::work_cards`), as a work item ask's Reply comes as "W7 Q12: words". `raw_reply` (when
+/// provided) holds the untagged words typed by the reader so a failure restores the exact typed
+/// text into the Reply popover without duplicating the title/tags prefix. The form or page stays
+/// open: the words answer none of its questions by themselves.
+pub fn reply(state: &mut ChatState, id: &str, text: &str, raw_reply: Option<&str>) -> Vec<Effect> {
     let text = text.trim();
     if id.is_empty() || text.is_empty() {
         return Vec::new();
     }
     let row_key = format!("dock-questions:{id}");
+    let restore_text = raw_reply
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(text);
     // Double-click / double-hotkey dedupe: ignore while an identical reply is already in flight.
     if state
         .questions
         .later
         .reply_requests
         .values()
-        .any(|(key, words)| key == &row_key && words == text)
+        .any(|(key, words)| key == &row_key && words == restore_text)
     {
         return Vec::new();
     }
@@ -779,7 +785,7 @@ pub fn reply(state: &mut ChatState, id: &str, text: &str) -> Vec<Effect> {
         .questions
         .later
         .reply_requests
-        .insert(request_id, (row_key, text.to_string()));
+        .insert(request_id, (row_key, restore_text.to_string()));
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::SendSessionChatMessage,

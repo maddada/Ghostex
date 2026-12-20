@@ -7,6 +7,15 @@
 
 let frame = null;
 
+window.addEventListener('message', (event) => {
+  if (!frame || event.source !== frame.contentWindow) return;
+  const data = event.data;
+  if (!data || data.type !== 'ghostexPageSubmit') return;
+  if (typeof globalThis.ghostexCatchUpPageSubmit === 'function') {
+    globalThis.ghostexCatchUpPageSubmit(data);
+  }
+});
+
 function canvasOrigin() {
   const canvas = document.querySelector('canvas');
   const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
