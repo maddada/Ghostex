@@ -275,7 +275,12 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
     let releases_hold = (Some(descriptor.id.as_str()) == model_id.as_deref()
         || descriptor.id == "effort")
         && crate::menus::picker::hold_card::model_change_failed(state);
-    if !scoped && !releases_hold {
+    let force = action
+        .params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !force && !scoped && !releases_hold {
         if let Some(value) = &value {
             if options
                 .state
@@ -408,9 +413,5 @@ fn queue_effects(
         scope,
         context.random_id(0),
     );
-    vec![Effect::WriteStorage {
-        key: crate::menus::picker::selection::scoped_model_outbox_key(state),
-        value: Some(serde_json::to_string(&intent).unwrap_or_else(|_| "null".to_string())),
-        durable: true,
-    }]
+    crate::menus::picker::settle::store_pick(state, intent)
 }

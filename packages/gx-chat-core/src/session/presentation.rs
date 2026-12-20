@@ -58,10 +58,16 @@ pub struct PresentationCache {
 /// was minutes. A core that has heard gxserver keeps what it learned and takes from the cache only
 /// what it still lacks.
 pub fn seed(state: &mut ChatState, initial: Option<&Value>) {
-    let snapshot = match initial {
+    let mut snapshot = match initial {
         Some(Value::Object(entries)) => entries.clone(),
         _ => Map::new(),
     };
+    // Optional launch-only hints (`availableAgents`, `enabledAgentIcons`, `nonCliMode`) seed a
+    // brand-new draft before the first `readSessionChat` returns, and are stripped from the
+    // persisted presentation cache snapshot so `UpdatePresentation` keeps its compact schema.
+    let initial_available_agents = snapshot.remove("availableAgents");
+    let initial_enabled_icons = snapshot.remove("enabledAgentIcons");
+    let initial_non_cli_mode = snapshot.remove("nonCliMode");
     state.session.presentation.serialized =
         serde_json::to_string(&Value::Object(snapshot.clone())).unwrap_or_default();
     state.session.presentation.snapshot = snapshot;
@@ -83,12 +89,33 @@ pub fn seed(state: &mut ChatState, initial: Option<&Value>) {
     // Three-state: a core that has heard gxserver may have cleared it on purpose (a promoted draft).
     if !heard {
         state.session.session_agent_id = text(SESSION_AGENT_ID);
+        if let Some(agents) = initial_available_agents.filter(Value::is_array) {
+            state.session.available_agents = Some(agents);
+        }
+        if let Some(icons) = initial_enabled_icons.as_ref().and_then(Value::as_array) {
+            let list: Vec<String> = icons
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            if !list.is_empty() {
+                state.session.enabled_agent_icons = Some(list);
+            }
+        }
+        if let Some(non_cli) = initial_non_cli_mode.as_ref().and_then(Value::as_bool) {
+            state.session.non_cli_mode = non_cli;
+        }
     }
     if !heard || state.session.selected_options.is_none() {
-        state.session.selected_options = cache
+        let next = cache
             .get(SELECTED_OPTIONS)
             .filter(|options| options.is_object())
             .cloned();
+        if next != state.session.selected_options {
+            state.session.selected_options = next;
+            state.session.selected_options_generation =
+                state.session.selected_options_generation.wrapping_add(1);
+        }
     }
     state.transcript_view.working_directory = text(WORKING_DIRECTORY);
 }

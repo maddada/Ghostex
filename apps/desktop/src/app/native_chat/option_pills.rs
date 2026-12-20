@@ -38,7 +38,16 @@ fn pill(
     let bounds = store.unwrap_or_else(|| Rc::new(Cell::new(gpui::Bounds::default())));
     let measured = bounds.clone();
     let scale = appearance.scale;
-    let loading = label.is_empty();
+    // The merged pill: the picker's own label, then its reasoning and context window, muted.
+    // Resolve `display` before `loading` so a concrete `modelMenu.pill.label` renders immediately
+    // instead of drawing the gray skeleton while `optionLabels.model` is still catching up
+    // (matching `option_pills_width` below).
+    let merged = kind == "model" && values["modelMenu"].is_object();
+    let display = values["modelMenu"]["pill"]["label"]
+        .as_str()
+        .filter(|value| merged && !value.is_empty())
+        .unwrap_or(label);
+    let loading = display.is_empty();
     let icon_only = kind == "mode";
     // CDXC:SessionChat 2026-10-27 WHY: Codex's permission mode can stay unknown until its next turn (a `/clear` wipes the line that named it), so an unread mode still opens the Mode menu, whose rows are known, instead of waiting on a reading that may not come.
     let title = if loading && kind == "mode" {
@@ -47,7 +56,7 @@ fn pill(
         format!("Reading {}…", kind)
     } else {
         format!(
-            "{}: {label}",
+            "{}: {display}",
             match kind {
                 "model" => "Model",
                 "mode" => "Mode",
@@ -61,9 +70,9 @@ fn pill(
         values["modelMenu"]["pill"]["tooltip"]
             .as_str()
             .filter(|_| merged_menu(values))
-            .unwrap_or(label)
+            .unwrap_or(display)
     } else {
-        label
+        display
     };
     let tooltip = if !loading && kind != "mode" {
         let shortcut = crate::app::hotkeys::gpui_configured_hotkey_label("openModelPicker");
@@ -85,13 +94,6 @@ fn pill(
     // CDXC:SessionChat 2026-10-18 WHY: The pill shows the full model name and lets its width cap
     // cut it, instead of the core's 20-character `modelDisplay`, which cut names short with the
     // row half empty.
-    let display = label;
-    // The merged pill: the picker's own label, then its reasoning and context window, muted.
-    let merged = kind == "model" && values["modelMenu"].is_object();
-    let display = values["modelMenu"]["pill"]["label"]
-        .as_str()
-        .filter(|_| merged)
-        .unwrap_or(display);
     let suffix = values["modelMenu"]["pill"]["suffix"]
         .as_str()
         .filter(|_| merged && !loading)
