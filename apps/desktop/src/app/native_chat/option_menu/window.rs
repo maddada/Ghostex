@@ -90,7 +90,7 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     side_left: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
-    /// Where the open side list went from the picker.
+    /// Where the open side list went from the picker, or where one will go while none is open.
     pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
@@ -705,16 +705,19 @@ impl ChatOptionMenu {
         } else {
             height
         };
-        let side_list = self.side_list.then(|| {
+        let place_beside = |left: Pixels, right: Pixels, width: Pixels| {
             side_list_place(
-                anchor.left(),
-                anchor.right(),
+                left,
+                right,
                 width,
                 available.left() + margin,
                 available.right() - margin,
                 px(4.0 * scale),
             )
-        });
+        };
+        let side_list = self
+            .side_list
+            .then(|| place_beside(anchor.left(), anchor.right(), width));
         if let Some(place) = side_list {
             self.side_list_place = place;
         }
@@ -779,6 +782,11 @@ impl ChatOptionMenu {
             ),
             size(width, height),
         );
+        // The picker's chevrons point at the side its lists will open on.
+        if rows.first().is_some_and(|row| row["modelMenu"].is_object()) {
+            let list = px(super::model_menu::FLYOUT_WIDTH * scale);
+            self.side_list_place = place_beside(bounds.left(), bounds.right(), list);
+        }
         let menu = cx.entity();
         let parent = self.parent;
         #[cfg(target_os = "linux")]
@@ -1258,7 +1266,7 @@ impl NativeChatView {
             reopening: false,
             side_left: false,
             side_list: false,
-            side_list_place: SideListPlace::Left,
+            side_list_place: SideListPlace::Right,
             anchors: vec![],
             parent,
             compact: below,
