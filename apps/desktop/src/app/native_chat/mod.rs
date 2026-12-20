@@ -122,7 +122,7 @@ mod resource_modal;
 mod rewind;
 mod row_click;
 mod row_motion;
-mod rpc;
+pub(crate) mod rpc;
 mod run_command;
 mod run_location;
 mod runtime_worker;

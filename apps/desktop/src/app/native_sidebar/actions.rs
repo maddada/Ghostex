@@ -222,6 +222,11 @@ impl GhostexGpuiApp {
             return;
         }
         // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        #[cfg(not(ghostex_web))]
+        if command["type"] == "connectForScreen" {
+            self.connect_for_full_access(cx);
+            return;
+        }
         if command["type"] == "remoteScreenSettings" {
             self.route_remote(
                 crate::app::window::settings_modal::SettingsOpenRequest {

@@ -206,13 +206,13 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_read_remote_sidebar_hud(&mut self, machine_id: &str, cx: &mut gpui::Context<Self>) {
+    pub(in crate::app::gx_store) fn gx_store_read_remote_sidebar_hud(
+        &mut self,
+        machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // A machine with no tunnel has nobody to ask, as the runtime's request would have failed.
-        let Some(target) = self
-            .remote_gxserver_connections
-            .get(machine_id)
-            .map(|connection| connection.request_target())
-        else {
+        let Some(target) = self.gpui_remote_gxserver_request_target(machine_id) else {
             return;
         };
         if !self

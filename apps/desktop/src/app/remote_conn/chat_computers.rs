@@ -116,6 +116,25 @@ impl GhostexGpuiApp {
                 },
             );
         }
+        for (id, name, allowed) in self.linked_computers() {
+            computers.insert(
+                id.into(),
+                SessionComputer {
+                    name: name.into(),
+                    remote: true,
+                    machine_id: Some(id.into()),
+                    server_id: crate::app::gx_store::linked::server(id).map(str::to_owned),
+                    offline: !allowed
+                        || !self
+                            .remote_machine_connect_states
+                            .get(id)
+                            .is_some_and(|s| s == "connected"),
+                    answered_at_ms: checks().get(id).and_then(|c| c.answered_at_ms),
+                    setup_problem: !allowed,
+                    ..Default::default()
+                },
+            );
+        }
         crate::app::gx_chat::computers::publish(computers);
     }
 
@@ -126,12 +145,22 @@ impl GhostexGpuiApp {
         machine_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        let started = std::time::Instant::now();
         let target = self.gpui_remote_gxserver_request_target(&machine_id);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let answered = background
                 .spawn(async move {
                     target.is_some_and(|target| {
+                        if crate::app::gx_store::linked::server(&target.machine_id).is_some() {
+                            return gpui_remote_gxserver_rpc_result(
+                                &target,
+                                "/api/listProjects",
+                                &serde_json::json!({}),
+                                CHECK_TIMEOUT,
+                            )
+                            .is_ok();
+                        }
                         matches!(
                             gpui_remote_health_probe(
                                 target.local_port,
@@ -152,6 +181,9 @@ impl GhostexGpuiApp {
                         check.answered_at_ms = Some(now_ms());
                     }
                 }
+                if !answered && crate::app::gx_store::linked::server(&machine_id).is_some() {
+                    this.link_check_failed(&machine_id, started, cx);
+                }
                 this.publish_session_chat_computers();
                 cx.notify();
             });
@@ -165,7 +197,9 @@ impl GhostexGpuiApp {
         machine_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.remote_gxserver_connections.contains_key(machine_id) {
+        if self.remote_gxserver_connections.contains_key(machine_id)
+            || crate::app::gx_store::linked::server(machine_id).is_some()
+        {
             self.check_session_chat_computer(machine_id.to_string(), cx);
             return;
         }

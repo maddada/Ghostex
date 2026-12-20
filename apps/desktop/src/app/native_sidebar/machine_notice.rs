@@ -98,6 +98,11 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(ghostex_web))]
+        if crate::app::gx_store::linked::server(&notice.machine_id).is_some() {
+            // The header already explains this link. The SSH retry would have no target.
+            return div().into_any_element();
+        }
         let content = if notice.busy || notice.collapsed {
             self.render_native_sidebar_machine_pill(notice, appearance, cx)
         } else {

@@ -78,6 +78,7 @@ impl GhostexGpuiApp {
                     .map(|bootstrap| (bootstrap.base_url.clone(), bootstrap.auth_token.clone()))
             } else {
                 self.gpui_remote_gxserver_request_target(&machine_id)
+                    .filter(|t| t.local_port != 0)
                     .map(|target| {
                         (
                             format!("http://127.0.0.1:{}", target.local_port),

@@ -216,6 +216,10 @@ impl GhostexGpuiApp {
             None,
         )];
         for tab in &self.gx_store.sidebar_list.last_inputs.host.machines {
+            #[cfg(not(ghostex_web))]
+            if crate::app::gx_store::linked::server(&tab.machine_id).is_some() {
+                continue;
+            }
             if tab.machine_id == LOCAL_MACHINE_ID
                 || tab.this_computer
                 || tab.state != ghostex_gx_core::MACHINE_STATE_CONNECTED

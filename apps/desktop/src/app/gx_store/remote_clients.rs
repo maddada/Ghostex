@@ -140,6 +140,10 @@ pub(super) struct RemotePumpOutcome {
 /// Every remote machine's client, and the machine tabs the sidebar draws.
 #[derive(Default)]
 pub(crate) struct RemoteClients {
+    pub(super) links: BTreeMap<String, super::linked::Link>,
+    // Two opens of the same row may disagree about keeping keyboard focus.
+    pub(crate) linked_open_generation: u64,
+    pub(super) reading_links: std::collections::BTreeSet<String>,
     clients: BTreeMap<String, RemoteClient>,
     /// Never reused, never reset: see [`RemoteClient::generation`].
     next_generation: u64,
@@ -385,7 +389,14 @@ impl GhostexGpuiApp {
         // One settings read per reconcile: the order is what the tabs are drawn in and the map is
         // what every membership test below asks. The revision says whether the file has been read
         // at all, which is what the machine-tab correction below is gated on.
-        let (ordered, settings_revision) = enabled_remote_machines();
+        let (mut ordered, settings_revision) = enabled_remote_machines();
+        ordered.extend(
+            self.gx_store
+                .remote
+                .links
+                .iter()
+                .map(|(id, row)| (id.clone(), row.name.clone())),
+        );
         let enabled: BTreeMap<&str, &str> = ordered
             .iter()
             .map(|(machine_id, label)| (machine_id.as_str(), label.as_str()))
@@ -476,7 +487,9 @@ impl GhostexGpuiApp {
         // only for one the store holds nothing for: a machine whose client is running holds
         // something newer than any stored copy.
         for machine_id in enabled.keys() {
-            if connected.contains_key(*machine_id) {
+            if connected.contains_key(*machine_id)
+                || self.gx_store.remote.links.contains_key(*machine_id)
+            {
                 continue;
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);
@@ -1215,6 +1228,7 @@ fn tell_apart_same_names(tabs: &mut [MachineTabInput]) {
             continue;
         }
         let tag = address(&tab.machine_id)
+            .or_else(|| super::linked::server(&tab.machine_id).map(str::to_owned))
             .unwrap_or_else(|| tab.machine_id.chars().take(4).collect::<String>());
         tab.label = format!("{} · {tag}", tab.label.trim());
     }
