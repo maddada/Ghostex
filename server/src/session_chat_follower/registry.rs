@@ -247,7 +247,22 @@ pub(crate) fn sync_session_chat_follower_for_session(
         Arc::new(move |mode| {
             let mut detection = match mode {
                 crate::session_chat_options::SessionChatOptionsReadMode::Cached => {
-                    detector.cached(&project_id, &session_id)
+                    let mut cached = detector.cached(&project_id, &session_id);
+                    if cached.options.is_none() && !detector.has_entry(&project_id, &session_id) {
+                        let hook_state_directory =
+                            crate::session_chat_options::session_chat_hook_state_directory(&paths);
+                        cached.options = open_gxserver_database(&paths).ok().and_then(|db| {
+                            let repository = DomainRepository::new(&db, server_id.as_str());
+                            crate::session_chat_options::detect_session_chat_stored_options(
+                                &repository,
+                                &hook_state_directory,
+                                &project_id,
+                                &session_id,
+                                terminal_agent.as_deref(),
+                            )
+                        });
+                    }
+                    cached
                 }
                 crate::session_chat_options::SessionChatOptionsReadMode::Refresh => detector
                     .detect_blocking(&project_id, &session_id, terminal_agent.as_deref(), true),

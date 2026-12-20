@@ -175,13 +175,25 @@ pub async fn run_session_chat_follower(
     deadline is not an error — the startup probe below still runs.
     */
     if let Some(reader) = config.options_reader.clone() {
-        let _ = tokio::time::timeout(
-            SEED_OPTION_DETECTION_DEADLINE,
-            tokio::task::spawn_blocking(move || {
-                reader(crate::session_chat_options::SessionChatOptionsReadMode::Refresh)
-            }),
-        )
-        .await;
+        // Skip the redundant blocking probe if `readSessionChat` (or a prior follower) just warmed
+        // the option cache, and bound brand-new sessions without a conversation yet to the fast
+        // draft deadline so the initial WS snapshot frame arrives immediately with launch options.
+        let already_warm =
+            reader(crate::session_chat_options::SessionChatOptionsReadMode::Cached).attempted;
+        if !already_warm {
+            let deadline = if config.agent_session_id.is_none() {
+                crate::session_chat::DRAFT_SESSION_DETECTION_DEADLINE
+            } else {
+                SEED_OPTION_DETECTION_DEADLINE
+            };
+            let _ = tokio::time::timeout(
+                deadline,
+                tokio::task::spawn_blocking(move || {
+                    reader(crate::session_chat_options::SessionChatOptionsReadMode::Refresh)
+                }),
+            )
+            .await;
+        }
     }
 
     loop {

@@ -146,6 +146,21 @@ pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str)
     }
 }
 
+/// How long after `note_host_launch` a Native host is still expected to be initializing inside
+/// its shell before option detection falls back to a blocking zmx capture to check for a start
+/// failure. Explicit `startupError` reports from the host still surface immediately.
+const HOST_LAUNCH_BOOT_GRACE: Duration = Duration::from_secs(2);
+
+/// Whether `note_host_launch` recorded a start for `(project_id, session_id)` within the initial
+/// host boot grace window.
+pub(crate) fn launch_recently_started(project_id: &str, session_id: &str) -> bool {
+    HOST_LAUNCHES.lock().ok().is_some_and(|launches| {
+        launches
+            .get(&(project_id.to_string(), session_id.to_string()))
+            .is_some_and(|(at, _)| at.elapsed() < HOST_LAUNCH_BOOT_GRACE)
+    })
+}
+
 /// The failed start of a Native session whose host never ran, recorded once its launch is
 /// `NEVER_STARTED_AFTER` old. The caller has checked that no `acp-host` runs in its terminal.
 pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpStartupError> {

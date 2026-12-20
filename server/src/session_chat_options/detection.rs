@@ -1342,39 +1342,46 @@ pub fn detect_session_chat_terminal_state(
             let mut detection = SessionChatTerminalDetection::default();
             detection.options = options;
             let mut startup_failed = false;
-            let mut notice =
-                if let Some(err) = crate::acp::startup_error::get(project_id, session_id) {
-                    startup_failed = true;
-                    Some(crate::acp::startup_error::startup_error_notice(&err))
-                } else {
-                    acp_terminal_notice(None, Some(&session)).or_else(|| {
-                        // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
-                        // `zmxSessionName`, which no session row has (the field is `zmxName`), so
-                        // a Native host that never ran left the chat at "starting" for good.
-                        let zmx_name = crate::zmx::provider_zmx_session_name(&session).ok()?;
-                        if crate::acp::host_process_running(&zmx_name) {
-                            return None;
-                        }
-                        let on_screen = crate::zmx::read_zmx_session_history_capture(
-                            repository, project_id, session_id,
+            let mut notice = if let Some(err) =
+                crate::acp::startup_error::get(project_id, session_id)
+            {
+                startup_failed = true;
+                Some(crate::acp::startup_error::startup_error_notice(&err))
+            } else {
+                acp_terminal_notice(None, Some(&session)).or_else(|| {
+                    // A brand-new Native host is still spawning inside its shell right after
+                    // create/start; return launch options immediately instead of blocking on a
+                    // zmx socket capture (explicit `startupError` above still surfaces at once).
+                    if crate::acp::startup_error::launch_recently_started(project_id, session_id) {
+                        return None;
+                    }
+                    // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
+                    // `zmxSessionName`, which no session row has (the field is `zmxName`), so
+                    // a Native host that never ran left the chat at "starting" for good.
+                    let zmx_name = crate::zmx::provider_zmx_session_name(&session).ok()?;
+                    if crate::acp::host_process_running(&zmx_name) {
+                        return None;
+                    }
+                    let on_screen = crate::zmx::read_zmx_session_history_capture(
+                        repository, project_id, session_id,
+                    )
+                    .ok()
+                    .and_then(|capture| {
+                        crate::session_chat_start_failure::detect_agent_start_failure(
+                            repository,
+                            project_id,
+                            session_id,
+                            &capture.text,
                         )
-                        .ok()
-                        .and_then(|capture| {
-                            crate::session_chat_start_failure::detect_agent_start_failure(
-                                repository,
-                                project_id,
-                                session_id,
-                                &capture.text,
-                            )
-                        });
-                        let found = on_screen.or_else(|| {
-                            crate::acp::startup_error::never_started(project_id, session_id)
-                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
-                        })?;
-                        startup_failed = true;
-                        Some(found)
-                    })
-                };
+                    });
+                    let found = on_screen.or_else(|| {
+                        crate::acp::startup_error::never_started(project_id, session_id)
+                            .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                    })?;
+                    startup_failed = true;
+                    Some(found)
+                })
+            };
             if let Some(notice) = notice.as_mut() {
                 crate::session_chat_account_sign_in::enrich_notice(
                     repository, project_id, session_id, notice,

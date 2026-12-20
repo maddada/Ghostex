@@ -82,6 +82,11 @@ pub(crate) const SEED_OPTION_DETECTION_DEADLINE: Duration = Duration::from_milli
 /// How long a read waits for that probe when the session has not reported its conversation yet:
 /// its screen is all its chat can show (CDXC:SessionChat 2026-11-08 in session_chat_read.rs).
 pub(crate) const STARTING_SESSION_DETECTION_DEADLINE: Duration = Duration::from_millis(3_000);
+/// How long a brand-new draft chat read (or starting follower seed) waits for a cold live screen
+/// probe before answering with its stored launch/pin `selectedOptions` while the probe finishes
+/// warming the cache in the background. Unbounded terminal notice-admission probes (which omit
+/// `limit`) keep `STARTING_SESSION_DETECTION_DEADLINE` (GitHub #502).
+pub(crate) const DRAFT_SESSION_DETECTION_DEADLINE: Duration = Duration::from_millis(150);
 /// How long the steady-state model/effort/notice probe may take before the
 /// reconcile pass abandons it. The probe runs on the blocking pool but is
 /// awaited inline, so without a deadline a daemon that accepts the capture

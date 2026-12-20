@@ -380,12 +380,39 @@ async fn poll(
                 channel_key.1.clone(),
                 agent_for_reconcile.clone(),
             );
+            // Reset any 5s retry backoff on a model/option pick queued while this Native host was
+            // still starting so it applies right away now that the channel is live.
+            let wake_state = state.clone();
+            let wake_project = channel_key.0.clone();
+            let wake_session = channel_key.1.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::session_chat_model_selection::wake_for_session(
+                    &wake_state,
+                    &wake_project,
+                    &wake_session,
+                );
+            })
+            .await;
         }
         // Kick the chat queue right away so messages or thread reports queued while this session
         // was switching to Native drain as soon as the host channel comes online.
         crate::session_chat_queue_runtime::kick_session_chat_queue();
         read_persisted_acp_approval_level(state, &channel_key.0, &channel_key.1).await
     } else {
+        if newly_registered {
+            let wake_state = state.clone();
+            let wake_project = channel_key.0.clone();
+            let wake_session = channel_key.1.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::session_chat_model_selection::wake_for_session(
+                    &wake_state,
+                    &wake_project,
+                    &wake_session,
+                );
+            })
+            .await;
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
         None
     };
 

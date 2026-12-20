@@ -148,6 +148,22 @@ pub(crate) async fn selection_requested() {
     SELECTION_REQUESTED.notified().await;
 }
 
+/// Immediately wakes any queued model/option selection for `(project, session)` (resetting its
+/// retry backoff to `0`) when its Native/Pi/OMP host channel comes online so a pick made while a
+/// new session was starting applies right away instead of waiting out `RETRY_MS` (5s).
+pub(crate) fn wake_for_session(state: &AppState, project: &str, session: &str) {
+    let updated = open_gxserver_database(&state.paths).ok().is_some_and(|db| {
+        db.execute(
+            "UPDATE session_chat_model_selections SET retryAt = 0 WHERE projectId = ?1 AND sessionId = ?2 AND state = 'queued' AND retryAt > 0",
+            params![project, session],
+        )
+        .is_ok_and(|count| count > 0)
+    });
+    if updated {
+        SELECTION_REQUESTED.notify_one();
+    }
+}
+
 pub(crate) const SCOPE_SESSION: &str = "session";
 pub(crate) const SCOPE_DEFAULT: &str = "default";
 

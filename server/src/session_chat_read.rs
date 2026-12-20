@@ -461,6 +461,7 @@ pub(crate) async fn handle_read_session_chat_http(
             },
         );
     }
+    let has_limit = params.contains_key("limit");
     let limit = params
         .get("limit")
         .and_then(Value::as_i64)
@@ -959,8 +960,17 @@ pub(crate) async fn handle_read_session_chat_http(
         // show yet, so its read waits for the screen longer; a session with a conversation keeps
         // the short wait.
         let detector = SessionChatOptionDetector::new(state);
+        // A brand-new draft Chat View read (`available_agents.is_some()` with an explicit `limit`)
+        // already has launch/pin `selectedOptions` on disk and receives live updates over its chat
+        // stream, so never stall it for 3 seconds waiting on a booting CLI/ACP host. Notice
+        // admission probes (`probe_agents_chat_notice_admission`, which omit `limit`) keep the
+        // full `STARTING_SESSION_DETECTION_DEADLINE` so GitHub #502 is preserved.
         let detection_deadline = if agent_session_id.is_none() {
-            crate::session_chat::STARTING_SESSION_DETECTION_DEADLINE
+            if available_agents.is_some() && has_limit {
+                crate::session_chat::DRAFT_SESSION_DETECTION_DEADLINE
+            } else {
+                crate::session_chat::STARTING_SESSION_DETECTION_DEADLINE
+            }
         } else {
             crate::session_chat::SEED_OPTION_DETECTION_DEADLINE
         };
