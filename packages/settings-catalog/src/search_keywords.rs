@@ -121,6 +121,18 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:SessionChat 2026-11-19: Live pages were Ghostex pages (gx page) and inline HTML
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
+        // CDXC:AgentLauncher 2026-12-20 in default_agent.rs: the user searched for it and found nothing.
+        "defaultAgentId" => &[
+            "default",
+            "new chat agent",
+            "new session agent",
+            "starting agent",
+            "main agent",
+            "preferred agent",
+            "which agent",
+            "change agent",
+        ],
+        "defaultPromptAgent" | "defaultPromptAgentId" => &["default prompt agent", "prompt agent"],
         "titleGenerationAgent" | "sessionTitleGenerationAgent" => &[
             "title agent",
             "title generation",

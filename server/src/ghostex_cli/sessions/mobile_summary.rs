@@ -162,6 +162,10 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     {
         map.insert("newSessionAgentScope".to_string(), json!(scope));
     }
+    // CDXC:AgentLauncher 2026-12-20 SEE-ALSO: packages/settings-catalog/src/default_agent.rs; the phone starts a project with no pick of its own with the computer's Settings > Agents > Default agent (agentChoice.ts). Sent only once one is picked.
+    if let Some(agent_id) = ghostex_settings_catalog::default_agent::default_agent_id(settings) {
+        map.insert("defaultAgentId".to_string(), json!(agent_id));
+    }
     // CDXC:Sidebar 2026-10-30 SEE-ALSO: packages/gx-core/src/unified_sidebar/; the phone's session list follows the computer's Settings > Sessions > Sidebar (apps/mobile/app/src/contract/unified/). Sent only when it is not the default: `sidebarView` when Unified is picked, `unifiedWorkingSection` when its Working section is switched off, `enableSessionParking` when parking is.
     if settings.get("sidebarView").and_then(Value::as_str) == Some("unified") {
         map.insert("sidebarView".to_string(), json!("unified"));
@@ -919,7 +923,11 @@ fn to_mobile_session_summary(session: &Value) -> Value {
      * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
      * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
      */
-    insert_js(&mut map, "queuedPromptCount", &[s("queuedPromptCount")]);
+    insert_js(
+        &mut map,
+        "queuedPromptCount",
+        &[s("queuedUserPromptCount"), s("queuedPromptCount")],
+    );
     insert_js(
         &mut map,
         "queuedPromptFailedCount",

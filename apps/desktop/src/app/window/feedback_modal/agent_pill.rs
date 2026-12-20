@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 /// Where this client keeps the agent and model picked for bug reports.
 pub(crate) const FEEDBACK_AGENT_PICK_STORAGE_KEY: &str = "ghostex.feedback.agentPick";
 
-const INFO_TEXT: &str = "Start Agent runs your Default Prompt Agent from Settings > Agents, on \
+const INFO_TEXT: &str = "Start Agent runs the agent for Ghostex's own prompts from Settings > Agents, on \
                          the model its new sessions start on. Pick another here for bug reports.";
 
 /// The open list's narrowest width.
@@ -463,7 +463,7 @@ impl GpuiFeedbackModalWindow {
                                 .cursor_pointer()
                                 .text_color(hsla(p.foreground))
                                 .underline()
-                                .child("Use Default Prompt Agent")
+                                .child("Use the agent from Settings")
                                 .on_click(cx.listener(|this, _, _window, cx| {
                                     this.set_agent_pick(None, cx)
                                 })),

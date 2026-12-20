@@ -579,6 +579,45 @@ pub(crate) fn general_page_of_section(target: &str) -> Option<super::model::Sett
     })
 }
 
+/// The pages holding a row whose whole name is `query` (in English or the picked language), among
+/// the rows `shown(page, section, key)` says a search may list.
+pub(crate) fn pages_with_row_named(
+    query: &str,
+    shown: impl Fn(super::model::SettingsTabId, &str, &str) -> bool,
+) -> Vec<super::model::SettingsTabId> {
+    use super::model::SettingsTabId;
+    let query = words_of(query);
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let catalog = settings_catalog();
+    let general = catalog.general_sections.iter().filter_map(|section| {
+        // The Interface pages are one section each, named after their page (Themes' is `theming`).
+        let page = match section.id.as_str() {
+            "theming" => Some(SettingsTabId::Theme),
+            id => general_page_of_section(id).or_else(|| SettingsTabId::from_id(id)),
+        }?;
+        Some((page, section))
+    });
+    let others = catalog.extra_tabs.iter().flat_map(|tab| {
+        let page = SettingsTabId::from_id(&tab.id);
+        tab.sections
+            .iter()
+            .filter_map(move |section| Some((page?, section)))
+    });
+    let mut pages = Vec::new();
+    for (page, section) in general.chain(others) {
+        let named = section.settings.iter().any(|row| {
+            (words_of(&row.title) == query || words_of(ghostex_i18n::tr(&row.title)) == query)
+                && shown(page, &section.id, &row.key)
+        });
+        if named && !pages.contains(&page) {
+            pages.push(page);
+        }
+    }
+    pages
+}
+
 /// `getMainSettingsSectionGroupId`: the rail group (now a page's group id) that owns a General
 /// scroll target.
 pub(crate) fn general_group_of(scroll_target: &str) -> String {
@@ -688,5 +727,16 @@ mod tests {
         assert!(finds("font family", "Font family for terminals"));
         assert!(!finds("font zebra", "Font family for terminals"));
         assert!(finds("+", "Cmd+K"));
+    }
+
+    #[test]
+    fn a_rows_whole_name_names_its_page_and_passing_words_do_not() {
+        use super::super::model::SettingsTabId;
+        let pages = |query: &str| pages_with_row_named(query, |_, _, _| true);
+        assert_eq!(pages(" Default agent "), vec![SettingsTabId::Agents]);
+        assert_eq!(pages("chat zoom"), vec![SettingsTabId::SizeZoom]);
+        assert!(pages("default").is_empty());
+        assert!(pages("").is_empty());
+        assert!(pages_with_row_named("default agent", |_, _, _| false).is_empty());
     }
 }

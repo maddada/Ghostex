@@ -1205,8 +1205,16 @@ its remembered agent. Clicking the chevron beside it opens the project's chat
 menu: **New chat** (Cmd+N), **Terminal** (Cmd+Shift+T), **Coordinator**,
 **Browser**, **Run in a Box** (when a box is ready), your configured agents
 (with account picks for Claude and Codex), and **Configure**.
-Each project remembers the agent you last picked in it, and a project with no
-pick yet starts the one you picked last anywhere. To share one pick across a
+To choose the agent new chats start with, open Settings > Agents and pick it
+under **Default agent** at the top (`defaultAgentId`, for example `ghostex
+settings set defaultAgentId codex`). Every project where you haven't picked
+another agent starts with it; until you choose one, they start with the agent
+you picked last. Each project remembers the agent you last picked in it: when
+some start another agent, the line under Default agent names them, and its Use
+everywhere button makes them all follow the default. Default agent also runs
+the prompts Ghostex writes for you, unless you set Agent for Ghostex's own
+prompts (`defaultPromptAgentId`) to another one. First-run setup's star is the
+same choice. To share one pick across a
 Space, or use one pick for every project, change Settings > Agents > Remember
 the agent you pick (`newSessionAgentScope`: `project`, `space` or `everywhere`).
 The phone app remembers its own picks for each project's agent button the same
@@ -5710,8 +5718,8 @@ with nothing to install. For "make Claude Code control Codex":
    job between them and report back without you relaying every step.
 
 Related settings: Settings > Agents (agent switches, Add custom agent, Default
-view per agent, Compact chats above; its Power User Flags, shown with Advanced
-picked in Settings > Experience: Default Prompt Agent, Remember the agent you
+view per agent, Compact chats above, Default agent (`defaultAgentId`); its Power User Flags, shown with Advanced
+picked in Settings > Experience: Agent for Ghostex's own prompts, Remember the agent you
 pick, Lean Codex workers, Session resume hooks), Settings > Background model,
 `agentAcceptAllEnabled`,
 `agentHooksAutoInstall`, `leanCodexWorkers`, `showQuickModelPickerInTerminal`
@@ -9983,7 +9991,8 @@ in Ghostex), then your projects with their working, needs-you and done
 sessions. While you are connected to other computers and the app is open, there
 is one row per computer instead, with its projects inside (they count in the
 number too). Long lists continue in a submenu such as "4 more computers", and
-on Omarchy the menu scrolls when it is taller than the screen. Below that:
+on Omarchy the menu scrolls when it is taller than the screen. Long names end
+in "…"; on Omarchy, point at one to read it in full. Below that:
 Update to a new version when there is one,
 Broadcast mode, Start at login, Restart server (your agents keep running) and Stop server,
 which asks first. On macOS it replaces the menu bar item the app showed
@@ -12386,11 +12395,11 @@ reports with an agent's details get fixed within 1 day and help Ghostex improve
 faster, and that what the agent gathers stays private until you edit and confirm
 the post. While it is on
 the button is Start Agent: it
-opens a new session with your Default Prompt Agent (Settings > Agents) on the
+opens a new session with the agent for Ghostex's own prompts (Settings > Agents) on the
 model its new sessions start on. An Agent row under the switch shows that agent
 and model before you start (the info icon says where they come from); click it
 to pick another agent or model for bug reports, which Ghostex remembers for the
-next report until you choose Use Default Prompt Agent. The phone shows the same
+next report until you choose Use the agent from Settings. The phone shows the same
 row. The session opens in the Ghostex config folder
 (`~/.config/ghostex`, shown in the sidebar as its own project, "Ghostex config"
 unless you already had one there), which Ghostex trusts for every agent so no

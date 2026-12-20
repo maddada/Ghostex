@@ -941,6 +941,21 @@ mod tests {
     }
 
     #[test]
+    fn mobile_summary_carries_the_default_agent_once_one_is_picked() {
+        let result = json!({ "ok": true, "projects": [], "sessions": [] });
+        let mut settings = serde_json::Map::new();
+        for (saved, sent) in [("", None), (" codex ", Some("codex"))] {
+            settings.insert("defaultAgentId".to_string(), json!(saved));
+            assert_eq!(
+                to_mobile_session_list(&result, &settings)
+                    .get("defaultAgentId")
+                    .and_then(Value::as_str),
+                sent
+            );
+        }
+    }
+
+    #[test]
     fn mobile_summary_carries_sidebar_session_links_only_when_not_badge() {
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
         let unset = to_mobile_session_list(&result, &serde_json::Map::new());

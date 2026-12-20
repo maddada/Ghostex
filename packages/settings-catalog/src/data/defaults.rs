@@ -61,6 +61,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("downloadProxyUrl", J::Str("")),
     ("agentsTidyUpOfferDismissed", J::Bool(false)),
     ("agentManagerZoomPercent", J::Num(100.0)),
+    // Empty until the user picks one (CDXC:AgentLauncher 2026-12-20 in default_agent.rs).
+    ("defaultAgentId", J::Str("")),
     ("defaultPromptAgentId", J::Str("claude")),
     ("sessionTitleGenerationAgent", J::Str("claude")),
     ("sessionTitleGenerationModel", J::Str("")),

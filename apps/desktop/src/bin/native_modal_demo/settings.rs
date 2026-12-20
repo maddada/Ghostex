@@ -524,6 +524,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 let result = settings_machines::remote_rpc(&host_state, &path, &params);
                 cx.defer(move |cx| reply(result, cx));
             }
+            SettingsModalCommand::DefaultAgent { reply, .. } => {
+                cx.defer(move |cx| reply(Default::default(), cx));
+            }
             SettingsModalCommand::CopyToClipboard(text) => eprintln!("copy: {text}"),
             SettingsModalCommand::HttpGet { url, reply } => {
                 eprintln!("http get: {url}");

@@ -12,12 +12,9 @@ fn pick_primary_agent_id(hud_agents: &[Value], primary: Option<&str>) -> Option<
         (!id.is_empty() && !name.is_empty()).then(|| id.to_string())
     });
     if let Some(primary) = primary
-        && hud_agents.iter().any(|row| {
-            row.get("agentId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                == Some(primary)
-        })
+        && hud_agents
+            .iter()
+            .any(|row| row.get("agentId").and_then(Value::as_str).map(str::trim) == Some(primary))
     {
         return Some(primary.to_string());
     }
@@ -60,7 +57,12 @@ impl GhostexGpuiApp {
                     .and_then(|hud| hud["agents"].as_array().cloned())
             })
             .unwrap_or_default();
-        let primary = crate::app::gx_store::read_primary_agent_launcher_id();
+        // The agent the project's own buttons start (gx-core's agent_choice.rs).
+        let place = self.gx_store_agent_choice_place(target_group_id.as_deref());
+        let primary = self
+            .gx_store_menu_host()
+            .primary_agent_at(&place)
+            .map(|agent| agent.agent_id.clone());
         let Some(agent_id) = pick_primary_agent_id(&hud_agents, primary.as_deref()) else {
             return;
         };

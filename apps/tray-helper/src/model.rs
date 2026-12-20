@@ -1,6 +1,8 @@
 //! What the tray shows, built from gxserver's answer, and the menu every platform draws from it.
 
 use serde::Serialize;
+use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_width::UnicodeWidthStr as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,15 +157,32 @@ impl Action {
     }
 }
 
+/// A row about something with a name the user chose. System menus show the row's `text`, where the
+/// name is already cut; the Omarchy widget cuts `name` at its own width and keeps `note` in view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Parts {
+    pub name: String,
+    /// A count, a state or the project, at the row's far edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Everything the row stands for, shown when the name had to be cut.
+    pub full: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Entry {
     /// A line of text that does nothing (the status lines).
     Label {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Parts>,
     },
     Item {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Parts>,
         action: String,
     },
     Check {
@@ -176,6 +195,8 @@ pub enum Entry {
         /// widget keeps an open submenu open by it.
         key: String,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Parts>,
         entries: Vec<Entry>,
     },
     Separator,
@@ -206,32 +227,65 @@ const COMPUTER_ROWS: usize = 6;
 const PROJECT_ROWS: usize = 8;
 /// Rows in the submenu with the rest of what needs you; the app shows any more.
 const MORE_NEEDS_YOU_ROWS: usize = 20;
-/// Characters of a title or a name in a row, so the words after it stay in view.
-const TITLE_CHARS: usize = 40;
-const NAME_CHARS: usize = 28;
+/// The widest a title, a name and a project beside a title get in a system menu, in columns: a
+/// Chinese character or an emoji takes two.
+///
+/// CDXC:Tray 2026-12-20 DECISION: the user, on the menu that grew with its titles: "let's please make it narrower if possible it's waay too wide now due to some of the threads titles we should truncate those threads". Names are cut everywhere; counts and states never are. The Omarchy widget has one fixed width and cuts to it (`Parts`).
+const TITLE_COLUMNS: usize = 32;
+const NAME_COLUMNS: usize = 24;
+const PLACE_COLUMNS: usize = 14;
+/// What the widget gets of a name: far more than it shows, so one giant title stays bounded.
+const FULL_COLUMNS: usize = 240;
 
-fn shorten(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
+/// `text` on one line, at most `columns` wide with its "…". Cuts between what a reader sees as
+/// characters, so an emoji or an accented letter is never halved.
+fn cut(text: &str, columns: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.width() <= columns {
+        return line;
     }
-    let kept: String = text.chars().take(limit - 1).collect();
-    format!("{}…", kept.trim_end())
+    let mut kept = String::new();
+    let mut width = 0;
+    for character in line.graphemes(true) {
+        width += character.width();
+        if width > columns - 1 {
+            break;
+        }
+        kept.push_str(character);
+    }
+    let kept = kept.trim_end();
+    let right_to_left = |c: char| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}');
+    let ends_right_to_left = kept
+        .chars()
+        .rev()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(right_to_left);
+    // The invisible mark keeps the "…" at the Arabic or Hebrew text's own end.
+    let mark = if ends_right_to_left { "\u{200f}" } else { "" };
+    format!("{kept}…{mark}")
 }
 
-/// "Studio PC (1 needs you, 2 working)", or only the name while neither.
-fn name_with_counts(name: &str, needs_you: u32, working: u32) -> String {
-    let mut counts = Vec::new();
-    if needs_you > 0 {
-        counts.push(format!("{needs_you} needs you"));
-    }
-    if working > 0 {
-        counts.push(format!("{working} working"));
-    }
-    let name = shorten(name, NAME_CHARS);
-    if counts.is_empty() {
-        name
-    } else {
-        format!("{name} ({})", counts.join(", "))
+/// A name with its note: the cut text for system menus, and the parts for the widget.
+fn named(name: &str, columns: usize, note: Option<String>, full: String) -> (String, Parts) {
+    let shown = cut(name, columns);
+    let text = match &note {
+        Some(note) => format!("{shown} ({note})"),
+        None => shown,
+    };
+    let parts = Parts {
+        name: cut(name, FULL_COLUMNS),
+        note,
+        full: cut(&full, FULL_COLUMNS),
+    };
+    (text, parts)
+}
+
+/// How many sessions under a name need you, or else how many work.
+fn counts_note(needs_you: u32, working: u32) -> Option<String> {
+    match (needs_you, working) {
+        (0, 0) => None,
+        (0, working) => Some(format!("{working} working")),
+        (needs_you, _) => Some(format!("{needs_you} needs you")),
     }
 }
 
@@ -246,6 +300,7 @@ fn add_left_out(entries: &mut Vec<Entry>, left_out: u32, what: &str) {
     if left_out > 0 {
         entries.push(Entry::Item {
             text: format!("{} in Ghostex…", count_more(left_out as usize, what)),
+            parts: None,
             action: Action::Open.id(),
         });
     }
@@ -290,19 +345,32 @@ fn project_entries(projects: &[Project], place: Place) -> Vec<Entry> {
             let mut sessions: Vec<Entry> = project
                 .sessions
                 .iter()
-                .map(|session| Entry::Item {
-                    text: format!(
-                        "{} ({})",
-                        shorten(&session.title, TITLE_CHARS),
-                        session.state.words()
-                    ),
-                    action: place.action(session),
+                .map(|session| {
+                    let state = session.state.words().to_string();
+                    let (text, parts) = named(
+                        &session.title,
+                        TITLE_COLUMNS,
+                        Some(state),
+                        session.title.clone(),
+                    );
+                    Entry::Item {
+                        text,
+                        parts: Some(parts),
+                        action: place.action(session),
+                    }
                 })
                 .collect();
             add_left_out(&mut sessions, project.more_sessions, "session");
+            let (text, parts) = named(
+                &project.name,
+                NAME_COLUMNS,
+                counts_note(needs_you as u32, 0),
+                project.name.clone(),
+            );
             Entry::Submenu {
                 key: format!("project:{}", project.id),
-                text: name_with_counts(&project.name, needs_you as u32, 0),
+                text,
+                parts: Some(parts),
                 entries: sessions,
             }
         })
@@ -322,18 +390,26 @@ fn needs_you_entries(snapshot: &Snapshot) -> Vec<Entry> {
     let mut rows = Vec::new();
     for (place, projects) in places {
         for project in projects {
-            let name = shorten(&project.name, NAME_CHARS);
-            let place_text = match place.computer {
-                Some(computer) => format!("{name}, {}", shorten(&computer.name, NAME_CHARS)),
-                None => name,
+            let full_place = match place.computer {
+                Some(computer) => format!("{}, {}", project.name, computer.name),
+                None => project.name.clone(),
             };
             let waiting = project
                 .sessions
                 .iter()
                 .filter(|session| session.state == SessionState::NeedsYou);
-            rows.extend(waiting.map(|session| Entry::Item {
-                text: format!("{} ({place_text})", shorten(&session.title, TITLE_CHARS)),
-                action: place.action(session),
+            rows.extend(waiting.map(|session| {
+                let (text, parts) = named(
+                    &session.title,
+                    TITLE_COLUMNS,
+                    Some(cut(&project.name, PLACE_COLUMNS)),
+                    format!("{} ({full_place})", session.title),
+                );
+                Entry::Item {
+                    text,
+                    parts: Some(parts),
+                    action: place.action(session),
+                }
             }));
         }
     }
@@ -345,6 +421,7 @@ fn needs_you_entries(snapshot: &Snapshot) -> Vec<Entry> {
     let shown = rows.len();
     let mut entries = vec![Entry::Label {
         text: "Needs you".into(),
+        parts: None,
     }];
     entries.extend(rows);
     rest.truncate(MORE_NEEDS_YOU_ROWS);
@@ -356,6 +433,7 @@ fn needs_you_entries(snapshot: &Snapshot) -> Vec<Entry> {
         entries.push(Entry::Submenu {
             key: "needs-you".into(),
             text: format!("{more} more {need} you"),
+            parts: None,
             entries: rest,
         });
     }
@@ -371,15 +449,20 @@ fn computer_entry(
     projects: Vec<Entry>,
 ) -> Entry {
     let nothing = unavailable.or(projects.is_empty().then_some("No sessions open"));
-    match nothing {
-        Some(reason) => Entry::Label {
-            text: format!("{}: {reason}", shorten(name, NAME_CHARS)),
-        },
-        None => Entry::Submenu {
-            key: format!("computer:{key}"),
-            text: name_with_counts(name, needs_you, working),
-            entries: projects,
-        },
+    let note = match nothing {
+        Some(reason) => Some(reason.to_string()),
+        None => counts_note(needs_you, working),
+    };
+    let (text, parts) = named(name, NAME_COLUMNS, note, name.to_string());
+    let parts = Some(parts);
+    if nothing.is_some() {
+        return Entry::Label { text, parts };
+    }
+    Entry::Submenu {
+        key: format!("computer:{key}"),
+        text,
+        parts,
+        entries: projects,
     }
 }
 
@@ -397,6 +480,7 @@ fn keep_first(mut entries: Vec<Entry>, left_out: u32, limit: usize, what: &str) 
     entries.push(Entry::Submenu {
         key: format!("more-{what}"),
         text: count_more(count, what),
+        parts: None,
         entries: rest,
     });
     entries
@@ -460,18 +544,24 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
         } else {
             format!("Ghostex {} is running", snapshot.version)
         };
-        entries.push(Entry::Label { text: version });
+        entries.push(Entry::Label {
+            text: version,
+            parts: None,
+        });
         entries.push(Entry::Label {
             text: counts_line(snapshot),
+            parts: None,
         });
     } else {
         entries.push(Entry::Label {
             text: "Ghostex is starting".into(),
+            parts: None,
         });
     }
     entries.push(Entry::Separator);
     entries.push(Entry::Item {
         text: "Open Ghostex".into(),
+        parts: None,
         action: Action::Open.id(),
     });
     for section in [needs_you_entries(snapshot), session_entries(snapshot)] {
@@ -484,6 +574,7 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
         entries.push(Entry::Separator);
         entries.push(Entry::Item {
             text: format!("Update to {version}"),
+            parts: None,
             action: Action::Update.id(),
         });
     }
@@ -507,10 +598,12 @@ pub fn menu(snapshot: &Snapshot) -> Vec<Entry> {
     if snapshot.reachable {
         entries.push(Entry::Item {
             text: "Restart server".into(),
+            parts: None,
             action: Action::Restart.id(),
         });
         entries.push(Entry::Item {
             text: "Stop server".into(),
+            parts: None,
             action: Action::Stop.id(),
         });
     }

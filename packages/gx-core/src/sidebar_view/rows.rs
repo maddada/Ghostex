@@ -425,7 +425,10 @@ pub(crate) fn session_row(
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,
-        queued_prompt_count: session.queued_prompt_count.filter(|count| *count > 0),
+        queued_prompt_count: session
+            .queued_user_prompt_count
+            .or(session.queued_prompt_count)
+            .filter(|count| *count > 0),
         queued_prompt_failed_count: session
             .queued_prompt_failed_count
             .filter(|count| *count > 0),

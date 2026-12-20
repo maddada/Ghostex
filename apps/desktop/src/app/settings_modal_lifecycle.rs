@@ -53,6 +53,11 @@ fn clear_prompt_agent_overrides_if_default_changed(
     if value(next_settings).as_deref() == Some(previous.as_str()) {
         return;
     }
+    clear_prompt_agent_overrides(cx);
+}
+
+/// Forgets the per-dialog prompt-agent picks, so each dialog shows the new default.
+pub(crate) fn clear_prompt_agent_overrides(cx: &mut gpui::App) {
     cx.background_executor()
         .spawn(async move {
             for key in PROMPT_AGENT_OVERRIDE_KEYS {
@@ -429,6 +434,10 @@ impl GhostexGpuiApp {
                 reply,
             } => {
                 self.run_settings_remote_gxserver_rpc(machine_id, path, params, timeout, reply, cx);
+            }
+            SettingsModalCommand::DefaultAgent { action, reply } => {
+                let facts = self.gx_store_default_agent(action, cx);
+                cx.defer(move |cx| reply(facts, cx));
             }
             SettingsModalCommand::CopyToClipboard(text) => {
                 gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(text), cx);

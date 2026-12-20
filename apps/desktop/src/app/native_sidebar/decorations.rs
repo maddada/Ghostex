@@ -160,54 +160,55 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        let queued = session.queued_prompt_count > 0;
         if session.has_composer_draft {
             // CDXC:Sessions 2026-09-21 DECISION:
             // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
             decorations.push(
                 div()
                     .absolute()
-                    .left(px((if queued { 19.0 } else { 15.0 }) * scale))
-                    .top(px((if queued { 4.5 } else { 8.5 }) * scale))
+                    .left(px(15.0 * scale))
+                    .top(px(8.5 * scale))
                     .size(px(6.0 * scale))
                     .rounded_full()
                     .bg(rgb(0xb9d8fa))
                     .into_any_element(),
             );
         }
-        if queued {
-            let failed = session
-                .details
-                .get("queuedPromptFailedCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0;
-            decorations.push(
-                div()
-                    .absolute()
-                    .left(px(13.0 * scale))
-                    .top(px(6.5 * scale))
-                    .min_w(px(10.0 * scale))
-                    .h(px(10.0 * scale))
-                    .px(px(2.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
-                    .text_color(rgb(0x1d1704))
-                    .text_size(px(11.0 * scale))
-                    .font_weight(FontWeight::BOLD)
-                    .child(if session.queued_prompt_count > 99 {
-                        "99+".to_owned()
-                    } else {
-                        session.queued_prompt_count.to_string()
-                    })
-                    .into_any_element(),
-            );
-        }
         decorations
     }
+}
+
+// In the row's flex layout so the title gives up exactly the badge's width.
+pub(crate) fn queue_badge(session: &NativeSidebarSession, scale: f32) -> Option<AnyElement> {
+    let failed = session
+        .details
+        .get("queuedPromptFailedCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0;
+    (session.queued_prompt_count > 0 || failed).then(|| {
+        div()
+            .flex_shrink_0()
+            .min_w(px(14.0 * scale))
+            .h(px(14.0 * scale))
+            .px(px(3.0 * scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
+            .text_color(rgb(0x1d1704))
+            .text_size(px(10.0 * scale))
+            .font_weight(FontWeight::BOLD)
+            .child(if session.queued_prompt_count == 0 {
+                "!".to_owned()
+            } else if session.queued_prompt_count > 99 {
+                "99+".to_owned()
+            } else {
+                session.queued_prompt_count.to_string()
+            })
+            .into_any_element()
+    })
 }
 
 pub(crate) fn selected_outline(appearance: &SidebarAppearance) -> AnyElement {

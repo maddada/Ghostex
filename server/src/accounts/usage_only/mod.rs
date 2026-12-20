@@ -158,8 +158,8 @@ fn reading(id: &str) -> Option<Cached> {
 }
 
 /// Keeps `reading` as the account's fresh reading, read just now by its sign-in.
-fn keep_reading(id: &str, reading: Reading) {
-    let cached = Cached {
+fn fresh_reading(reading: Reading) -> Cached {
+    Cached {
         status: "ready",
         usage: reading.usage,
         plan: reading.plan,
@@ -168,7 +168,10 @@ fn keep_reading(id: &str, reading: Reading) {
         error_detail: None,
         updated_at: Some(chrono::Utc::now().to_rfc3339()),
         fetched_at: Instant::now(),
-    };
+    }
+}
+
+fn keep_reading(id: &str, cached: Cached) {
     readings()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -269,17 +272,9 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
             if let Some(credential) = renewed {
                 let _ = store::update(paths, &account.id, |saved| saved.credential = credential);
             }
-            Cached {
-                status: "ready",
-                usage: reading.usage,
-                plan: reading.plan,
-                details: reading.details,
-                error: None,
-                error_detail: None,
-                updated_at: Some(chrono::Utc::now().to_rfc3339()),
-                fetched_at: Instant::now(),
-            }
+            fresh_reading(reading)
         }
+        Err(http::Failure::FileLogin) => antigravity::file_login_reading(),
         Err(failure) => {
             let expired = matches!(
                 failure,

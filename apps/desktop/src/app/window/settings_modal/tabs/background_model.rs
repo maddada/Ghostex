@@ -858,7 +858,7 @@ impl BackgroundModelTab {
                 JOB_COMMIT_MESSAGES,
                 RowSpec::new("Git commit messages")
                     .description(
-                        "Write commit messages with the Background model when you commit without typing one. Off uses your Default Prompt Agent instead.",
+                        "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
                     )
                     .keyed(&values, JOB_COMMIT_MESSAGES),
                 values.bool(JOB_COMMIT_MESSAGES),
