@@ -102,6 +102,13 @@ fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
     }
 }
 
+/// Connected computers past `MAX_COMPUTERS`, which the menu only counts.
+pub(super) fn left_out() -> usize {
+    crate::connected_computers::list()
+        .len()
+        .saturating_sub(MAX_COMPUTERS)
+}
+
 /// The connected computers with their last read for the requested `broadcast` masking state,
 /// starting a new read of each one that is due. A computer not read yet (or whose cached read was
 /// prepared under the opposite Broadcast mode state) is left out until its fresh read lands.
