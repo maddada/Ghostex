@@ -1486,6 +1486,9 @@ pub struct PresentationSession {
         skip_serializing_if = "Option::is_none"
     )]
     pub queued_prompt_count: Option<u64>,
+    /// Sidebar override excluding automatic messages. Zero hides the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_user_prompt_count: Option<u64>,
     #[serde(
         default,
         deserialize_with = "crate::de::lenient_opt_u64",

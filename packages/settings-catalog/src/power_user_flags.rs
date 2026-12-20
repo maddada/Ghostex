@@ -31,6 +31,7 @@
 //! (`power_user_flags_shown`), tabs/general/experience/page.rs (saving the level).
 
 use crate::availability;
+use crate::default_agent::{DEFAULT_AGENT_SETTING_KEY, PROMPT_AGENT_SETTING_KEY};
 use crate::experience::{Preset, AREAS};
 use crate::json::ToJson;
 use crate::Platform;
@@ -380,6 +381,8 @@ pub fn level_is_advanced(value: &dyn Fn(&str) -> Value) -> bool {
 /// Whether page `page` shows its Power User Flags section: on Advanced, or while one of its flags
 /// differs from its default (`is_modified`) and its row exists on `platform` (`read` gives another
 /// setting's saved value as text, for rows another setting hides; `availability::row_hidden`).
+/// The prompts' agent counts as changed only while it differs from the Default agent it goes along
+/// with (default_agent.rs), so picking a default never opens the section.
 pub fn page_shown(
     page: &str,
     advanced: bool,
@@ -388,9 +391,12 @@ pub fn page_shown(
     read: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
     advanced
-        || keys_of(page)
-            .iter()
-            .any(|key| is_modified(key) && !availability::row_hidden(platform, key, read))
+        || keys_of(page).iter().any(|key| {
+            is_modified(key)
+                && !availability::row_hidden(platform, key, read)
+                && !(*key == PROMPT_AGENT_SETTING_KEY
+                    && read(PROMPT_AGENT_SETTING_KEY) == read(DEFAULT_AGENT_SETTING_KEY))
+        })
 }
 
 /// The flags of every page whose section is hidden: Settings search and the pages leave them out.

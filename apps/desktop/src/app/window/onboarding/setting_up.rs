@@ -83,12 +83,8 @@ impl GpuiOnboardingWindow {
             return;
         };
         let (agent_id, waiting) = (first.clone(), rest.to_vec());
-        if self.settings.default_prompt_agent_id != agent_id {
-            self.update_one(
-                "defaultPromptAgentId",
-                serde_json::Value::String(agent_id.clone()),
-                cx,
-            );
+        if !self.settings.default_agent_saved || self.settings.default_agent_id != agent_id {
+            self.save_default_agent(&agent_id, cx);
         }
         // Seed Quick tasks once. Back, resume and a later setup run must keep an
         // independent choice, including Off or a custom model and effort.
@@ -225,16 +221,29 @@ impl GpuiOnboardingWindow {
     }
 
     fn skip_setup_of(&mut self, agent_ids: Vec<String>, cx: &mut Context<Self>) {
-        let default_left_out = agent_ids.contains(&self.settings.default_prompt_agent_id);
+        let default_left_out = agent_ids.contains(&self.settings.default_agent_id);
         for agent_id in agent_ids {
             if !self.setup.skipped.contains(&agent_id) {
                 self.setup.skipped.push(agent_id);
             }
         }
         if default_left_out && let Some(next) = self.chat_agent().map(str::to_string) {
-            self.update_one("defaultPromptAgentId", serde_json::Value::String(next), cx);
+            self.save_default_agent(&next, cx);
         }
         self.checkpoint();
+    }
+
+    /// Saves the star as Settings > Agents > Default agent and as the agent of Ghostex's own
+    /// prompts (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
+    fn save_default_agent(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        use ghostex_settings_catalog::default_agent::{
+            DEFAULT_AGENT_SETTING_KEY, PROMPT_AGENT_SETTING_KEY,
+        };
+        let patch = [DEFAULT_AGENT_SETTING_KEY, PROMPT_AGENT_SETTING_KEY]
+            .into_iter()
+            .map(|key| (key.to_string(), serde_json::Value::String(agent_id.into())))
+            .collect();
+        self.update_settings(patch, cx);
     }
 
     /// The agent new chats start with once setup ran: the first picked agent not skipped.

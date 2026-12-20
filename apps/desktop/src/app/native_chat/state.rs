@@ -1,4 +1,5 @@
 use super::runtime_worker::{ChatRuntimeOutput, ChatRuntimeWorker};
+use super::staged::StagedLaunchState;
 use crate::app::gx_chat::DrainedFrame;
 use crate::app::model::*;
 use futures::StreamExt as _;
@@ -183,6 +184,11 @@ pub(crate) struct NativeChatView {
     pub(crate) config: NativeChatConfig,
     pub(crate) runtime: Option<ChatRuntimeWorker>,
     pub(crate) snapshot: Arc<Value>,
+    /// In-memory `ChatCore` backing a staged New Session tab until `bind_launched_session` runs.
+    pub(crate) staged_launch: Option<StagedLaunchState>,
+    /// User model/agent/option picks made while staged, replayed onto the live runtime on
+    /// `composerInit`.
+    pub(crate) staged_pending_actions: Vec<Value>,
     /// The transcript's rows, whose models the chat host's core holds too.
     pub(crate) items: Arc<Vec<TranscriptItem>>,
     /// The open subagent transcript's items, projected and spliced on their own channel.
@@ -657,10 +663,10 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
-    /// How each fenced block the reader has touched wraps; the rest follow `code_wrap_default`.
+    /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
-    /// scroll into view after a toggle start the way the reader last asked for.
+    /// scroll into view after a transcript toggle start the way the reader last asked for.
     pub(super) code_wrap_default: bool,
     /// The long fenced blocks the reader expanded to their full height (keyed like `code_wrap`).
     pub(super) code_expanded: Arc<HashSet<String>>,
@@ -887,6 +893,25 @@ impl NativeChatView {
                 });
             });
         });
+        let mut initial_option_labels = json!({"showModel": true});
+        if let Some(pres) = config.initial_presentation.as_ref() {
+            if let Some(agent) = pres
+                .get("agent")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                initial_option_labels["agentIcon"] = json!(agent);
+            }
+            if let Some(model_label) = pres
+                .pointer("/selectedOptions/model/label")
+                .or_else(|| pres.pointer("/selectedOptions/model/value"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                initial_option_labels["model"] = json!(model_label);
+                initial_option_labels["modelDisplay"] = json!(model_label);
+            }
+        }
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -902,8 +927,10 @@ impl NativeChatView {
             snapshot: Arc::new(json!({
                 "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
-                "optionLabels": {"showModel": true}
+                "optionLabels": initial_option_labels
             })),
+            staged_launch: None,
+            staged_pending_actions: Vec::new(),
             items: Arc::default(),
             subagent_items: Arc::default(),
             input: None,
@@ -1716,6 +1743,16 @@ impl NativeChatView {
         }
         if let Some(runtime) = &self.runtime {
             runtime.call("action", vec![action]);
+        } else if let Some(staged) = self.staged_launch.as_mut() {
+            let (next_snapshot, host_event) =
+                staged.handle_action(action, self.status_line_reserved);
+            if let Some(snapshot) = next_snapshot {
+                self.snapshot = snapshot;
+                cx.notify();
+            }
+            if let Some(host_event) = host_event {
+                cx.emit(NativeChatEvent::Host(host_event));
+            }
         }
     }
 
@@ -1993,6 +2030,19 @@ impl NativeChatView {
             .and_then(|output| output.remove("snapshot"))
         {
             self.retain_launch_welcome(&mut snapshot);
+            if !self.staged_pending_actions.is_empty() {
+                for key in [
+                    "optionLabels",
+                    "optionMenus",
+                    "modelMenu",
+                    "modelMenuContext",
+                    "newSessionWelcome",
+                ] {
+                    if !self.snapshot[key].is_null() {
+                        snapshot[key] = self.snapshot[key].clone();
+                    }
+                }
+            }
             if let Some(measured) = self
                 .composer_measurements
                 .as_ref()
@@ -2084,6 +2134,9 @@ impl NativeChatView {
                     self.host("composerReady", json!({}), cx);
                     // The stash badge and the session-note dot need their first read (native-composer-chrome.ts).
                     self.invoke(json!({"type":"refreshComposerChrome","sessionId":self.config.session_id}), cx);
+                    for action in std::mem::take(&mut self.staged_pending_actions) {
+                        self.invoke(action, cx);
+                    }
                     cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
                     cx.notify();
                 }

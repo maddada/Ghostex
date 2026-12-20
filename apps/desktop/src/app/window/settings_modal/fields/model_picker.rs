@@ -15,7 +15,9 @@ use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
-use crate::app::window::native_modal_kit::{MODAL_RADIUS_CONTROL, capture_child_bounds, hsla};
+use crate::app::window::native_modal_kit::{
+    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_place,
+};
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -34,6 +36,8 @@ use std::time::Duration;
 
 const CARD_WIDTH: f32 = 304.0;
 const FLYOUT_WIDTH: f32 = 232.0;
+const FLYOUT_GAP: f32 = 4.0;
+const WINDOW_MARGIN: f32 = 8.0;
 const CARD_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 const ITEM_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 const BAR_HEIGHT: f32 = 40.0;
@@ -85,6 +89,8 @@ struct OpenPicker {
     search: Entity<InputState>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Where the side list was last drawn, outside the card's own bounds.
+    flyout_frame: Rc<Cell<Option<Bounds<Pixels>>>>,
     _search_subscription: Subscription,
 }
 
@@ -258,6 +264,7 @@ impl ModelPickerField {
             search,
             focus,
             scroll: ScrollHandle::new(),
+            flyout_frame: Rc::new(Cell::new(None)),
             _search_subscription: subscription,
         });
         self.refresh(cx);
@@ -467,6 +474,22 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
+        let viewport = window.viewport_size();
+        // The card's left edge as `snap_to_window_with_margin` below leaves it.
+        let edge = px(WINDOW_MARGIN);
+        let card_left = trigger
+            .origin
+            .x
+            .min(viewport.width - px(CARD_WIDTH) - edge)
+            .max(edge);
+        let place = side_list_place(
+            card_left,
+            card_left + px(CARD_WIDTH),
+            px(FLYOUT_WIDTH),
+            edge,
+            viewport.width - edge,
+            px(FLYOUT_GAP),
+        );
         let menu = picker.menu.clone();
         let mut card = div()
             .id(SharedString::from(format!("{}-picker", self.config.id)))
@@ -527,7 +550,7 @@ impl ModelPickerField {
                     )
                 })
                 .child(self.render_rows(&menu, &tones, light, cx))
-                .child(self.render_traits(&menu, &tones, cx))
+                .child(self.render_traits(&menu, place, &tones, cx))
                 .child(self.render_hints(&menu, &tones));
         } else {
             card = card.child(
@@ -544,7 +567,7 @@ impl ModelPickerField {
             .flyout
             .and_then(|index| traits(&menu).get(index).cloned())
             .map(|setting| self.render_flyout(&setting, &tones, cx));
-        let viewport = window.viewport_size();
+        let flyout_frame = picker.flyout_frame.clone();
         let below = trigger.origin.y + trigger.size.height + px(4.0);
         let opens_above = viewport.height - below < px(420.0) && trigger.origin.y > px(420.0);
         let position = if opens_above {
@@ -555,19 +578,35 @@ impl ModelPickerField {
         let trigger_frame = trigger;
         // Issue #1569: without `occlude` a click on a row also reached the next row's button
         // under the card, so each pick opened the next picker.
+        // The side list hangs off the card out of the layout: in a row with it, the two were
+        // snapped into the window together and the list pushed the card aside.
+        let pressed_flyout = flyout_frame.clone();
         let content = div()
+            .relative()
             .occlude()
-            .flex()
-            .items_start()
-            .gap(px(4.0))
+            .on_children_prepainted(capture_child_bounds(flyout_frame, 1))
             .on_mouse_down_out(cx.listener(move |page, event: &MouseDownEvent, _, cx| {
-                if trigger_frame.contains(&event.position) {
+                if trigger_frame.contains(&event.position)
+                    || pressed_flyout
+                        .get()
+                        .is_some_and(|frame| frame.contains(&event.position))
+                {
                     return;
                 }
                 page.close_picker(cx);
             }))
             .child(card)
-            .when_some(flyout, |this, flyout| this.child(flyout));
+            .when_some(flyout, |this, flyout| {
+                let flyout = div().absolute().occlude().child(flyout);
+                this.child(match place {
+                    SideListPlace::Left => flyout.top_0().left(px(-FLYOUT_WIDTH - FLYOUT_GAP)),
+                    SideListPlace::Right => flyout.top_0().left(px(CARD_WIDTH + FLYOUT_GAP)),
+                    // Above the footer buttons, so the one it belongs to stays in view.
+                    SideListPlace::Over => flyout
+                        .right(px(FLYOUT_GAP))
+                        .bottom(px(HINTS_HEIGHT + TRAIT_ROW_HEIGHT + 10.0 + FLYOUT_GAP)),
+                })
+            });
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
@@ -577,7 +616,7 @@ impl ModelPickerField {
                 } else {
                     gpui::Anchor::TopLeft
                 })
-                .snap_to_window_with_margin(px(8.0))
+                .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(content),
         )
         .with_priority(1)
@@ -968,7 +1007,13 @@ impl ModelPickerField {
     /// short vertical separator line between them (no boxed frames), and 3+ controls keep the
     /// compact centered icon + value bar. Tooltips never repeat a visible label. Mirrors
     /// `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
-    fn render_traits(&self, menu: &Value, tones: &Tones, cx: &mut Context<Self>) -> AnyElement {
+    fn render_traits(
+        &self,
+        menu: &Value,
+        place: SideListPlace,
+        tones: &Tones,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
@@ -1132,7 +1177,7 @@ impl ModelPickerField {
                         .when(!disabled, |right| {
                             right.child(
                                 svg()
-                                    .path("titlebar/chevron-right.svg")
+                                    .path(place.chevron())
                                     .size(px(12.0))
                                     .flex_shrink_0()
                                     .text_color(tones.muted),
@@ -1184,7 +1229,8 @@ impl ModelPickerField {
         tray.into_any_element()
     }
 
-    /// A footer button's side list: its values, the current one checked.
+    /// A footer button's side list: its values, the current one checked. `side_list_place`
+    /// (native_modal_kit/side_list.rs, with the user's words) says which side it opens on.
     fn render_flyout(&self, setting: &Value, tones: &Tones, cx: &mut Context<Self>) -> AnyElement {
         let id = setting["id"].as_str().unwrap_or_default().to_owned();
         let mut list = div()

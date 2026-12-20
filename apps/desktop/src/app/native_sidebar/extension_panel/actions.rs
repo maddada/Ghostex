@@ -112,16 +112,20 @@ impl GhostexGpuiApp {
                     self.native_panel_missing_project(&new_agent.project, cx);
                     return;
                 };
+                let project = ProjectKey {
+                    machine: MachineId::Local,
+                    project_id,
+                };
                 let agent_id = new_agent
                     .agent
                     .clone()
-                    .or_else(crate::app::gx_store::read_primary_agent_launcher_id)
+                    .or_else(|| {
+                        crate::app::gx_store::read_agent_choices()
+                            .agent_for(&self.gx_store_project_agent_choice_place(&project))
+                            .map(str::to_string)
+                    })
                     .unwrap_or_else(|| "claude".to_string());
-                let group_id = ProjectKey {
-                    machine: MachineId::Local,
-                    project_id,
-                }
-                .to_sidebar_group_id();
+                let group_id = project.to_sidebar_group_id();
                 self.gx_store_request_agent_launch_with_draft(
                     &agent_id,
                     Some(&group_id),

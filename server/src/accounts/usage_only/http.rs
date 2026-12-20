@@ -30,6 +30,8 @@ pub(crate) fn agent() -> &'static ureq::Agent {
 pub(crate) enum Failure {
     /// The provider refused the sign-in for good: the user has to sign in again.
     SignInExpired,
+    /// Antigravity has a Linux file login that the isolated reader cannot use.
+    FileLogin,
     /// The sign-in is not Ghostex's to renew (Antigravity's is agy's own): what to do about it.
     NeedsSignIn(String),
     /// Anything time may fix (an outage, a timeout) or the provider's own explanation.
@@ -41,6 +43,7 @@ pub(crate) enum Failure {
 impl Failure {
     pub(crate) fn message(&self) -> String {
         match self {
+            Failure::FileLogin => "Antigravity is signed in with a file on this computer. Ghostex needs a system keyring (Secret Service) to read usage.".into(),
             Failure::SignInExpired => "Its sign-in stopped working. Sign in again.".to_string(),
             Failure::NeedsSignIn(message)
             | Failure::Unavailable(message)

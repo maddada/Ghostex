@@ -578,7 +578,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "help ask \"<question>\" [--new] [--timeout-seconds N] [--json]",
-            "Ask a Ghostex Help session (the default prompt agent following `ghostex help guide`) and print its answer once it finishes",
+            "Ask a Ghostex Help session (the agent for Ghostex's own prompts following `ghostex help guide`) and print its answer once it finishes",
         ),
     ]
     .join("\n");

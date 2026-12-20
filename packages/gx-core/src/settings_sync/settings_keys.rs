@@ -45,6 +45,7 @@ const APPEARANCE_WITHOUT_ROWS: &[&str] = &[
 
 /// Agent defaults that live in the settings file (the remembered models are gxserver's own).
 const AGENT_DEFAULT_KEYS: &[&str] = &[
+    "defaultAgentId",
     "defaultPromptAgentId",
     "preferredAgentInterface",
     "preferredAgentInterfaceOverrides",

@@ -7,10 +7,10 @@
 //! User (Q187): "run just regular agy and write the status command to get usage of it every X mins (pick number that makes sense) and if i hit refresh in the usage pop up also refresh the usage. this way it's safest i believe. but make sure to not start mcp, see if there's a way to disable them when we launch". So a read starts a hidden interactive agy (no print mode, no ACP) in a terminal of its own, with a Ghostex `statusLine` command for that run only (`--settings`, never saved), keeps the `quota` agy passes it, and stops agy. Nothing is typed into agy: it fetches its quota when it starts (agy 1.5.19), so no screen it shows (sign-in, consent) is ever answered. Reads come hourly, only while something shows the meter, and every minute for ten minutes after Switch Google account or Sign in; the user's Refresh reads at once, at most once a minute, and an agent's refresh keeps the hourly freshness. Linux, macOS and Windows (`supported_here`).
 //!
 //! CDXC:AgentProviders 2026-11-29 WHY:
-//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a computer where agy keeps its sign-in in a file instead reads as signed out. The user's agy settings are never edited.
+//! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a Linux file login cannot supply isolated usage (see `isolated_login_failure`). The user's agy settings are never edited.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
-//! User: "Please make AGY check the usage. Just use the "agy usage" command, and you can have JSON with --json also." agy 1.5.22 added `agy usage`, which prints the account's quota and exits without starting a session (no terminal, no status line, no MCP servers to keep out). So every read on an agy that has it runs `agy usage --json` (`usage_command`) with the same own home and environment as the hidden read, at the same times, and maps its `command.data.groups[].buckets[]` onto the same windows. The hidden interactive read above stays for what `agy usage` does not give: an agy older than 1.5.22, an `agy usage` that fails or prints no quota (a signed-out agy is then told apart by the hidden read's screen), and the signed-in email, which only agy's status line names (the read through it runs while the entry knows no email: when it is added, and after Switch Google account or Sign in). `agy usage` names no plan either, so the entry keeps the plan the status line last named in its own saved data (`PLAN_KEY`). agy reports only the account it is signed in with, and Ghostex keeps one Antigravity entry per computer (`IDENTITY`), so there is nothing to read for other accounts.
+//! User: "Please make AGY check the usage. Just use the "agy usage" command, and you can have JSON with --json also." agy 1.5.22 added `agy usage`, which prints the account's quota and exits without starting a session (no terminal or status line, but agy 1.6.1 still launches configured MCP servers). So every read on an agy that has it runs `agy usage --json` (`usage_command`) with the same own home and environment as the hidden read, at the same times, and maps its `command.data.groups[].buckets[]` onto the same windows. The hidden interactive read above stays for what `agy usage` does not give: an agy older than 1.5.22, an `agy usage` that fails or prints no quota (a signed-out agy is then told apart by the hidden read's screen), and the signed-in email, which only agy's status line names (the read through it runs while the entry knows no email: when it is added, and after Switch Google account or Sign in). `agy usage` names no plan either, so the entry keeps the plan the status line last named in its own saved data (`PLAN_KEY`). agy reports only the account it is signed in with, and Ghostex keeps one Antigravity entry per computer (`IDENTITY`), so there is nothing to read for other accounts.
 //! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::ffi::OsString;
@@ -108,7 +108,7 @@ pub(super) fn fresh_for() -> Duration {
 }
 
 /// What the sign-in read, kept for the entry it saves so adding it starts agy once.
-static FIRST_READ: Mutex<Option<Value>> = Mutex::new(None);
+static FIRST_READ: Mutex<Option<super::Cached>> = Mutex::new(None);
 
 /// The signed-in email agy handed its status line, if any.
 fn status_email(status: &Value) -> String {
@@ -153,16 +153,19 @@ pub(crate) fn sign_in(paths: &GxserverPaths, progress: &Progress) -> Result<Sign
     }
     progress.saving();
     // Adding the entry names who is signed in, which only the status line tells.
-    let status = read_status(paths, true)?;
-    *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.clone());
-    let email = status_email(&status);
+    let (email, reading) = match read_status(paths, true) {
+        Ok(status) => (status_email(&status), super::fresh_reading(map(&status))),
+        Err(Failure::FileLogin) => (String::new(), file_login_reading()),
+        Err(error) => return Err(error),
+    };
     let name = display_name("", &email);
     let mut credential = Credential::default();
-    if let Some(plan) = map(&status).plan {
+    if let Some(plan) = reading.plan.clone() {
         credential
             .extra
             .insert(PLAN_KEY.into(), Value::String(plan));
     }
+    *FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
     Ok(SignedIn {
         identity: IDENTITY.into(),
         name,
@@ -185,8 +188,8 @@ fn saved_plan(credential: &Credential) -> Option<String> {
 /// The saved entry's first reading is the one its sign-in made (Fable's review, item 9: adding it
 /// started agy twice).
 pub(super) fn keep_first_reading(id: &str) {
-    if let Some(status) = FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        super::keep_reading(id, map(&status));
+    if let Some(reading) = FIRST_READ.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        super::keep_reading(id, reading);
     }
 }
 
@@ -542,6 +545,72 @@ fn usage_command_status(stdout: &str) -> Option<Value> {
     has_quota(&status).then_some(status)
 }
 
+// CDXC:AgentProviders 2026-12-20 WHY: agy 1.6.1 starts configured MCP servers even
+// for usage --json. Never give the reader the real home or link a writable login.
+// Only after the isolated reader asks to sign in, check for a regular file by
+// metadata alone. A working keyring always wins, even with a leftover file.
+fn isolated_login_failure(_home: &Path) -> Failure {
+    #[cfg(target_os = "linux")]
+    {
+        let gemini = _home.join(".gemini");
+        let cli = gemini.join("antigravity-cli");
+        if _home.is_absolute()
+            && gemini.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && cli.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && cli
+                .join("antigravity-oauth-token")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        {
+            return Failure::FileLogin;
+        }
+    }
+    Failure::NeedsSignIn(SIGNED_OUT.into())
+}
+
+// A ready account with a usage error shows the explanation without Reconnect.
+// Never show another login's previous quota or claim a successful reading.
+pub(super) fn file_login_reading() -> super::Cached {
+    super::Cached {
+        status: "ready",
+        usage: Vec::new(),
+        plan: None,
+        details: Vec::new(),
+        error: Some(Failure::FileLogin.message()),
+        error_detail: None,
+        updated_at: None,
+        fetched_at: Instant::now(),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn file_login_explains_missing_usage_without_reconnect() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli).unwrap();
+    let login = cli.join("antigravity-oauth-token");
+    assert!(matches!(
+        isolated_login_failure(home.path()),
+        Failure::NeedsSignIn(_)
+    ));
+    std::os::unix::fs::symlink("/dev/null", &login).unwrap();
+    assert!(matches!(
+        isolated_login_failure(home.path()),
+        Failure::NeedsSignIn(_)
+    ));
+    std::fs::remove_file(&login).unwrap();
+    std::fs::File::create(&login).unwrap();
+    assert!(matches!(
+        isolated_login_failure(home.path()),
+        Failure::FileLogin
+    ));
+    let cached = file_login_reading();
+    assert_eq!(cached.status, "ready");
+    assert!(cached.usage.is_empty() && cached.updated_at.is_none());
+    assert!(cached.error.unwrap().contains("Secret Service"));
+}
+
 /// The hidden interactive agy's read: what it handed its status line once it knew its quota.
 fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Value, Failure> {
     let _ = std::fs::remove_file(&folder.status);
@@ -575,7 +644,7 @@ fn status_line_read(program: String, folder: &Folder, home: &Path) -> Result<Val
         let text = agy.text();
         let screen = text.to_lowercase();
         if screen.contains("not signed in") || screen.contains("select login method") {
-            break Err(Failure::NeedsSignIn(SIGNED_OUT.into()));
+            break Err(isolated_login_failure(home));
         }
         if gone {
             break Err(match first_error_line(&text) {

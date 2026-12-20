@@ -10,7 +10,7 @@ mod style;
 
 pub(super) use flyout::flyout_height;
 pub(super) use state::{ModelMenuState, menu_height};
-pub(super) use style::CARD_RADIUS;
+pub(super) use style::{CARD_RADIUS, FLYOUT_WIDTH};
 
 /// How much of the preferred card height the scrolling list can give up.
 pub(super) const LIST_SHRINK: f32 = style::LIST_HEIGHT - style::MIN_LIST_HEIGHT;

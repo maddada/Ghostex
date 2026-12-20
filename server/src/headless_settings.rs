@@ -256,6 +256,7 @@ pub(crate) fn save_settings_patch(
     ghostex_settings_catalog::permission_level::migrate_permission_level(&mut settings);
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut settings);
+    let before = settings.clone();
     for (key, value) in patch {
         if value.is_null() {
             settings.remove(key);
@@ -263,6 +264,8 @@ pub(crate) fn save_settings_patch(
             settings.insert(key.clone(), value.clone());
         }
     }
+    // The agent of Ghostex's own prompts goes along with a new Default agent.
+    ghostex_settings_catalog::default_agent::carry_prompt_agent(&before, &mut settings, None);
     let bytes = serde_json::to_vec_pretty(&Value::Object(settings))
         .map_err(|error| format!("Could not encode the settings: {error}"))?;
     if let Some(folder) = path.parent() {
