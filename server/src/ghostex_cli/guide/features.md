@@ -8948,7 +8948,7 @@ agents, a connection from either side is enough.
   coordinator's threads on a computer that runs only gxserver report back like
   threads here. Connecting is the permission: an agent that can
   type into a session on the other computer can run commands there, as you
-  could. Turn **Agent access** off, under Advanced in the machine's Edit dialog, to stop agents
+  could. Turn **Agent access** off in the computer’s **•••** menu to stop agents
   on either computer from using the other.
   Files and folders you drop onto a remote terminal or add with its attach
   (paperclip) button are uploaded to that computer first, so the terminal gets

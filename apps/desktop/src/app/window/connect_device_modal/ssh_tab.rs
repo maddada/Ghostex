@@ -140,7 +140,6 @@ impl GpuiConnectDeviceWindow {
         let identity = form.inputs.identity.clone();
         let wsl = form.inputs.wsl.clone();
         let advanced_open = form.advanced_open;
-        let agent_access = form.agent_access();
         let reuse = form.reuse_ssh_connection();
         let offers_reuse = form.offers_reuse_ssh_connection();
         let (can_save, reason) = form.can_save();
@@ -168,14 +167,6 @@ impl GpuiConnectDeviceWindow {
             )));
         if advanced_open {
             advanced = advanced
-                .child(self.ssh_switch_row(
-                    "connect-computer-ssh-agent-access",
-                    words::AGENT_ACCESS_TITLE,
-                    words::AGENT_ACCESS_INFO,
-                    agent_access,
-                    SshComputerForm::toggle_agent_access,
-                    cx,
-                ))
                 .child(self.ssh_field("SSH port", &port, None, window, cx))
                 .child(self.ssh_field(
                     "Identity file",
