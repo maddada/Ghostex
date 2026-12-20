@@ -141,6 +141,8 @@ pub(super) struct RemotePumpOutcome {
 #[derive(Default)]
 pub(crate) struct RemoteClients {
     pub(super) links: BTreeMap<String, super::linked::Link>,
+    // Two opens of the same row may disagree about keeping keyboard focus.
+    pub(crate) linked_open_generation: u64,
     pub(super) reading_links: std::collections::BTreeSet<String>,
     clients: BTreeMap<String, RemoteClient>,
     /// Never reused, never reset: see [`RemoteClient::generation`].

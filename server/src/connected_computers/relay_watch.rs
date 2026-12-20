@@ -52,7 +52,7 @@ const MAX_REQUEST_ID_CHARS: usize = 128;
 const MAX_ERROR_CHARS: usize = 2_000;
 const MAX_TITLE_CHARS: usize = 200;
 const COMPLETED_CALL_TTL: Duration = Duration::from_secs(15 * 60);
-/// Longer than the relay's own limit for a call (15 minutes, relay.rs `forward`).
+/// Longer than the relay's own limit for a call (16 minutes, relay.rs `forward`).
 const IN_FLIGHT_CALL_TTL: Duration = Duration::from_secs(20 * 60);
 const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(1_500);
 const WATCH_BODY_LIMIT_BYTES: usize = 1024 * 1024;

@@ -15,6 +15,8 @@ impl GhostexGpuiApp {
         let Some(target) = self.gpui_remote_gxserver_request_target(&key.remote_machine_id) else {
             return;
         };
+        let generation = self.gx_store.remote.linked_open_generation.wrapping_add(1);
+        self.gx_store.remote.linked_open_generation = generation;
         self.swap_agents_workspace_to_project_id(
             Some(gpui_remote_scoped_project_id(
                 &key.remote_machine_id,
@@ -63,10 +65,14 @@ impl GhostexGpuiApp {
                 .and_then(gpui_workspace_attach_agent_icon)
                 .and_then(crate::app::session_chat_surfaces::session_chat_agent_for_icon)
                 .is_some();
-            let wake = supported && !keep && row.is_some_and(|r| r["lifecycleState"] == "sleeping");
+            let mut wake =
+                supported && !keep && row.is_some_and(|r| r["lifecycleState"] == "sleeping");
             let wake_error = if wake {
                 if !this
-                    .update(cx, |app, _| app.remote_attach_request_is_focused(&key))
+                    .update(cx, |app, _| {
+                        app.gx_store.remote.linked_open_generation == generation
+                            && app.remote_attach_request_is_focused(&key)
+                    })
                     .unwrap_or(false)
                 {
                     return;
@@ -78,6 +84,15 @@ impl GhostexGpuiApp {
                 )
                 .await
                 {
+                    // An imported transcript opens without a provider. The first
+                    // message starts it when the server supports continuation.
+                    Ok(reply)
+                        if reply["attach"]["restoreBlocked"]["reason"]
+                            == RESTORE_BLOCKED_READ_ONLY_IMPORT =>
+                    {
+                        wake = false;
+                        None
+                    }
                     Ok(reply) => reply["attach"]
                         .as_object()
                         .ok_or_else(|| "Could not wake the chat.".to_owned())
@@ -89,7 +104,9 @@ impl GhostexGpuiApp {
                 None
             };
             let _ = this.update(cx, |app, cx| {
-                if !app.remote_attach_request_is_focused(&key) {
+                if app.gx_store.remote.linked_open_generation != generation
+                    || !app.remote_attach_request_is_focused(&key)
+                {
                     return;
                 }
                 if let Some(reason) = wake_error {
