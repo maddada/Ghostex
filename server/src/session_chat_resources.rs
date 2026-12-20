@@ -1163,4 +1163,59 @@ mod tests {
         // A position in the middle of a record reads nothing that decodes.
         assert!(read_record_at(&path, decode, at + 7).is_none());
     }
+
+    /// Synchronous immediate page settlement prevents any `sessionChatState` frame or
+    /// `open_question_count` calculation from emitting `waiting` between `POST /visual/<id>/answers`
+    /// and the async transcript/resource refresh.
+    #[test]
+    fn immediate_page_settlement_masks_waiting_and_reverses_on_forget() {
+        let page_id = "deadbeef000011112222333344445555";
+        let mut entry: ResourceEntry = serde_json::from_value(serde_json::json!({
+            "kind": "page",
+            "id": page_id,
+            "title": "Rollout check",
+            "url": format!("http://127.0.0.1:58931/visual/{page_id}"),
+            "status": "waiting",
+            "tags": ["Q1"],
+            "atMs": 1_794_358_800_000_i64,
+        }))
+        .unwrap();
+        assert!(!is_page_answered_immediately(page_id));
+
+        note_page_answered_immediately(page_id, false, 1_794_358_805_000);
+        assert!(is_page_answered_immediately(page_id));
+
+        let overlay = snapshot_settled_pages_overlay();
+        apply_immediate_page_settlement(&mut entry, &overlay, &HashSet::new());
+        assert_eq!(entry.status, "answered");
+        assert_eq!(entry.settled_at_ms, Some(1_794_358_805_000));
+
+        // Open-question count for sidebar presentation immediately excludes the settled page too.
+        let session = serde_json::json!({
+            "runtimeSettings": {
+                "sessionChatOpenQuestions": {
+                    "count": 1,
+                    "ids": [page_id],
+                }
+            }
+        });
+        assert_eq!(
+            crate::session_chat_open_questions::open_question_count(&session),
+            0
+        );
+
+        // Monotonic inboxVersion strictly advances per session.
+        let v1 = crate::session_chat_queue::current_inbox_version("p-test", "s-test");
+        let v2 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
+        let v3 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
+        assert!(v2 > v1 && v3 > v2);
+
+        // Forgetting restores waiting state (for Mark as unread on seen-only pages).
+        forget_page_answered_immediately(page_id);
+        assert!(!is_page_answered_immediately(page_id));
+        assert_eq!(
+            crate::session_chat_open_questions::open_question_count(&session),
+            1
+        );
+    }
 }
