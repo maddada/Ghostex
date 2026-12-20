@@ -63,7 +63,10 @@ impl GhostexGpuiApp {
             })
     }
 
-    fn remote_attach_request_is_focused(&self, key: &GpuiRemoteAttachSessionKey) -> bool {
+    pub(super) fn remote_attach_request_is_focused(
+        &self,
+        key: &GpuiRemoteAttachSessionKey,
+    ) -> bool {
         self.sidebar_gxserver_presentation_focus_state
             .focused_session_id
             .as_deref()

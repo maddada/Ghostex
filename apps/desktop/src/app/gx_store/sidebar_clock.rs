@@ -40,6 +40,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.sidebar_list.clock_started = true;
+        self.watch_links(cx);
         // The wait for the two legs the list needs starts here, with the app
         // (gx_store/sidebar_ready.rs).
         self.gx_store.sidebar_list.ready_recovery_mut().start();

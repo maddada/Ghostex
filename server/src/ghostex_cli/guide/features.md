@@ -8356,7 +8356,11 @@ agents, a connection from either side is enough.
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
   and Try again when it failed). Saved computers shows this machine's
-  outgoing connections and Add a computer. Devices also includes
+  outgoing connections and Add a computer. The desktop sidebar and New
+  Session also show computers reachable over an existing computer link.
+  With Agent access on, you can pick a project, start a chat and stop it.
+  Terminal, files and remote screen need a full connection. Choose Connect
+  computer to set one up. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with

@@ -3,6 +3,84 @@ use crate::app::model::*;
 use crate::*;
 
 impl GhostexGpuiApp {
+    // The peer grant has no terminal or attachSessionMetadata. A presentation
+    // row contains the title and icon the native chat tab needs.
+    pub(super) fn open_linked_chat(
+        &mut self,
+        reference: &GpuiRemoteAttachSessionReference,
+        keep: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = GpuiRemoteAttachSessionKey::from(reference);
+        let Some(target) = self.gpui_remote_gxserver_request_target(&key.remote_machine_id) else {
+            return;
+        };
+        self.swap_agents_workspace_to_project_id(
+            Some(gpui_remote_scoped_project_id(
+                &key.remote_machine_id,
+                &key.project_id,
+            )),
+            cx,
+        );
+        self.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
+        if let Some(&session) = self.remote_attach_sessions.get(&key)
+            && self.native_chat_views.contains_key(&session)
+            && let Some(pane) = self.agents_workspace.pane_id_for_session(session)
+        {
+            self.agents_workspace.select_tab(pane, session);
+            if !keep {
+                self.focus_shell_target(ShellFocusTarget::AgentsPane(pane), cx);
+            }
+            self.scroll_workspace_pane_active_tab(pane);
+            self.reconcile_agents_pane_surfaces(cx);
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = crate::app::gx_store::gx_rpc(
+                Some(target),
+                "/api/readPresentationSnapshot",
+                serde_json::json!({}),
+            )
+            .await;
+            let row = result
+                .as_ref()
+                .ok()
+                .and_then(|v| v["snapshot"]["sessions"].as_array())
+                .and_then(|rows| {
+                    rows.iter().find(|r| {
+                        r["projectId"] == key.project_id && r["sessionId"] == key.session_id
+                    })
+                });
+            let _ = this.update(cx, |app, cx| {
+                if !app.remote_attach_request_is_focused(&key) {
+                    return;
+                }
+                let Some(row) = row else {
+                    app.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "Chat unavailable",
+                        "Check the computer link and Agent access, then try again.",
+                        cx,
+                    );
+                    return;
+                };
+                let workspace = GpuiWorkspaceTerminalSessionKey::Remote(key.clone());
+                app.pending_agents_chat_launch_follow_view
+                    .remove(&workspace);
+                app.pending_agents_chat_launch_intents
+                    .insert(workspace.clone());
+                app.show_pending_agents_chat_launch(
+                    workspace,
+                    &serde_json::json!({"attach":{"session":row,"title":row["title"]}}),
+                    app.agents_workspace.focused_pane,
+                    keep,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
     pub(crate) fn request_gpui_remote_attach_terminal_open(
         &mut self,
         reference: GpuiRemoteAttachSessionReference,
@@ -10,6 +88,10 @@ impl GhostexGpuiApp {
         placement: AgentsWorkspaceNewTerminalPlacement,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if crate::app::gx_store::linked::server(&reference.remote_machine_id).is_some() {
+            self.open_linked_chat(&reference, false, cx);
+            return true;
+        }
         // A Cloud Box has no connect state of its own: it is ready once its address is known
         // (gx_store/cloud_boxes.rs), and a stopped one wakes only on a send (Q1013).
         if gpui_is_cloud_box_machine(&reference.remote_machine_id)

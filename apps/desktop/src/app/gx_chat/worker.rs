@@ -142,6 +142,65 @@ impl Lanes {
 fn lanes() -> &'static Arc<Lanes> {
     COMMANDS.get_or_init(spawn)
 }
+// Moving a draft between computers can retire its view before the renderer
+// drains the send. Settle the linked send on the retained chat instead. The
+// core owns its sendRequestId and retry policy exactly as it does for a view.
+#[cfg(not(ghostex_web))]
+pub(super) fn dispatch_link_send(
+    identity: &ChatIdentity,
+    request: &ghostex_gx_chat_core::HostRequest,
+) -> bool {
+    use ghostex_gx_chat_core::RequestKind;
+    if request.kind != RequestKind::Rpc
+        || !matches!(
+            request.method.as_str(),
+            "sendSessionChatMessage" | "queueSessionChatPrompt"
+        )
+    {
+        return false;
+    }
+    let Some(target) = identity
+        .machine_id
+        .as_deref()
+        .and_then(crate::app::gx_store::linked::target)
+    else {
+        return false;
+    };
+    let Some(id) = request.id else {
+        return false;
+    };
+    let key = identity.retention_key();
+    let path = format!("/api/{}", request.method);
+    let mut params = request.params.clone();
+    params.insert("projectId".into(), identity.project_id.clone().into());
+    params.insert("sessionId".into(), identity.session_id.clone().into());
+    std::thread::Builder::new()
+        .name("linked-chat-send".into())
+        .spawn(move || {
+            let result = futures::executor::block_on(crate::app::native_chat::rpc::request(
+                Some(target),
+                &path,
+                &Value::Object(params),
+            ));
+            let arguments = match result {
+                Ok(value) => vec![id.into(), value, Value::Null],
+                Err(error) => vec![id.into(), Value::Null, error],
+            };
+            if let Some(commands) = COMMANDS.get() {
+                commands.push(
+                    Lane::App,
+                    HostCommand::Call {
+                        key,
+                        sink: 0,
+                        method: "resolve",
+                        arguments,
+                    },
+                );
+            }
+        })
+        .is_ok()
+}
+
 static NEXT_SINK: AtomicU64 = AtomicU64::new(1);
 
 /// How much wire text the socket threads may have handed the host that it has not handled yet,

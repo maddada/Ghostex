@@ -766,6 +766,16 @@ impl GhostexGpuiApp {
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if self
+            .agents_chat_remote_key_for_session(session_id)
+            .is_some_and(|key| {
+                crate::app::gx_store::linked::server(&key.remote_machine_id).is_some()
+            })
+        {
+            self.connect_for_full_access(cx);
+            return;
+        }
         if self.ask_and_switch_non_cli_session_to_terminal(session_id, true, cx) {
             return;
         }

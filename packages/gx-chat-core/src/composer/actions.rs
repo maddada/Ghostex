@@ -854,7 +854,9 @@ fn save_draft(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let content = string_param(action, "content");
     track_draft_attachments(state, content);
     // Text that looks like a key is never saved as a draft (`draft_sync::keeps_out_of_drafts`).
-    if crate::composer::draft_sync::keeps_out_of_drafts(content) {
+    if !state.composer.transport.set_draft
+        || crate::composer::draft_sync::keeps_out_of_drafts(content)
+    {
         crate::composer::draft_sync::cancel_pending_push(state);
         return Vec::new();
     }

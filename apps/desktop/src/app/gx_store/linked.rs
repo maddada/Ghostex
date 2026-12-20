@@ -1,0 +1,312 @@
+//! Session-only computer links. A link is never written to remoteMachines and never
+//! gets an SSH connection, owner session or stream token. Each request goes through
+//! the same local relay as ghostex sessions --computer, including its live access check.
+use super::{gx_rpc_with_timeout, host::now_ms};
+use crate::GpuiRemoteExecutionTarget;
+use crate::app::remote_conn::connected_computers::gpui_remote_machine_for_server_id;
+use crate::{GhostexGpuiApp, app::model::*};
+use ghostex_gx_core::{ConnectionUpdate, Event, MachineId, protocol::PresentationSnapshot};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, time::Duration};
+
+const PREFIX: &str = "remote-link-";
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) fn server(id: &str) -> Option<&str> {
+    id.strip_prefix(PREFIX).filter(|s| {
+        (2..=64).contains(&s.len())
+            && s.starts_with('S')
+            && s[1..].bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
+    server(id)?;
+    Some(GpuiRemoteGxserverRequestTarget {
+        machine_id: id.into(),
+        local_port: 0,
+        token: String::new(),
+        capabilities: Default::default(),
+        code_server_component_platform: None,
+        execution_target: GpuiRemoteExecutionTarget::PosixHost,
+    })
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Link {
+    pub name: String,
+    pub allowed: bool,
+    registered: bool,
+    revision: Option<i64>,
+}
+
+fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
+    let mut rows: BTreeMap<_, _> = answer["computers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let sid = v["serverId"].as_str()?;
+            let id = format!("{PREFIX}{sid}");
+            server(&id)?;
+            if gpui_remote_machine_for_server_id(sid).is_some() {
+                return None;
+            }
+            Some((
+                id,
+                Link {
+                    name: v["name"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(sid)
+                        .chars()
+                        .take(80)
+                        .collect(),
+                    allowed: v["agentAccess"] == true && v["waitingForApproval"].is_null(),
+                    registered: true,
+                    revision: None,
+                },
+            ))
+        })
+        .collect();
+    // An incoming-only grant says nothing about our right to contact that computer.
+    // Only retain established outgoing links while their registration is absent.
+    for v in saved["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["outgoing"] == true)
+    {
+        let Some(sid) = v["serverId"].as_str() else {
+            continue;
+        };
+        let id = format!("{PREFIX}{sid}");
+        if server(&id).is_none() || gpui_remote_machine_for_server_id(sid).is_some() {
+            continue;
+        }
+        let row = rows.entry(id).or_insert_with(|| Link {
+            name: v["name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(sid)
+                .chars()
+                .take(80)
+                .collect(),
+            allowed: true,
+            ..Default::default()
+        });
+        row.allowed &= v["agentAccess"] == true;
+    }
+    rows
+}
+
+impl GhostexGpuiApp {
+    pub(crate) fn connect_for_full_access(&mut self, cx: &mut gpui::Context<Self>) {
+        self.open_app_modal_from_bridge(
+            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+            cx,
+        );
+    }
+
+    pub(crate) fn linked_computers(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.gx_store
+            .remote
+            .links
+            .iter()
+            .map(|(id, row)| (id.as_str(), row.name.as_str(), row.allowed))
+    }
+
+    pub(super) fn watch_links(&self, cx: &mut gpui::Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let (answer, saved) = futures::join!(
+                    gx_rpc_with_timeout(None, "/api/listConnectedComputers", json!({}), TIMEOUT),
+                    gx_rpc_with_timeout(None, "/api/serverLinks", json!({"op":"list"}), TIMEOUT)
+                );
+                let rows = links(&answer.unwrap_or_default(), &saved.unwrap_or_default());
+                if this
+                    .update(cx, |app, cx| app.refresh_links(rows, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn refresh_links(&mut self, mut next: BTreeMap<String, Link>, cx: &mut gpui::Context<Self>) {
+        let mut changed = false;
+        let previous = std::mem::take(&mut self.gx_store.remote.links);
+        for (id, old) in &previous {
+            if let Some(row) = next.get_mut(id) {
+                if old.allowed && row.allowed {
+                    row.revision = old.revision;
+                }
+                if row.allowed {
+                    if !row.registered && old.registered {
+                        self.remote_machine_connect_states
+                            .insert(id.clone(), "disconnected".into());
+                        let output = self.gx_store.core.handle(
+                            Event::Connection {
+                                machine: MachineId::Remote(id.clone()),
+                                update: ConnectionUpdate::Lost { error: None },
+                            },
+                            now_ms(),
+                        );
+                        self.gx_store.sidebar_list.note_changes(&output.changes);
+                    }
+                    continue;
+                }
+            }
+            self.remote_machine_connect_states.remove(id);
+            if old.revision.is_some() {
+                let output = self.gx_store.core.handle(
+                    Event::MachineUnloaded {
+                        machine: MachineId::Remote(id.clone()),
+                    },
+                    now_ms(),
+                );
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+                self.gx_store.run_effects(output.effects);
+                changed = true;
+            }
+        }
+        changed |= previous != next;
+        self.gx_store.remote.links = next;
+        if changed {
+            self.gx_store_sync_remote_clients(true, cx);
+            self.publish_session_chat_computers();
+            self.gx_store_sidebar_state_changed(cx);
+            self.gx_store_after_pump(true, cx);
+            cx.notify();
+        }
+        for (id, row) in &self.gx_store.remote.links {
+            if !row.allowed
+                || !row.registered
+                || !self.gx_store.remote.reading_links.insert(id.clone())
+            {
+                continue;
+            }
+            let id = id.clone();
+            let Some(remote) = target(&id) else { continue };
+            cx.spawn(async move |this, cx| {
+                let snapshot = gx_rpc_with_timeout(
+                    Some(remote),
+                    "/api/readPresentationSnapshot",
+                    json!({}),
+                    TIMEOUT,
+                )
+                .await
+                .ok()
+                .and_then(|mut v| {
+                    serde_json::from_value::<PresentationSnapshot>(v["snapshot"].take()).ok()
+                });
+                let _ = this.update(cx, |app, cx| {
+                    app.gx_store.remote.reading_links.remove(&id);
+                    app.apply_link(&id, snapshot, cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn apply_link(
+        &mut self,
+        id: &str,
+        snapshot: Option<PresentationSnapshot>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(row) = self
+            .gx_store
+            .remote
+            .links
+            .get_mut(id)
+            .filter(|r| r.allowed && r.registered)
+        else {
+            return;
+        };
+        let online = snapshot.is_some();
+        let state = if online { "connected" } else { "disconnected" };
+        let was = self
+            .remote_machine_connect_states
+            .insert(id.into(), state.into());
+        let transition = was.as_deref() != Some(state);
+        let machine = MachineId::Remote(id.into());
+        let mut events = Vec::new();
+        if let Some(snapshot) = snapshot {
+            if !transition && row.revision == Some(snapshot.revision) {
+                return;
+            }
+            row.revision = Some(snapshot.revision);
+            events.push(Event::SnapshotRead {
+                machine: machine.clone(),
+                snapshot: Box::new(snapshot),
+            });
+        }
+        if transition {
+            events.push(Event::Connection {
+                machine,
+                update: if online {
+                    ConnectionUpdate::Live
+                } else {
+                    ConnectionUpdate::Lost { error: None }
+                },
+            });
+        }
+        if events.is_empty() {
+            return;
+        }
+        let output = self.gx_store.core.handle_batch(events, now_ms());
+        self.gx_store.sidebar_list.note_changes(&output.changes);
+        self.gx_store.run_effects(output.effects);
+        if transition {
+            self.gx_store_sync_remote_clients(true, cx);
+            self.publish_session_chat_computers();
+            if online {
+                self.gx_store_read_remote_sidebar_hud(id, cx);
+            }
+        }
+        self.gx_store_after_pump(true, cx);
+        self.gx_store_update_sidebar_list(cx);
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn offline_links_do_not_grant_access_or_duplicate_live_rows() {
+        let rows = links(
+            &json!({"computers":[{"serverId":"S1","agentAccess":true}]}),
+            &json!({"links":[
+                {"serverId":"S1","outgoing":true,"agentAccess":false},
+                {"serverId":"S2","outgoing":true,"agentAccess":true},
+                {"serverId":"S3","incoming":true,"outgoing":false}
+            ]}),
+        );
+        assert_eq!(rows.len(), 2);
+        assert!(!rows["remote-link-S1"].allowed);
+        assert!(!rows["remote-link-S2"].registered);
+        assert!(links(&Value::Null, &Value::Null).is_empty());
+    }
+    #[test]
+    fn links_require_explicit_access_and_a_valid_identity() {
+        let rows = links(
+            &json!({"computers":[
+                {"serverId":"S1","agentAccess":true,"name":"Mac"},
+                {"serverId":"S2","agentAccess":false,"name":"Mac"},
+                {"serverId":"S3","agentAccess":true,"waitingForApproval":"pending"},
+                {"serverId":"S4"},{"serverId":"S5/relay","agentAccess":true}
+            ]}),
+            &Value::Null,
+        );
+        assert_eq!(rows.len(), 4);
+        assert!(rows["remote-link-S1"].allowed);
+        assert_eq!(rows.values().filter(|r| r.allowed).count(), 1);
+        assert!(target("remote-link-S../api/x").is_none());
+        assert!(target("local").is_none());
+    }
+}

@@ -62,6 +62,10 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        if crate::app::gx_store::linked::server(&reference.remote_machine_id).is_some() {
+            self.open_linked_chat(&reference, message.keep_view, cx);
+            return;
+        }
         let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
         // A Cloud Box is no saved machine; its pane attaches through its gxserver
         // (helpers/remote/cloud_box_attach.rs).

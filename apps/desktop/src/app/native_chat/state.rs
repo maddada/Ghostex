@@ -799,7 +799,7 @@ impl NativeChatView {
         let wake_pending_send = std::sync::Arc::clone(&wake_pending);
         // A remote chat names its machine's gxserver, which its chat socket connects to; this
         // computer's daemon is the app's to give the chat host (`gx_chat::set_endpoint`).
-        let endpoint = config.remote.as_ref().map(|target| {
+        let endpoint = config.remote.as_ref().filter(|t| t.local_port != 0).map(|target| {
             json!({"baseUrl": format!("http://127.0.0.1:{}", target.local_port), "authToken": target.token})
         });
         let runtime = ChatRuntimeWorker::start(

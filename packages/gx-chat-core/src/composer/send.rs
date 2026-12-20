@@ -263,7 +263,9 @@ pub fn begin_named(
         drawn: false,
         send_request_id,
         interrupt,
-        draft_unsaved: false,
+        // A transport without draft sync still keeps the local recovery record.
+        // The receiving computer has no revision to consume with the send.
+        draft_unsaved: !capabilities.can_sync_draft,
         typed,
         attaching,
         retry: None,

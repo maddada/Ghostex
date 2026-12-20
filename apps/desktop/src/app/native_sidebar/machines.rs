@@ -534,6 +534,14 @@ impl GhostexGpuiApp {
     /// The rows of a remote computer's menu; `screen` puts Open screen first (the right-click
     /// menu), while its card draws Open screen as its own main row.
     fn native_machine_menu_items(&self, machine_id: &str, screen: bool) -> Vec<serde_json::Value> {
+        #[cfg(not(ghostex_web))]
+        if crate::app::gx_store::linked::server(machine_id).is_some() {
+            return vec![
+                json!({"label":"Terminal, files and screen need a full connection.","disabled":true}),
+                json!({"label":"Connect computer…","icon":"device-desktop","command":{"type":"connectForScreen"}}),
+                json!({"label":"Manage Devices","icon":"settings","command":{"type":"machineAction","action":"configure","machineId":machine_id}}),
+            ];
+        }
         let mut items = Vec::new();
         if let Some(label) = self
             .remote_app_update_tab_badge(machine_id)

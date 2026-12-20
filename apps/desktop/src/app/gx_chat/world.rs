@@ -460,6 +460,15 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             let listeners = views.len();
             {
                 let retained = world.store.entry(&identity);
+                // Computer links grant sends and queue edits, but no cross-device draft sync.
+                #[cfg(not(ghostex_web))]
+                if crate::app::gx_store::linked::server(transport::machine(&identity)).is_some() {
+                    let methods = &mut retained.core.state_mut().composer.transport;
+                    methods.set_draft = false;
+                    methods.remove_queued_prompt = false;
+                    methods.reorder_queue = false;
+                    methods.send_queued_prompt = false;
+                }
                 retained.listeners = listeners;
                 retained.touched_at = Instant::now();
             }
@@ -834,6 +843,28 @@ fn settings_pass(world: &mut World) {
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);
+        // Peer grants allow reads but no websocket. Use the core's single-flight
+        // refresh only while this conversation is on screen and the link is up.
+        #[cfg(not(ghostex_web))]
+        if shown(world, &key)
+            && world.store.get(&key).is_some_and(|chat| {
+                let id = transport::machine(&chat.identity);
+                crate::app::gx_store::linked::server(id).is_some()
+                    && super::computers::current()
+                        .1
+                        .get(id)
+                        .is_some_and(|pc| !pc.offline)
+            })
+        {
+            use ghostex_gx_chat_core::{ActionKind, UserAction};
+            drive(
+                world,
+                &key,
+                vec![Event::Action(Box::new(UserAction::new(
+                    ActionKind::Refresh,
+                )))],
+            );
+        }
         let event = settings_moved(world, &key, &settings)
             .or_else(|| known_moved.then(|| Event::SettingsChanged(Box::new(settings.clone()))));
         if let Some(event) = event {
@@ -1141,6 +1172,12 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             )
                         {
                             world.counters.effects_unrouted += 1;
+                        }
+                        #[cfg(not(ghostex_web))]
+                        if let Some(chat) = world.store.get(key)
+                            && super::worker::dispatch_link_send(&chat.identity, &request)
+                        {
+                            continue;
                         }
                         saves::note_draft_save(world, &session_key, &request);
                         requests.push(adopt_park_answer(world, key, *request));
