@@ -80,7 +80,7 @@ impl Problem {
                 self.details
             ));
         }
-        if self.code == NEEDS_SCREEN_RECORDING {
+        if matches!(self.code, NEEDS_SCREEN_RECORDING | NEEDS_ACCESSIBILITY) {
             text.push_str(&missing_from_list_steps());
         }
         text.push_str(&format!(
@@ -108,7 +108,7 @@ fn missing_from_list_steps() -> String {
                 .to_string()
         });
     format!(
-        "\nIf GhostexScreen is not in the Screen & System Audio Recording list: click +, press Cmd+Shift+G, paste {bundle}, click Open, and turn it on. Only GhostexScreen controls Remote screen; entries named Ghostex or ghostex.app.bundle don't. Then open the screen again: each open starts GhostexScreen afresh, so no restart is needed. `tccutil reset ScreenCapture com.madda.ghostex.screen` clears an earlier refusal so macOS asks again on the next open.\n"
+        "\nIf the switch is already on, select GhostexScreen, click the minus button and drag the new icon from the floating window into the list. To add it manually, click +, press Cmd+Shift+G and paste {bundle}.\n"
     )
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
             NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, open System Settings > Privacy & Security > Accessibility and turn on GhostexScreen."),
+            format!("On {name}, drag GhostexScreen into Accessibility in the floating guide. Reopen it in Ghostex under Settings > Devices > Remote screen > Set up permissions."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {

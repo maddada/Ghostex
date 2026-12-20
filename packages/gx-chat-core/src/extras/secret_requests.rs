@@ -73,17 +73,35 @@ pub fn receive(state: &mut ChatState, requests: Value) {
             .unwrap_or_default()
     };
     let previous = state.session.secret_requests.take();
-    state.extras.panels.secret_request_errors.retain(|id, _| {
+    let has_inbox_version = state.session.server_inbox_version.is_some();
+    let panels = &mut state.extras.panels;
+    panels.secret_request_errors.retain(|id, _| {
         let now = status_of(Some(&requests), id);
         id == ATTACH
             || matches!(now.as_str(), "pending" | "saved")
                 && now == status_of(previous.as_ref(), id)
     });
-    state
-        .extras
-        .panels
+    panels
         .secret_request_keep
         .retain(|id, _| id == ATTACH || status_of(Some(&requests), id) == "pending");
+    let in_flight: std::collections::BTreeSet<String> = panels
+        .secret_request_calls
+        .values()
+        .map(|call| call.id.clone())
+        .collect();
+    if has_inbox_version {
+        panels.secret_request_optimistic_closed.retain(|id, kind| {
+            if in_flight.contains(id) {
+                return true;
+            }
+            let now = status_of(Some(&requests), id);
+            match kind.as_str() {
+                "dismiss" => !now.is_empty(),
+                "decline" => now == "pending",
+                _ => false,
+            }
+        });
+    }
     state.session.secret_requests = Some(requests);
 }
 
@@ -105,7 +123,13 @@ pub(crate) fn has_open_forwarded_from(
         .and_then(Value::as_array)
         .is_some_and(|rows| {
             rows.iter().any(|row| {
+                let id = text(row, "id");
                 text(row, "status") == "pending"
+                    && !state
+                        .extras
+                        .panels
+                        .secret_request_optimistic_closed
+                        .contains_key(id)
                     && text(row, "fromProjectId") == project_id
                     && text(row, "fromSessionId") == session_id
             })
@@ -123,7 +147,7 @@ pub(crate) fn saving_attachment(state: &ChatState) -> bool {
         .panels
         .secret_request_calls
         .values()
-        .any(|id| id == ATTACH)
+        .any(|call| call.id == ATTACH)
 }
 
 pub fn open_attachment(state: &mut ChatState) {
@@ -161,15 +185,32 @@ pub fn project(state: &ChatState) -> Value {
         .iter()
         .chain(local.iter())
         .filter(|row| !text(row, "id").is_empty() && !text(row, "label").is_empty())
+        .filter(|row| {
+            let id = text(row, "id");
+            panels
+                .secret_request_optimistic_closed
+                .get(id)
+                .map(String::as_str)
+                != Some("dismiss")
+        })
         .map(|row| {
             let id = text(row, "id");
-            let status = text(row, "status");
+            let optimistic_declined = panels
+                .secret_request_optimistic_closed
+                .get(id)
+                .map(String::as_str)
+                == Some("decline");
+            let status = if optimistic_declined {
+                "declined"
+            } else {
+                text(row, "status")
+            };
             let open = status == "pending";
             let saved = status == "saved";
             let busy = panels
                 .secret_request_calls
                 .values()
-                .any(|pending| pending == id);
+                .any(|pending| pending.id == id);
             let accepts_reference = row.get("acceptsReference") == Some(&Value::Bool(true));
             let placeholder = match text(row, "placeholder") {
                 "" if accepts_reference => REFERENCE_PLACEHOLDER,
@@ -347,7 +388,8 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         || panels
             .secret_request_calls
             .values()
-            .any(|pending| *pending == id)
+            .any(|pending| pending.id == id)
+        || panels.secret_request_optimistic_closed.contains_key(&id)
     {
         return None;
     }
@@ -355,10 +397,10 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         close_attachment(panels);
         return None;
     }
-    let answer = if dismiss {
-        json!({ "type": "dismiss" })
+    let (kind, answer) = if dismiss {
+        ("dismiss", json!({ "type": "dismiss" }))
     } else if decline {
-        json!({ "type": "decline" })
+        ("decline", json!({ "type": "decline" }))
     } else {
         let secret = action.param("secret").and_then(Value::as_str)?;
         if secret.trim().is_empty() {
@@ -395,10 +437,22 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
                 .map_or(KEEP_CHOICES[0].0, String::as_str);
             save["keep"] = json!(keep);
         }
-        save
+        ("save", save)
     };
     panels.secret_request_errors.remove(&id);
-    panels.secret_request_calls.insert(request_id, id.clone());
+    if matches!(kind, "dismiss" | "decline") {
+        panels
+            .secret_request_optimistic_closed
+            .insert(id.clone(), kind.to_string());
+    }
+    panels.secret_request_calls.insert(
+        request_id,
+        crate::state::PendingSecretCall {
+            id: id.clone(),
+            kind: kind.to_string(),
+        },
+    );
+    state.core.request_publish();
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSecretRequest,
@@ -414,7 +468,7 @@ pub fn settle_attachment(
     answer: Result<&Value, String>,
 ) -> Option<Vec<Effect>> {
     let panels = &mut state.extras.panels;
-    if panels.secret_request_calls.get(&request_id)?.as_str() != ATTACH {
+    if panels.secret_request_calls.get(&request_id)?.id != ATTACH {
         return None;
     }
     panels.secret_request_calls.remove(&request_id);
@@ -485,21 +539,25 @@ pub(crate) fn split_attachments(markdown: &str) -> (std::borrow::Cow<'_, str>, V
     (body.trim().to_owned().into(), rows)
 }
 
-/// Takes the answer to [`answer`]: a refusal shows on its card (the field keeps the text, so the
-/// user can fix it and save again); success waits for gxserver's frame to close the card. `false`
-/// when `request_id` is not one of these calls.
+/// Takes the answer to [`answer`]: a refusal rolls back any optimistic dismiss/decline and shows
+/// the reason on the card (the field keeps any typed secret so the user can retry); success holds
+/// until gxserver's frame confirms. `false` when `request_id` is not one of these calls.
 pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
     let panels = &mut state.extras.panels;
-    let Some(id) = panels.secret_request_calls.remove(&request_id) else {
+    let Some(call) = panels.secret_request_calls.remove(&request_id) else {
         return false;
     };
     if let Err(message) = answer {
+        if matches!(call.kind.as_str(), "dismiss" | "decline") {
+            panels.secret_request_optimistic_closed.remove(&call.id);
+        }
         let message = if message.trim().is_empty() {
             "Could not answer the request. Try again.".to_string()
         } else {
             message
         };
-        panels.secret_request_errors.insert(id, message);
+        panels.secret_request_errors.insert(call.id, message);
+        state.core.request_publish();
     }
     true
 }

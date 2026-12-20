@@ -108,8 +108,11 @@ pub struct PanelsState {
     /// last refusal of each card by its id. Never the typed value.
     pub attaching_secret: bool,
     pub secret_attachment_name: String,
-    pub secret_request_calls: std::collections::BTreeMap<u64, String>,
+    pub secret_request_calls: std::collections::BTreeMap<u64, PendingSecretCall>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
+    /// until gxserver's frame confirms or the RPC fails and rolls back.
+    pub secret_request_optimistic_closed: std::collections::BTreeMap<String, String>,
     /// How long each open card's answer is to be kept (`extras::secret_requests::KEEP_CHOICES`),
     /// by request id, once the user picked something other than the default.
     pub secret_request_keep: std::collections::BTreeMap<String, String>,
@@ -129,23 +132,36 @@ pub struct PanelsState {
     pub inbox_pings: crate::extras::inbox_pings::PingsState,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
     pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
-    /// Work asks snoozed here, by card key, until when (epoch ms): shown at once, before gxserver's
-    /// `snoozedUntil` comes back. A negative value is an Unsnooze sent from here, held until the
-    /// minus of it (`extras::work_cards::snoozed`).
-    pub work_snoozed: std::collections::BTreeMap<String, i64>,
+    /// Work asks snoozed or unsnoozed here, by card key: shown at once before gxserver's
+    /// `snoozedUntil` comes back, held until server confirms (no fixed-duration timers), and
+    /// rolled back on failure (`extras::work_cards::snoozed`).
+    pub work_snoozed: std::collections::BTreeMap<String, WorkSnoozeEntry>,
     /// The dock above the chat box hidden by the reader (collapsed to its header on the computer):
     /// the rows it held then. It stays hidden until the reader shows it again or a row that is not
     /// among these arrives (`extras::work_cards::dock`).
     pub work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     /// The board's groups showing every row instead of the first few.
     pub board_expanded: std::collections::BTreeSet<String>,
-    /// The board changes in flight (a row moved to Removed or restored), whose refusal is toasted.
-    pub board_change_requests: std::collections::BTreeSet<u64>,
+    /// The board changes in flight, mapped to their rollback snapshot so any failure restores the
+    /// exact previous optimistic state and preserves typed text.
+    pub board_change_requests: std::collections::BTreeMap<u64, PendingBoardChange>,
     /// The Topic the user just saved from here, shown at once until gxserver's frame carries it
     /// (`extras::work_source::topic`).
     pub work_topic_pending: Option<crate::extras::work_source::PendingTopic>,
     /// The answer this client sent for each board card that asks something, by card key.
     pub board_answers: std::collections::BTreeMap<String, String>,
+    /// Version fingerprint (`askedAt` / `sentAt` / `at`) recorded beside each optimistic entry in
+    /// `board_answers`, so a newer version of the same key from the agent shows at once instead of
+    /// staying hidden behind an earlier answer.
+    pub board_answer_versions: std::collections::BTreeMap<String, String>,
+    /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
+    /// overriding server `seenAt` until the server clears it or the RPC fails.
+    pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// Live page submissions (`Send to agent`, `Submit`, `Skip all`, `Seen`, `Archive`) started on
+    /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
+    /// up, Open Questions, and transcript in the same frame and holds until server confirms or
+    /// rolls back cleanly on terminal failure.
+    pub pending_page_submits: std::collections::BTreeMap<String, PendingPageSubmit>,
     /// Board answers being recorded with gxserver (op `answer`), by RPC id: the card's key, the
     /// answer, the message that goes once it is recorded, and whether it is the user's own words
     /// (a Reply).
@@ -156,6 +172,12 @@ pub struct PanelsState {
     /// Cards whose answer gxserver recorded but whose message did not go: another try sends the
     /// message without recording it again.
     pub board_answer_unsent: std::collections::BTreeSet<String>,
+    /// Per-card `sendRequestId` captured when a completion / answer begins, reused across retries
+    /// of that same attempt and cleared once delivered (or rejected before recording) so a later
+    /// completion after reopening gets a fresh delivery id.
+    pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
+    /// Monotonic counter for disambiguating successive `work-done:` deliveries on the same item.
+    pub board_answer_generation: u64,
     /// The parameters of each board answer call in flight (its record or its message), by RPC id,
     /// so a call gxserver never answered goes again as it was (`coordinator_board::wait_out_answer`).
     pub board_answer_calls: std::collections::BTreeMap<u64, serde_json::Value>,
@@ -213,6 +235,7 @@ impl Default for PanelsState {
             secret_attachment_name: String::new(),
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            secret_request_optimistic_closed: Default::default(),
             secret_request_keep: Default::default(),
             composer_cards: Default::default(),
             background_tasks_open: false,
@@ -227,9 +250,14 @@ impl Default for PanelsState {
             board_change_requests: Default::default(),
             work_topic_pending: None,
             board_answers: Default::default(),
+            board_answer_versions: Default::default(),
+            status_note_reopening: Default::default(),
+            pending_page_submits: Default::default(),
             board_answer_requests: Default::default(),
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
+            board_answer_delivery_ids: Default::default(),
+            board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
             page_question_counts: Default::default(),
@@ -246,6 +274,115 @@ impl Default for PanelsState {
             command_runs: Default::default(),
             command_run_requests: Default::default(),
         }
+    }
+}
+
+/// In-flight secret request RPC metadata (never holds the typed secret value).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingSecretCall {
+    pub id: String,
+    /// `"dismiss"`, `"decline"`, or `"save"`.
+    pub kind: String,
+}
+
+/// An optimistic Live page submission (Send to agent, Submit, Skip all, Seen/Archive).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPageSubmit {
+    pub seen_only: bool,
+    pub in_flight: bool,
+    pub settled: bool,
+    pub at_ms: Option<i64>,
+    /// Whether `answered_page_ids` already held this page before this click (so a failed submit
+    /// only removes it when this click added it).
+    pub was_already_answered: bool,
+}
+
+/// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkSnoozeEntry {
+    /// Request id of the RPC that created this entry, so a superseded earlier RPC settling or
+    /// rolling back never mutates a newer overlapping operation's entry.
+    pub op_id: u64,
+    /// `Some(until_ms)` for an optimistic Snooze; `None` for an optimistic Unsnooze.
+    pub until_ms: Option<i64>,
+    /// The ask's version (`askedAt`) when clicked so a newer ask version shows immediately.
+    pub version: String,
+    /// Server's `snoozedUntil` string observed when Snooze or Unsnooze was clicked, so Unsnooze
+    /// holds until the server clears/changes it and a new Snooze after an optimistic Unsnooze is
+    /// never confirmed by an older wire `snoozedUntil`.
+    pub replaced_server_until: Option<String>,
+    /// True while the RPC is still in flight.
+    pub in_flight: bool,
+}
+
+/// Rollback metadata for every `CoordinatorBoard` change RPC in flight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingBoardChange {
+    Generic,
+    MarkNoteSeen {
+        key: String,
+        id_lower: String,
+        seen: bool,
+        previous_answer: Option<String>,
+        previous_version: Option<String>,
+        was_reopening: bool,
+    },
+    AnswerSuggestion {
+        key: String,
+        previous_answer: Option<String>,
+        previous_version: Option<String>,
+        reply_text: Option<String>,
+    },
+    ReopenTodo {
+        key: String,
+        previous_answer: Option<String>,
+        previous_version: Option<String>,
+    },
+    SnoozeWorkAsk {
+        key: String,
+        previous: Option<WorkSnoozeEntry>,
+    },
+    UnsnoozeWorkAsk {
+        key: String,
+        previous: Option<WorkSnoozeEntry>,
+    },
+    BeingBuiltDrop {
+        id: String,
+    },
+}
+
+impl PanelsState {
+    /// True when `page_id` is either reported answered by `readVisualPageSource` or has an active
+    /// optimistic Live page submission (`pending_page_submits`).
+    pub fn is_page_answered_or_pending(&self, page_id: &str) -> bool {
+        let lower = page_id.to_ascii_lowercase();
+        self.answered_page_ids.contains(&lower) || self.pending_page_submits.contains_key(&lower)
+    }
+
+    /// The union of server-reported `answered_page_ids` and client-side `pending_page_submits`,
+    /// lowercased, for callers that expect a `BTreeSet<String>`.
+    pub fn effective_answered_page_ids(&self) -> std::collections::BTreeSet<String> {
+        if self.pending_page_submits.is_empty() {
+            return self.answered_page_ids.clone();
+        }
+        let mut set = self.answered_page_ids.clone();
+        set.extend(self.pending_page_submits.keys().cloned());
+        set
+    }
+
+    /// Optimistic answer recorded for `key` if it applies to `current_version`. If both the stored
+    /// version and `current_version` are non-empty and differ, the agent asked a newer version of
+    /// the item so the older optimistic hide does not suppress it.
+    pub fn board_answer_for(&self, key: &str, current_version: &str) -> Option<&str> {
+        let answer = self.board_answers.get(key)?;
+        if !current_version.is_empty() {
+            if let Some(recorded) = self.board_answer_versions.get(key) {
+                if !recorded.is_empty() && recorded != current_version {
+                    return None;
+                }
+            }
+        }
+        Some(answer.as_str())
     }
 }
 

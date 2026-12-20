@@ -9321,19 +9321,14 @@ On the phone, tap the computer you are on in the computer strip for its card
 with Open screen, or open a computer's page and tap Open screen.
 
 When a screen can't open, or opens without mouse and keyboard, its window (and
-the phone) says why and what to do on that computer. On a Mac, turn on
-GhostexScreen in System Settings > Privacy & Security > Screen & System Audio
-Recording to see and hear it (one switch covers both; sound needs nothing more),
-then open the screen again, and Accessibility to control it: a screen already
-open takes your mouse and keyboard a few seconds after that switch goes on, and
-its notice goes away. If GhostexScreen is not in that list, add it with + (Copy
-fix steps gives its path); other Ghostex entries there, such as
-ghostex.app.bundle, don't control Remote screen. Every open tries again, so a
-newly allowed switch works without restarting Ghostex. Turning Remote
-screen on in a Mac's Settings asks macOS for both and, while one is still off,
-shows a notification plus a line under Remote screen with Open Screen Recording
-and Open Accessibility buttons; other devices see the same "still needs" line
-under Open screen for that Mac. On Linux, the computer needs a signed-in
+the phone) says why and what to do on that computer. On a Mac, drag
+GhostexScreen from the floating window into Screen & System Audio Recording,
+then Accessibility for control. The guide skips permissions already on and
+opens the next list automatically. If a switch looks on after an update but
+the guide still asks, select the old GhostexScreen entry, click minus and
+drag in the new icon. Leave the viewer open while you do this. It resumes
+automatically. Reopen the guide in Ghostex under Settings > Devices >
+Remote screen > Set up permissions. On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
 Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps

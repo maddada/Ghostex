@@ -36,6 +36,7 @@ pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
+pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
 use super::native_modal_kit::*;
 use crate::app::helpers::web_runtime::{

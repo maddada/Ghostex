@@ -228,6 +228,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::CoordinatorBoardAnswer
         | ActionKind::JumpToWorkCard
         | ActionKind::LoadPageQuestionCounts
+        | ActionKind::PageSubmitPending
+        | ActionKind::PageSubmitSettled
+        | ActionKind::PageSubmitFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
@@ -456,6 +459,9 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::CoordinatorBoardAnswer
         | ActionKind::JumpToWorkCard
         | ActionKind::LoadPageQuestionCounts
+        | ActionKind::PageSubmitPending
+        | ActionKind::PageSubmitSettled
+        | ActionKind::PageSubmitFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread

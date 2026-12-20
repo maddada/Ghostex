@@ -935,7 +935,11 @@ pub fn change(
             body[key] = value.clone();
         }
     }
-    state.extras.panels.board_change_requests.insert(request_id);
+    state
+        .extras
+        .panels
+        .board_change_requests
+        .insert(request_id, crate::state::PendingBoardChange::Generic);
     Some(crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -943,8 +947,10 @@ pub fn change(
     })
 }
 
-/// Takes the answer to [`change`]: nothing to do when it worked, a toast when gxserver refused.
-/// `None` when `request_id` is not a board change.
+/// Takes the answer to [`change`] (and other `CoordinatorBoard` optimistic mutations): on `Ok`,
+/// marks in-flight snooze/unsnooze entries settled (holding until server agrees); on `Err`, rolls
+/// back the exact optimistic mutation, restores typed suggestion reply text via `workReplyFailed`,
+/// and toasts a short clear error. `None` when `request_id` is not a board change.
 ///
 /// CDXC:SessionChat 2026-12-08 WHY: a refused board change (a status's Seen, a row's Done) showed twice, as this toast and as the chat box's Failed card, because the action awaited the call and its refusal also landed on the chat box's error. The toast owns it, so the refusal is claimed (AGENTS.md "Show each thing once").
 pub fn settle_change(
@@ -952,27 +958,246 @@ pub fn settle_change(
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
-    if !state
+    let pending = state
         .extras
         .panels
         .board_change_requests
-        .remove(&request_id)
-    {
-        return None;
+        .remove(&request_id)?;
+    if answer.is_ok() {
+        match pending {
+            crate::state::PendingBoardChange::SnoozeWorkAsk { key, .. }
+            | crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, .. } => {
+                let updated_owner = if let Some(entry) =
+                    state.extras.panels.work_snoozed.get_mut(&key)
+                {
+                    if entry.op_id == request_id {
+                        entry.in_flight = false;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !updated_owner {
+                    // Superseded by a newer overlapping Snooze/Unsnooze on the same key: mark the
+                    // captured `previous` entry completed so if the newer op fails and rolls back
+                    // to us, we don't restore a stale `in_flight = true`.
+                    for pending_other in state.extras.panels.board_change_requests.values_mut() {
+                        match pending_other {
+                            crate::state::PendingBoardChange::SnoozeWorkAsk {
+                                key: other_key,
+                                previous: Some(prev),
+                            }
+                            | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                                key: other_key,
+                                previous: Some(prev),
+                            } if other_key == &key && prev.op_id == request_id => {
+                                prev.in_flight = false;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return Some(Vec::new());
     }
-    if answer.is_err() {
-        state.core.claim_refusal();
-    }
-    Some(match answer {
-        Ok(_) => Vec::new(),
-        Err(message) => vec![crate::effect::Effect::Toast {
-            level: "error".to_string(),
-            message: crate::session::error_card::failure_toast_message(
-                "Board not changed",
-                &message,
-            ),
-        }],
-    })
+    let err_msg = answer.err().unwrap_or_default();
+    state.core.claim_refusal();
+    let mut effects = Vec::new();
+    let prefix = match pending {
+        crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::MarkNoteSeen {
+            key,
+            id_lower,
+            seen,
+            previous_answer,
+            previous_version,
+            was_reopening,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key, ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            if was_reopening {
+                panels.status_note_reopening.insert(id_lower);
+            } else {
+                panels.status_note_reopening.remove(&id_lower);
+            }
+            state.core.request_publish();
+            if seen {
+                "Not marked seen"
+            } else {
+                "Not marked unread"
+            }
+        }
+        crate::state::PendingBoardChange::AnswerSuggestion {
+            key,
+            previous_answer,
+            previous_version,
+            reply_text,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key.clone(), ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            state.core.request_publish();
+            let toast_msg = crate::session::error_card::failure_toast_message(
+                "Reply not sent",
+                &err_msg,
+            );
+            effects.push(crate::effect::Effect::Toast {
+                level: "error".to_string(),
+                message: toast_msg.clone(),
+            });
+            if let Some(words) = reply_text {
+                effects.push(reply_failed(&key, &words, &toast_msg));
+            }
+            return Some(effects);
+        }
+        crate::state::PendingBoardChange::ReopenTodo {
+            key,
+            previous_answer,
+            previous_version,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key, ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            state.core.request_publish();
+            "Not reopened"
+        }
+        crate::state::PendingBoardChange::SnoozeWorkAsk { key, previous } => {
+            let panels = &mut state.extras.panels;
+            if panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.op_id == request_id)
+            {
+                match previous {
+                    Some(prev) => {
+                        panels.work_snoozed.insert(key, prev);
+                    }
+                    None => {
+                        panels.work_snoozed.remove(&key);
+                    }
+                }
+                state.core.request_publish();
+                "Not snoozed"
+            } else {
+                // Superseded by a newer overlapping op on the same key: chain our `previous` into
+                // whichever pending op captured us so rolling that newer op back never restores
+                // our failed entry.
+                for pending_other in panels.board_change_requests.values_mut() {
+                    match pending_other {
+                        crate::state::PendingBoardChange::SnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        }
+                        | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        } if other_key == &key
+                            && slot.as_ref().is_some_and(|prev| prev.op_id == request_id) =>
+                        {
+                            *slot = previous.clone();
+                        }
+                        _ => {}
+                    }
+                }
+                return Some(Vec::new());
+            }
+        }
+        crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous } => {
+            let panels = &mut state.extras.panels;
+            if panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.op_id == request_id)
+            {
+                match previous {
+                    Some(prev) => {
+                        panels.work_snoozed.insert(key, prev);
+                    }
+                    None => {
+                        panels.work_snoozed.remove(&key);
+                    }
+                }
+                state.core.request_publish();
+                "Not unsnoozed"
+            } else {
+                for pending_other in panels.board_change_requests.values_mut() {
+                    match pending_other {
+                        crate::state::PendingBoardChange::SnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        }
+                        | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        } if other_key == &key
+                            && slot.as_ref().is_some_and(|prev| prev.op_id == request_id) =>
+                        {
+                            *slot = previous.clone();
+                        }
+                        _ => {}
+                    }
+                }
+                return Some(Vec::new());
+            }
+        }
+        crate::state::PendingBoardChange::BeingBuiltDrop { id } => {
+            state.extras.panels.being_built.dropped.remove(&id);
+            state.core.request_publish();
+            "Not dropped"
+        }
+    };
+    effects.push(crate::effect::Effect::Toast {
+        level: "error".to_string(),
+        message: crate::session::error_card::failure_toast_message(prefix, &err_msg),
+    });
+    Some(effects)
 }
 
 /// A chip for each question this chat asked that an item names in its title or note (`Q12`),
@@ -1208,7 +1433,11 @@ pub fn coordinator_board_with_dock(
     let work_mode = threads.get("work").is_some_and(Value::is_object);
     let built;
     let board = if work_mode {
-        built = crate::extras::work_panel::work_board_at(&threads["work"], context.now_millis());
+        built = crate::extras::work_panel::work_board_for_chat(
+            &threads["work"],
+            state,
+            context.now_millis(),
+        );
         &built
     } else {
         threads.get("board")?
@@ -1566,12 +1795,14 @@ pub struct BoardInputs {
     board_card_toggled: std::collections::BTreeSet<String>,
     board_group_toggled: std::collections::BTreeSet<String>,
     board_expanded: std::collections::BTreeSet<String>,
-    work_snoozed: std::collections::BTreeMap<String, i64>,
+    work_snoozed: std::collections::BTreeMap<String, crate::state::WorkSnoozeEntry>,
     work_topic_pending: Option<crate::extras::work_source::PendingTopic>,
     board_answers: std::collections::BTreeMap<String, String>,
+    board_answer_versions: std::collections::BTreeMap<String, String>,
     board_answer_unsent: std::collections::BTreeSet<String>,
     page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
+    pending_page_submits: std::collections::BTreeMap<String, crate::state::PendingPageSubmit>,
     board_focus: Option<(String, u64)>,
     board_focus_group: Option<String>,
     inbox_pings_read: (
@@ -1638,9 +1869,11 @@ impl BoardInputs {
             work_snoozed: p.work_snoozed.clone(),
             work_topic_pending: p.work_topic_pending.clone(),
             board_answers: p.board_answers.clone(),
+            board_answer_versions: p.board_answer_versions.clone(),
             board_answer_unsent: p.board_answer_unsent.clone(),
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
+            pending_page_submits: p.pending_page_submits.clone(),
             board_focus: p.board_focus.clone(),
             board_focus_group: p.board_focus_group.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
@@ -1679,9 +1912,11 @@ impl BoardInputs {
             work_snoozed,
             work_topic_pending,
             board_answers,
+            board_answer_versions,
             board_answer_unsent,
             page_question_counts,
             answered_page_ids,
+            pending_page_submits,
             board_focus,
             board_focus_group,
             inbox_pings_read,
@@ -1724,9 +1959,11 @@ impl BoardInputs {
         if *work_snoozed != p.work_snoozed
             || *work_topic_pending != p.work_topic_pending
             || *board_answers != p.board_answers
+            || *board_answer_versions != p.board_answer_versions
             || *board_answer_unsent != p.board_answer_unsent
             || *page_question_counts != p.page_question_counts
             || *answered_page_ids != p.answered_page_ids
+            || *pending_page_submits != p.pending_page_submits
             || *board_focus != p.board_focus
             || *board_focus_group != p.board_focus_group
             || inbox_pings_read.0 != p.inbox_pings.read
@@ -2322,19 +2559,53 @@ pub fn answer(
     // A Dismiss (`cancel`) is recorded and sends the agent nothing: gxserver tells it with the next
     // message it gets anyway (server/src/session_chat_dismissed.rs, where the decision lives).
     let cancel = field("op") == "cancel";
+    let version = crate::extras::work_cards::item_version_for_key(state, key);
     if (text.is_empty() && !cancel)
         || item.is_empty()
-        || state.extras.panels.board_answers.contains_key(key)
+        || state
+            .extras
+            .panels
+            .board_answer_for(key, &version)
+            .is_some()
     {
         return None;
     }
     let reply = field("op") == "reply";
+    let retrying_unsent = state.extras.panels.board_answer_unsent.contains(key);
+    let delivery_id = if retrying_unsent {
+        state
+            .extras
+            .panels
+            .board_answer_delivery_ids
+            .get(key)
+            .cloned()
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        let salt = if key.starts_with("work-done:") {
+            let generation = state.extras.panels.board_answer_generation.wrapping_add(1);
+            state.extras.panels.board_answer_generation = generation;
+            crate::extras::work_cards::done_delivery_salt(state, key, generation)
+        } else {
+            String::new()
+        };
+        answer_send_id(&state.identity.session_id, key, label, &salt)
+    });
     let panels = &mut state.extras.panels;
     panels
         .board_answers
         .insert(key.to_string(), label.to_string());
+    if version.is_empty() {
+        panels.board_answer_versions.remove(key);
+    } else {
+        panels.board_answer_versions.insert(key.to_string(), version);
+    }
+    panels
+        .board_answer_delivery_ids
+        .insert(key.to_string(), delivery_id);
     // Recorded already and only its message failed: this try sends the message alone.
-    if panels.board_answer_unsent.contains(key) {
+    if retrying_unsent {
         return Some(answer_message(state, request_id, key, label, text, reply));
     }
     panels.board_answer_requests.insert(
@@ -2379,9 +2650,16 @@ fn answer_message(
     text: &str,
     reply: bool,
 ) -> crate::effect::Effect {
+    let send_id = state
+        .extras
+        .panels
+        .board_answer_delivery_ids
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| answer_send_id(&state.identity.session_id, key, label, ""));
     let params = json!({
         "text": text,
-        "sendRequestId": answer_send_id(&state.identity.session_id, key, label),
+        "sendRequestId": send_id,
     });
     let panels = &mut state.extras.panels;
     panels
@@ -2488,8 +2766,12 @@ pub fn resend_waiting_answers(
 /// CDXC:Coordinators 2026-11-10 WHY:
 /// The user's typed Reply on a Work panel item failed with "sendRequestId must be a string of 1
 /// to 128 characters." and his text was gone: the id held the whole reply.
-fn answer_send_id(session: &str, key: &str, label: &str) -> String {
-    let plain = format!("board-answer-{session}-{key}-{label}");
+fn answer_send_id(session: &str, key: &str, label: &str, salt: &str) -> String {
+    let plain = if salt.is_empty() {
+        format!("board-answer-{session}-{key}-{label}")
+    } else {
+        format!("board-answer-{session}-{key}-{salt}-{label}")
+    };
     if plain.chars().count() <= 128 {
         return plain;
     }
@@ -2532,7 +2814,10 @@ pub fn settle_answer(
     Some(match answer {
         // A Dismiss has no message; an answer already routed directly to an open worker thread
         // does not wake the coordinator either (Coordinators v2).
-        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => Vec::new(),
+        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => {
+            state.extras.panels.board_answer_delivery_ids.remove(&key);
+            Vec::new()
+        }
         Ok(_) => vec![answer_message(
             state,
             next_request_id,
@@ -2541,12 +2826,17 @@ pub fn settle_answer(
             &text,
             reply,
         )],
-        Err(message) if message.contains("already answered") && !reply => Vec::new(),
+        Err(message) if message.contains("already answered") && !reply => {
+            state.extras.panels.board_answer_delivery_ids.remove(&key);
+            Vec::new()
+        }
         Err(message) => {
             let message =
                 crate::session::error_card::failure_toast_message("Answer not sent", &message);
             if !message.contains("already answered") {
                 state.extras.panels.board_answers.remove(&key);
+                state.extras.panels.board_answer_versions.remove(&key);
+                state.extras.panels.board_answer_delivery_ids.remove(&key);
             }
             let mut effects = vec![crate::effect::Effect::Toast {
                 level: "error".to_string(),
@@ -2573,10 +2863,12 @@ fn settle_answer_message(
     match answer {
         Ok(_) => {
             panels.board_answer_unsent.remove(key);
+            panels.board_answer_delivery_ids.remove(key);
             Vec::new()
         }
         Err(message) => {
             panels.board_answers.remove(key);
+            panels.board_answer_versions.remove(key);
             panels.board_answer_unsent.insert(key.to_string());
             let message =
                 crate::session::error_card::failure_toast_message("Answer not sent", &message);

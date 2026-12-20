@@ -72,8 +72,27 @@ pub(super) fn status_slot(
     card: &UnifiedCard,
     appearance: &SidebarAppearance,
     now: i64,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
-    let status = card.status?;
+    let optimistic_pings = status::OptimisticSidebarPings::get(&card.session.session_id, cx);
+    let status = match (card.status, optimistic_pings) {
+        (Some(UnifiedStatus::Question), Some(0)) => {
+            if card.row.model_selection_failed || card.row.program_status_failed || card.row.stuck {
+                Some(UnifiedStatus::Failed)
+            } else if card.row.activity == "working" {
+                Some(UnifiedStatus::Working)
+            } else if card.row.activity == "attention" {
+                Some(UnifiedStatus::Done)
+            } else if card.row.has_background_work {
+                Some(UnifiedStatus::Waiting)
+            } else {
+                None
+            }
+        }
+        (Some(UnifiedStatus::Approval), _) => Some(UnifiedStatus::Approval),
+        (_, Some(count)) if count > 0 && !card.row.is_worker() => Some(UnifiedStatus::Question),
+        (other, _) => other,
+    }?;
     let scale = appearance.scale;
     let (_, color) = status_look(status, appearance);
     let timer = (status == UnifiedStatus::Working)
@@ -438,7 +457,7 @@ impl GhostexGpuiApp {
             strip
         } else {
             super::threads::folded_slot(card, appearance)
-                .or_else(|| status_slot(card, appearance, now))
+                .or_else(|| status_slot(card, appearance, now, cx))
                 .unwrap_or_else(|| {
                     div()
                         .flex_shrink_0()

@@ -64,8 +64,9 @@ pub(crate) struct RemoteScreenView {
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
-    /// Open Screen Recording / Open Accessibility is asking macOS.
+    /// The host is opening the shared permission guide.
     pub(super) asking: bool,
+    pub(super) guide_error: Option<String>,
     /// Why the last Remove did not work.
     pub(super) error: Option<String>,
     /// Why the last Reset permission did not work.
@@ -167,9 +168,7 @@ impl RemoteTab {
         );
     }
 
-    /// Has gxserver show macOS's prompt (which also lists GhostexScreen in that pane), then opens
-    /// the pane so the switch is right there.
-    fn ask_remote_screen_permission(&mut self, pane: &'static str, cx: &mut Context<Self>) {
+    fn ask_remote_screen_permission(&mut self, cx: &mut Context<Self>) {
         self.remote_screen.asking = true;
         cx.notify();
         self.rpc(
@@ -177,9 +176,9 @@ impl RemoteTab {
             json!({}),
             TIMEOUT,
             cx,
-            move |this, _answer, cx| {
+            move |this, answer, cx| {
                 this.remote_screen.asking = false;
-                cx.open_url(pane);
+                this.remote_screen.guide_error = answer.err();
                 this.refresh_remote_screen(cx);
                 cx.notify();
             },
@@ -256,7 +255,20 @@ pub(super) fn remote_screen_rows(
         .detail(Some(error))
         .render(&t.p)
     });
-    rows.push(remote_row_with_card(capture_row(tab, t, cx), reset_card));
+    let guide_card = tab.remote_screen.guide_error.clone().map(|error| {
+        row_card(
+            "remote-screen-guide-error",
+            RowCardTone::Error,
+            "Couldn't open the guide",
+        )
+        .body("Try Set up permissions again.")
+        .detail(Some(error))
+        .render(&t.p)
+    });
+    rows.push(remote_row_with_card(
+        capture_row(tab, t, cx),
+        guide_card.or(reset_card),
+    ));
     rows.push(quality_row(tab, t, cx));
     rows.push(switch_row(
         t,
@@ -511,14 +523,7 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
     remote_row(titled(t, TITLE, line.to_string()), Some(value))
 }
 
-/// System Settings' pane for each permission GhostexScreen needs.
-const SCREEN_RECORDING_PANE: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
-const ACCESSIBILITY_PANE: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-
-/// On a Mac: whether GhostexScreen may record the screen and use Accessibility, with a button to
-/// each pane that is still off (CDXC:RemoteScreen 2026-12-17 in server/src/remote_screen/permissions.rs).
+/// One entry back into the floating guide, even after the user closes it.
 fn mac_permissions_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
@@ -537,50 +542,24 @@ fn mac_permissions_row(
             Some(value_text(t, "Ready")),
         );
     };
-    let effect = if permissions.screen_recording {
-        "your other devices can see this Mac but not control it"
-    } else {
-        "your other devices can't see this Mac"
-    };
     let line = format!(
-        "Turn on GhostexScreen under {missing} in System Settings > Privacy & Security. Until then {effect}."
+        "GhostexScreen needs {missing}. Drag its icon from the floating window into System Settings."
     );
-    let asking = tab.remote_screen.asking;
-    let button =
-        |id: &'static str, label: &'static str, pane: &'static str, cx: &mut Context<RemoteTab>| {
-            compact_button(
-                &t.p,
-                id,
-                label,
-                None,
-                Look::Filled,
-                24.0,
-                12.0,
-                None,
-                asking,
-                None,
-                move |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(pane, cx),
-                cx,
-            )
-        };
-    let mut value = h_flex().flex_shrink_0().items_center().gap(px(8.0));
-    if !permissions.screen_recording {
-        value = value.child(button(
-            "remote-screen-open-screen-recording",
-            "Open Screen Recording",
-            SCREEN_RECORDING_PANE,
-            cx,
-        ));
-    }
-    if !permissions.accessibility {
-        value = value.child(button(
-            "remote-screen-open-accessibility",
-            "Open Accessibility",
-            ACCESSIBILITY_PANE,
-            cx,
-        ));
-    }
-    remote_row(titled(t, TITLE, line), Some(value.into_any_element()))
+    let button = compact_button(
+        &t.p,
+        "remote-screen-setup",
+        "Set up permissions",
+        None,
+        Look::Filled,
+        24.0,
+        12.0,
+        None,
+        tab.remote_screen.asking,
+        None,
+        |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
+        cx,
+    );
+    remote_row(titled(t, TITLE, line), Some(button.into_any_element()))
 }
 
 /// The devices answered with Always allow, each with Remove.

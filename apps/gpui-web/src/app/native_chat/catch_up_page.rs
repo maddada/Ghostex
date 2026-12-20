@@ -6,11 +6,14 @@
 //! everything the canvas draws, so it lives only while the card shows it and goes when the card
 //! moves on, closes, or the chat's pane is hidden.
 
+use futures::StreamExt as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, div, px, svg,
+    Styled as _, Task, div, px, svg,
 };
+use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
@@ -19,6 +22,41 @@ use super::state::NativeChatView;
 #[derive(Default)]
 pub(super) struct CatchUpPage {
     url: String,
+    _submit_closure: Option<Closure<dyn FnMut(JsValue)>>,
+    _submit_task: Option<Task<()>>,
+}
+
+impl Drop for CatchUpPage {
+    fn drop(&mut self) {
+        if let Some(closure) = self._submit_closure.as_ref() {
+            clear_submit_handler_if_same(closure);
+        }
+        if !self.url.is_empty() {
+            call_page(JsValue::NULL);
+        }
+    }
+}
+
+fn set_submit_handler(handler: Option<&Closure<dyn FnMut(JsValue)>>) {
+    let value = handler
+        .map(|closure| closure.as_ref().clone())
+        .unwrap_or(JsValue::NULL);
+    let _ = js_sys::Reflect::set(
+        &js_sys::global(),
+        &JsValue::from_str("ghostexCatchUpPageSubmit"),
+        &value,
+    );
+}
+
+fn clear_submit_handler_if_same(handler: &Closure<dyn FnMut(JsValue)>) {
+    if let Ok(current) = js_sys::Reflect::get(
+        &js_sys::global(),
+        &JsValue::from_str("ghostexCatchUpPageSubmit"),
+    ) {
+        if current == *handler.as_ref() {
+            set_submit_handler(None);
+        }
+    }
 }
 
 fn call_page(request: JsValue) {
@@ -102,6 +140,59 @@ impl NativeChatView {
             }
         };
         self.board.catch_up_page.url = resolved.clone();
+        if self.board.catch_up_page._submit_closure.is_none() {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<Value>();
+            let closure = Closure::wrap(Box::new(move |data: JsValue| {
+                let get_str = |key: &str| {
+                    js_sys::Reflect::get(&data, &JsValue::from_str(key))
+                        .ok()
+                        .and_then(|v| v.as_string())
+                        .unwrap_or_default()
+                };
+                let seen_only = js_sys::Reflect::get(&data, &JsValue::from_str("seenOnly"))
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let phase = get_str("phase");
+                let page_id = get_str("pageId");
+                let error = get_str("error");
+                if page_id.is_empty() {
+                    return;
+                }
+                let action = match phase.as_str() {
+                    "pending" => json!({
+                        "type": "pageSubmitPending",
+                        "pageId": page_id,
+                        "seenOnly": seen_only,
+                        "atMs": js_sys::Date::now() as i64,
+                    }),
+                    "settled" => json!({
+                        "type": "pageSubmitSettled",
+                        "pageId": page_id,
+                        "seenOnly": seen_only,
+                    }),
+                    "failed" => json!({
+                        "type": "pageSubmitFailed",
+                        "pageId": page_id,
+                        "error": error,
+                    }),
+                    _ => return,
+                };
+                let _ = tx.unbounded_send(action);
+            }) as Box<dyn FnMut(JsValue)>);
+            set_submit_handler(Some(&closure));
+            self.board.catch_up_page._submit_closure = Some(closure);
+            self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
+                while let Some(action) = rx.next().await {
+                    if this
+                        .update(cx, |chat, cx| chat.invoke(action, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
         let load = page_url(&resolved, light);
         Some(
             div()
@@ -135,9 +226,12 @@ impl NativeChatView {
         self.drop_catch_up_page(cx);
     }
 
-    /// Takes the frame down (the card moved on, closed, or the pane hid).
+    /// Takes the visible frame down (the card moved on, closed, or the pane hid). Keeps the submit
+    /// listener alive while this chat view lives so any retired iframe finishing its `/answers`
+    /// request still delivers `settled` or `failed` back into `gx-chat-core`.
     pub(super) fn drop_catch_up_page(&mut self, _cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.board.catch_up_page).url.is_empty() {
+        if !self.board.catch_up_page.url.is_empty() {
+            self.board.catch_up_page.url.clear();
             call_page(JsValue::NULL);
         }
     }

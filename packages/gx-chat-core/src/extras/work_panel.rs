@@ -109,7 +109,13 @@ fn group_of(status: &str) -> &'static str {
 /// An item's own chips after the board's: usage-limit reset pill (when paused on a limit), who
 /// has the ball, its steps, what it asks of the user (its open asks not snoozed at `now_ms`: a
 /// snoozed one waits in Later, so it is not "for you").
-fn item_chips(all_items: &[&Value], item: &Value, status: &str, now_ms: i64) -> Vec<Value> {
+fn item_chips(
+    all_items: &[&Value],
+    item: &Value,
+    status: &str,
+    open_unsnoozed_asks: usize,
+    now_ms: i64,
+) -> Vec<Value> {
     let mut chips = Vec::new();
     if !matches!(status, "finished" | "dropped") {
         if let Some(thread) = crate::extras::work_cards::usage_limit_thread(item) {
@@ -154,16 +160,12 @@ fn item_chips(all_items: &[&Value], item: &Value, status: &str, now_ms: i64) -> 
             "tone": "",
         }));
     }
-    let open = item["asks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|ask| ask["open"] == true && !snoozed_at(ask, now_ms))
-        .count();
-    if open > 0 {
-        chips.push(
-            json!({ "kind": "question", "label": format!("{open} for you"), "tone": "question" }),
-        );
+    if open_unsnoozed_asks > 0 {
+        chips.push(json!({
+            "kind": "question",
+            "label": format!("{open_unsnoozed_asks} for you"),
+            "tone": "question",
+        }));
     }
     // Q634 Option A (neutral pills): wait target, due/overdue age, repeat cadence, and stale recheck.
     if status == "waiting" {
@@ -326,7 +328,14 @@ fn format_landed_line(item: &Value) -> String {
 }
 
 /// An item's row, in the shape of a board item row.
-fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_ms: i64) -> Value {
+fn item_row(
+    all_items: &[&Value],
+    item: &Value,
+    group: &str,
+    status: &str,
+    open_unsnoozed_asks: usize,
+    now_ms: i64,
+) -> Value {
     let reference = text(item, "ref");
     let waiting_thread = crate::extras::work_cards::waiting_user_thread(item);
     let mut title = text(item, "title").to_string();
@@ -380,7 +389,7 @@ fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_m
             line.clone()
         },
         "at": text(item, "at"),
-        "workChips": item_chips(all_items, item, status, now_ms),
+        "workChips": item_chips(all_items, item, status, open_unsnoozed_asks, now_ms),
     });
     if thread_wait {
         row["threadWait"] = json!(true);
@@ -462,7 +471,7 @@ fn item_row(all_items: &[&Value], item: &Value, group: &str, status: &str, now_m
 
 /// An open ask's row: what the user is asked, under the work it belongs to, with its answers (or
 /// Done for a task). Its key is its chat card's, so an answer given in either place locks both.
-fn ask_row(items: &[&Value], item: &Value, ask: &Value, now_ms: i64) -> Value {
+fn ask_row(items: &[&Value], item: &Value, ask: &Value, is_snoozed: bool) -> Value {
     let reference = text(item, "ref");
     let tag = text(ask, "tag");
     let holds = ask["holds"] == true;
@@ -472,14 +481,23 @@ fn ask_row(items: &[&Value], item: &Value, ask: &Value, now_ms: i64) -> Value {
     };
     let mut detail = text(item, "title").to_string();
     let steps = text(ask, "steps");
-    // Snoozed: under Later, quietly saying until when (work.rs `snooze`).
-    let snoozed = if snoozed_at(ask, now_ms) {
+    // Snoozed: under Later, quietly saying until when (work.rs `snooze`). Uses the effective
+    // snooze state so an optimistic Unsnooze moves the row into Pings without stale Snoozed text
+    // and an optimistic Snooze places it under Later right away.
+    let snoozed_label = if is_snoozed {
         text(ask, "snoozedUntilLabel")
     } else {
         ""
     };
-    if !snoozed.is_empty() {
-        detail = format!("{detail} \u{b7} Snoozed until {snoozed}");
+    let snoozed_text = if !snoozed_label.is_empty() {
+        format!("Snoozed until {snoozed_label}")
+    } else if is_snoozed {
+        "Snoozed".to_string()
+    } else {
+        String::new()
+    };
+    if !snoozed_text.is_empty() {
+        detail = format!("{detail} \u{b7} {snoozed_text}");
     }
     json!({
         "key": format!("work-ask:{reference}:{tag}"),
@@ -487,7 +505,7 @@ fn ask_row(items: &[&Value], item: &Value, ask: &Value, now_ms: i64) -> Value {
         "ref": reference,
         "ask": tag,
         "askRow": true,
-        "group": if !snoozed.is_empty() { "later" } else if holds { "blocked" } else { "needs" },
+        "group": if is_snoozed { "later" } else if holds { "blocked" } else { "needs" },
         "title": text(ask, "text"),
         // Its title's links (`#562`, a Markdown link) as runs the renderers draw, or null.
         "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
@@ -501,7 +519,7 @@ fn ask_row(items: &[&Value], item: &Value, ask: &Value, now_ms: i64) -> Value {
         // The item pills that lead the opened card's answers (work_cards.rs `item_pills`), and
         // what the opened card's line says in place of the item's name they carry: only a snooze.
         "itemPills": crate::extras::work_cards::item_pills(items, item, tag),
-        "openLine": if snoozed.is_empty() { String::new() } else { format!("Snoozed until {snoozed}") },
+        "openLine": snoozed_text,
     })
 }
 
@@ -601,6 +619,17 @@ fn snoozed_at(ask: &Value, now_ms: i64) -> bool {
 
 /// [`work_board`] read at `now_ms`, so snoozes that have ended are back where they belong.
 pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
+    work_board_inner(work, None, now_ms)
+}
+
+/// [`work_board_at`] overlaid with the chat's optimistic `board_answers` and `work_snoozed` state
+/// so the Work panel, `coordinatorBoard`, and Inbox header `pillCounts` update in the exact same
+/// frame as the Inbox rows (`workDock`).
+pub fn work_board_for_chat(work: &Value, state: &crate::state::ChatState, now_ms: i64) -> Value {
+    work_board_inner(work, Some(state), now_ms)
+}
+
+fn work_board_inner(work: &Value, state: Option<&crate::state::ChatState>, now_ms: i64) -> Value {
     let mut groups: Map<String, Value> = WORK_GROUPS
         .iter()
         .map(|(id, _)| (id.to_string(), json!([])))
@@ -639,35 +668,76 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
         let reference = text(item, "ref");
         mentions.insert(reference.to_string(), json!(text(item, "title")));
         mentions.insert(reference.replacen('W', "B", 1), json!(text(item, "title")));
-        let open_asks: Vec<&Value> = item["asks"]
+        let raw_open_asks: Vec<&Value> = item["asks"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|ask| ask["open"] == true)
             .collect();
+        let open_asks: Vec<&Value> = raw_open_asks
+            .iter()
+            .copied()
+            .filter(|ask| {
+                let Some(chat) = state else { return true };
+                let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+                chat.extras
+                    .panels
+                    .board_answer_for(&key, text(ask, "askedAt"))
+                    .is_none()
+            })
+            .collect();
+        let answered_all_asks = !raw_open_asks.is_empty() && open_asks.is_empty();
+        let done_here = state.is_some_and(|chat| {
+            crate::extras::work_cards::done_answer_key(item).is_some_and(|key| {
+                chat.extras
+                    .panels
+                    .board_answer_for(&key, "")
+                    .is_some()
+            })
+        });
         // Against an older remote gxserver that kept `status == "needs"` with `saidDone: true`
-        // after the user pressed Done on an item with no open ask or waiting thread, treat it as
-        // finished so the dock, Work panel and Needs you count all clear it together.
+        // after the user pressed Done on an item with no open ask or waiting thread, or when the
+        // user just pressed Done / answered the open ask(s) optimistically here, update the
+        // group in the same frame so Work panel, Inbox bar counts, and dock agree. Matches
+        // server `finish_if_only_asking` (`server/src/coordinators/work.rs`): a threadless
+        // `needs` item whose asks are all answered finishes rather than moving to In progress.
+        let threadless = item["threads"].as_array().is_none_or(Vec::is_empty);
         let status = if raw_status == "needs"
             && open_asks.is_empty()
-            && item["saidDone"] == true
+            && (item["saidDone"] == true || done_here || (answered_all_asks && threadless))
             && crate::extras::work_cards::waiting_user_thread(item).is_none()
         {
             "finished"
+        } else if matches!(raw_status, "needs" | "blocked")
+            && answered_all_asks
+            && crate::extras::work_cards::waiting_user_thread(item).is_none()
+        {
+            "moving"
         } else {
             raw_status
         };
         let group = group_of(status);
+        let mut open_unsnoozed_asks = 0usize;
         for ask in &open_asks {
+            let ask_snoozed = match state {
+                Some(chat) => {
+                    let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+                    crate::extras::work_cards::snoozed(ask, &key, chat, now_ms)
+                }
+                None => snoozed_at(ask, now_ms),
+            };
+            if !ask_snoozed {
+                open_unsnoozed_asks += 1;
+            }
             push(
-                if snoozed_at(ask, now_ms) {
+                if ask_snoozed {
                     "later"
                 } else if ask["holds"] == true {
                     "blocked"
                 } else {
                     "needs"
                 },
-                ask_row(&all_items, item, ask, now_ms),
+                ask_row(&all_items, item, ask, ask_snoozed),
             );
         }
         // Finished before today: off the panel, except tasks left for the user or merged items
@@ -693,7 +763,10 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
                 .flatten()
                 .any(crate::extras::work_cards::thread_wait_needs_user);
         if !only_asking {
-            push(group, item_row(&all_items, item, group, status, now_ms));
+            push(
+                group,
+                item_row(&all_items, item, group, status, open_unsnoozed_asks, now_ms),
+            );
         }
     }
     let groups: Vec<Value> = WORK_GROUPS
