@@ -139,7 +139,7 @@ pub(crate) fn start(
         .inspect(|id| {
             if let Some(reading) = first_reading {
                 // Show the verified quota immediately without launching Grok again.
-                super::keep_reading(id, reading);
+                super::keep_reading(id, super::fresh_reading(reading));
             } else if provider == UsageProvider::Antigravity {
                 super::antigravity::keep_first_reading(id);
             }
