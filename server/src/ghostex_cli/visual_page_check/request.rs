@@ -161,6 +161,7 @@ pub(super) fn check_from_cli(
     prepared_html: &str,
     checks: &[PageCheck],
     flags: &Flags,
+    approved_folder: Option<&str>,
 ) -> CliResult<Vec<PageCheckResult>> {
     if cfg!(windows) {
         return super::check_prepared_html(prepared_html, checks);
@@ -200,7 +201,7 @@ pub(super) fn check_from_cli(
                 CliError::Other("gxserver did not answer the page check.".to_string())
             })?;
         for (check, result) in left.iter().zip(answered) {
-            results.push(read_result(result)?.saved(check)?);
+            results.push(read_result(result)?.saved(check, approved_folder)?);
         }
     }
     Ok(results)

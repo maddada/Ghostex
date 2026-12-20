@@ -7,7 +7,6 @@
 
 use std::{
     collections::hash_map::DefaultHasher,
-    fs,
     hash::{Hash, Hasher},
     io::Read,
     path::PathBuf,
@@ -58,6 +57,7 @@ struct CheckOptions {
     text_scale: Option<f64>,
     light: bool,
     out: Option<PathBuf>,
+    approved_folder: Option<String>,
     /// `--screens`: also check every named screen of the page's working example. Pages only.
     screens: bool,
 }
@@ -69,6 +69,7 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
     let mut light = false;
     let mut screens = false;
     let mut out = None;
+    let mut approved_folder = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -109,6 +110,12 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
                     .map(|percent| Some(percent / 100.0))?;
                 index += 1;
             }
+            // Appended by gxserver only for a folder-scoped approval. Older CLIs
+            // reject the unknown flag before writing anything.
+            "--new-png-in" => {
+                approved_folder = Some(value(index)?);
+                index += 1;
+            }
             "--out" => {
                 out = Some(PathBuf::from(value(index)?));
                 index += 1;
@@ -138,6 +145,7 @@ fn parse_check(args: &[String]) -> CliResult<Option<CheckOptions>> {
         text_scale,
         light,
         out,
+        approved_folder,
         screens,
     }))
 }
@@ -451,6 +459,7 @@ fn check_command(args: &[String]) -> CliResult<()> {
             options.light,
             options.out,
             options.screens,
+            options.approved_folder.as_deref(),
         );
     }
     let (source, fenced_as_questions) = read_source(&options.file)?;
@@ -484,12 +493,7 @@ fn check_command(args: &[String]) -> CliResult<()> {
         .out
         .clone()
         .unwrap_or_else(|| default_out(&source, &options));
-    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|error| {
-            CliError::Other(format!("Could not create {}: {error}", parent.display()))
-        })?;
-    }
-    fs::write(&out, png)
+    crate::ghostex_tools::screenshot::write(&out, &png, options.approved_folder.as_deref())
         .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
     println!(
         "Drew {} at {}×{} ({} hover regions, {} theme): {}",
@@ -504,4 +508,16 @@ fn check_command(args: &[String]) -> CliResult<()> {
         out.display()
     );
     Ok(())
+}
+
+#[cfg(unix)]
+/// Require one unambiguous output, parsed just as it will be for execution.
+pub(crate) fn check_output(args: &[String]) -> Option<usize> {
+    let options = parse_check(args).ok()??;
+    let mut indices = args.iter().enumerate().filter(|(_, arg)| *arg == "--out");
+    let index = indices.next()?.0 + 1;
+    (indices.next().is_none()
+        && options.approved_folder.is_none()
+        && options.out?.to_str()? == args.get(index)?)
+    .then_some(index)
 }

@@ -134,6 +134,7 @@ pub(crate) fn check_page_command(
     light: bool,
     out: Option<PathBuf>,
     screens: bool,
+    approved_folder: Option<&str>,
 ) -> CliResult<()> {
     let path = absolute(file);
     let runs: Vec<(u32, f64)> = match (width, text_scale) {
@@ -196,7 +197,8 @@ pub(crate) fn check_page_command(
         .as_deref()
         .and_then(crate::visual_pages::generic_title_refusal);
     let placement_refusal = crate::visual_pages::question_placement_refusal(&source);
-    let results = request::check_from_cli(&prepared.html, &checks, &Flags::default())?;
+    let results =
+        request::check_from_cli(&prepared.html, &checks, &Flags::default(), approved_folder)?;
     let mut broken = 0;
     for result in &results {
         let shot = if result.screenshots.is_empty() {
@@ -387,7 +389,7 @@ pub(crate) fn check_for_show_from_cli(
     prepared_html: &str,
     flags: &Flags,
 ) -> CliResult<PublishGateReport> {
-    let results = request::check_from_cli(prepared_html, &show_checks(), flags)?;
+    let results = request::check_from_cli(prepared_html, &show_checks(), flags, None)?;
     Ok(publish_gate_report(&results))
 }
 
@@ -462,7 +464,7 @@ pub(crate) fn check_prepared_html(
 ) -> CliResult<Vec<PageCheckResult>> {
     let mut results = Vec::new();
     inspect_page(prepared_html, checks, |check, inspected| {
-        results.push(inspected.saved(check)?);
+        results.push(inspected.saved(check, None)?);
         Ok(true)
     })?;
     Ok(results)
@@ -477,19 +479,14 @@ struct Inspected {
 
 impl Inspected {
     /// Writes the screenshots where the check asked for them.
-    fn saved(self, check: &PageCheck) -> CliResult<PageCheckResult> {
+    fn saved(self, check: &PageCheck, approved_folder: Option<&str>) -> CliResult<PageCheckResult> {
         let mut screenshots = Vec::new();
         if let Some(out) = &check.screenshot {
-            if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    CliError::Other(format!("Could not create {}: {error}", parent.display()))
-                })?;
-            }
             for png in self.screenshots {
                 let file = part_path(out, screenshots.len() + 1);
-                std::fs::write(&file, png).map_err(|error| {
-                    CliError::Other(format!("Could not write {}: {error}", file.display()))
-                })?;
+                crate::ghostex_tools::screenshot::write(&file, &png, approved_folder).map_err(
+                    |error| CliError::Other(format!("Could not write {}: {error}", file.display())),
+                )?;
                 screenshots.push(file);
             }
         }
