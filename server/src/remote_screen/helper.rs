@@ -135,16 +135,64 @@ pub(crate) fn helper_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     let bin_dir = crate::ghostex_cli::launchers::package_bin_dir(&exe)?;
-    if cfg!(target_os = "macos") {
-        let bundled = bin_dir
-            .parent()?
-            .join(format!("GhostexScreen.app/Contents/MacOS/{HELPER_STEM}"));
-        if bundled.is_file() {
-            return Some(bundled);
+    #[cfg(target_os = "macos")]
+    {
+        let package = bin_dir.parent()?;
+        let bundle = package.join("GhostexScreen.app");
+        let executable = format!("Contents/MacOS/{HELPER_STEM}");
+        if bundle.join(&executable).is_file() {
+            if !package
+                .ancestors()
+                .any(|p| p.extension().is_some_and(|e| e == "app"))
+            {
+                return Some(bundle.join(executable));
+            }
+            return standalone_screen_bundle(&bundle)
+                .inspect_err(|error| trail(&format!("could not prepare GhostexScreen: {error}")))
+                .ok()
+                .map(|app| app.join(executable));
         }
     }
     let beside = bin_dir.join(format!("{HELPER_STEM}{}", std::env::consts::EXE_SUFFIX));
     beside.is_file().then_some(beside)
+}
+
+/// CDXC:RemoteScreen 2026-12-20 WHY: even with ghostex-screen as the responsible process,
+/// tccd attributes ScreenCapture to the outermost Ghostex.app and Accessibility to the inner
+/// GhostexScreen.app (#1840). Run both permission probes and streams from the same standalone
+/// signed bundle. Refresh it once per server, atomically so a restart never sees a partial app.
+#[cfg(target_os = "macos")]
+fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf> {
+    use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+    static READY: Mutex<bool> = Mutex::new(false);
+    let mut ready = READY.lock().unwrap_or_else(|e| e.into_inner());
+    let root = crate::ghostex_cli::rpc::ghostex_data_home().join("remote-screen.noindex");
+    let app = root.join("GhostexScreen.app");
+    if *ready && app.join("Contents/MacOS/ghostex-screen").is_file() {
+        return Ok(app);
+    }
+    std::fs::create_dir_all(&root)?;
+    let staging = tempfile::tempdir_in(&root)?;
+    let copy = staging.path().join("GhostexScreen.app");
+    let status = crate::platform::process::background_command("/usr/bin/ditto")
+        .arg(source)
+        .arg(&copy)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("ditto exited with {status}")));
+    }
+    if app.try_exists()? {
+        let from = CString::new(copy.as_os_str().as_bytes())?;
+        let to = CString::new(app.as_os_str().as_bytes())?;
+        // SAFETY: both paths are live NUL-terminated strings. The old copy goes into staging.
+        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    } else {
+        std::fs::rename(copy, &app)?;
+    }
+    *ready = true;
+    Ok(app)
 }
 
 /// The running session, after dropping one whose helper has exited.
