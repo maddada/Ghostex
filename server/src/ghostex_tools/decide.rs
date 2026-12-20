@@ -19,6 +19,7 @@ pub(super) struct Ask {
     pub(super) covers: String,
     /// The rule Always allow saves, and that lets the same thing run later.
     pub(super) rule: String,
+    pub(super) screenshot_folder: Option<String>,
 }
 
 /// A command's words after its name, read the way the CLI's parsers read them.
@@ -82,6 +83,15 @@ fn is_help(args: &[String]) -> bool {
     let Some((last, words)) = args.split_last() else {
         return false;
     };
+    if words.first().is_some_and(|word| word == "visual") {
+        return matches!(last.as_str(), "--help" | "-h")
+            && (words.len() == 1
+                || words.len() == 2
+                    && matches!(
+                        words[1].as_str(),
+                        "check" | "build" | "guide" | "boost" | "boosts"
+                    ));
+    }
     matches!(last.as_str(), "--help" | "-h")
         && words.len() <= 3
         && words.iter().all(|word| {
@@ -134,15 +144,46 @@ pub(super) fn send_goes_to(args: &[String]) -> Option<&str> {
 }
 
 /// The rule for exactly this command, its standard input included.
-fn exact_rule(command: &Command) -> String {
+pub(super) fn exact_rule(command: &Command) -> String {
     use sha2::{Digest, Sha256};
     let text = serde_json::to_string(&(&command.args, &command.stdin)).unwrap_or_default();
     format!("exact:{}", hex::encode(Sha256::digest(text.as_bytes())))
 }
 
-pub(super) fn decide(command: &Command, own_server: &str) -> Decision {
+#[cfg(unix)]
+fn screenshot_ask(command: &Command, own_server: &str, project: &std::path::Path) -> Option<Ask> {
+    let [verb, action, args @ ..] = command.args.as_slice() else {
+        return None;
+    };
+    if verb != "visual" || action != "check" {
+        return None;
+    }
+    let index = 2 + crate::ghostex_cli::check_output(args)?;
+    let mut check = command.args.clone();
+    let out = check.remove(index);
+    check.remove(index - 1);
+    if !runs_quietly(&check, own_server) {
+        return None;
+    }
+    let (folder, identity) = super::screenshot::scope(project, &out)?;
+    // Keep the source, options, stdin and flag position in the rule.
+    let mut scoped = command.clone();
+    scoped.args[index] = folder.clone();
+    Some(Ask {
+        asks: "save new PNG screenshots".into(),
+        covers: format!("Always allow covers this same check with new PNG names in {folder} only, from every chat in this project."),
+        rule: format!("png:{identity}:{}", exact_rule(&scoped)),
+        screenshot_folder: Some(identity),
+    })
+}
+
+pub(super) fn decide(command: &Command, own_server: &str, _project: &std::path::Path) -> Decision {
     if runs_quietly(&command.args, own_server) {
         return Decision::Run;
+    }
+    #[cfg(unix)]
+    if let Some(ask) = screenshot_ask(command, own_server, _project) {
+        return Decision::Ask(ask);
     }
     let reach = reaches(&command.args);
     let covered = reach.filter(|reach| {
@@ -156,6 +197,7 @@ pub(super) fn decide(command: &Command, own_server: &str) -> Decision {
                 "Always allow covers {}, from every chat in this project.",
                 reach.covers
             ),
+            screenshot_folder: None,
             rule: format!("command:{}", reach.command.join(" ")),
         },
         None => Ask {
@@ -164,7 +206,89 @@ pub(super) fn decide(command: &Command, own_server: &str) -> Decision {
                 .to_string(),
             covers: "Always allow covers exactly this command, from every chat in this project."
                 .to_string(),
+            screenshot_folder: None,
             rule: exact_rule(command),
         },
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::ghostex_tools::argv::command_of;
+    use serde_json::json;
+
+    fn check(args: &[&str]) -> Command {
+        let mut words = vec!["visual", "check"];
+        words.extend_from_slice(args);
+        command_of("ghostex", json!({"args": words}).as_object().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn check_help_and_read_only_need_no_card() {
+        assert_eq!(
+            decide(
+                &check(&["page.html", "--width", "1440"]),
+                "S1",
+                std::path::Path::new("")
+            ),
+            Decision::Run
+        );
+        for help in ["--help", "-h"] {
+            assert_eq!(
+                decide(&check(&[help]), "S1", std::path::Path::new("")),
+                Decision::Run
+            );
+        }
+    }
+
+    #[test]
+    fn always_allow_covers_another_screenshot_in_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = |name: &str| {
+            let out = dir.path().join(name);
+            let command = check(&[
+                "page.html",
+                "--width",
+                "1440",
+                "--out",
+                out.to_str().unwrap(),
+            ]);
+            let Decision::Ask(ask) = decide(&command, "S1", dir.path()) else {
+                panic!("first write needs consent")
+            };
+            ask.rule
+        };
+        assert_eq!(rule("first.png"), rule("second.png"));
+        assert_ne!(rule("first.png"), rule("other.txt"));
+        std::fs::create_dir(dir.path().join("elsewhere")).unwrap();
+        assert_ne!(rule("first.png"), rule("elsewhere/next.png"));
+        let Decision::Ask(relative) = decide(
+            &check(&["page.html", "--width", "1440", "--out", "relative.png"]),
+            "S1",
+            dir.path(),
+        ) else {
+            panic!()
+        };
+        assert_eq!(rule("first.png"), relative.rule);
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().into()));
+        let first = check(&["page.html", "--width", "1440", "--out", "first.png"]);
+        super::super::rules::allow(&paths, "P1", &rule("first.png"), &first).unwrap();
+        let saved = super::super::rules::load(&paths, "P1");
+        assert_eq!(saved[0].rule, rule("second.png"));
+        assert!(super::super::rules::load(&paths, "P2").is_empty());
+        for args in [
+            vec!["other.html", "--width", "1440", "--out", "second.png"],
+            vec!["page.html", "--width", "900", "--out", "second.png"],
+            vec!["page.html", "--out", "first.png", "--out", "second.png"],
+            vec!["page.html", "--out", "../second.png"],
+            vec!["page.html", "--out", "second.png", "--help"],
+            vec!["page.html", "--out", "second.png", "--unknown"],
+        ] {
+            let Decision::Ask(ask) = decide(&check(&args), "S1", dir.path()) else {
+                panic!("unexpected quiet command")
+            };
+            assert_ne!(ask.rule, saved[0].rule);
+        }
+    }
 }

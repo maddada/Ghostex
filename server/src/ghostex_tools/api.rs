@@ -24,6 +24,7 @@ const TITLE_SHOWN: usize = 80;
 /// The session a call comes from.
 struct Caller {
     project_id: String,
+    project_path: std::path::PathBuf,
     session_id: String,
     /// The project whose rules count: a worktree follows its main project.
     rules_project: String,
@@ -60,6 +61,11 @@ fn resolve(state: &AppState, params: &Map<String, Value>) -> Result<Caller, Doma
         .ok_or_else(|| DomainStateError::not_found("This session's project no longer exists."))?;
     Ok(Caller {
         project_id: project_id.to_string(),
+        project_path: project
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
         session_id: session_id.to_string(),
         rules_project: crate::autopilot::main_project_of(&project)
             .unwrap_or_else(|| project_id.to_string()),
@@ -79,33 +85,44 @@ pub(crate) async fn call_ghostex_tool(
     state: Arc<AppState>,
     params: Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let caller = {
-        let (state, params) = (state.clone(), params.clone());
-        blocking(move || resolve(&state, &params)).await?
+    let (caller, mut command, decision) = {
+        let state = state.clone();
+        let params = params.clone();
+        let result = blocking(move || {
+            let caller = resolve(&state, &params)?;
+            if caller.api_chat {
+                return Ok(Err("This chat has no Ghostex tools.".to_string()));
+            }
+            let empty = Map::new();
+            let arguments = params
+                .get("arguments")
+                .and_then(Value::as_object)
+                .unwrap_or(&empty);
+            Ok(command_of(text(&params, "tool"), arguments).map(|command| {
+                let decision = decide(
+                    &command,
+                    state.metadata.server_id.as_str(),
+                    &caller.project_path,
+                );
+                (caller, command, decision)
+            }))
+        })
+        .await?;
+        match result {
+            Ok(call) => call,
+            Err(why) => return Ok(refused(why)),
+        }
     };
-    if caller.api_chat {
-        return Ok(refused("This chat has no Ghostex tools."));
-    }
-    let arguments = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let command = match command_of(text(&params, "tool"), &arguments) {
-        Ok(command) => command,
-        Err(why) => return Ok(refused(why)),
-    };
-    let ask = match decide(&command, state.metadata.server_id.as_str()) {
-        Decision::Run => None,
-        Decision::Ask(ask) => Some(ask),
-    };
-    if let Some(mut ask) = ask {
+    if let Decision::Ask(mut ask) = decision {
         if let Some(name) = message_goes_to(&state, &command).await {
             ask.asks = format!("send a message to \u{201c}{name}\u{201d}");
         }
         let call_id = Some(text(&params, "callId")).filter(|id| !id.is_empty());
-        if let Err(why) = permitted(&state, &caller, call_id, &ask, &command).await {
+        if let Err(why) = permitted(&state, &caller, call_id, &mut ask, &command).await {
             return Ok(refused(why));
+        }
+        if let Some(folder) = ask.screenshot_folder {
+            command.args.extend(["--new-png-in".into(), folder]);
         }
     }
     Ok(json!({ "run": { "args": command.args, "stdin": command.stdin } }))
@@ -150,20 +167,22 @@ async fn permitted(
     state: &Arc<AppState>,
     caller: &Caller,
     call_id: Option<&str>,
-    ask: &Ask,
+    ask: &mut Ask,
     command: &Command,
 ) -> Result<(), String> {
-    let allowed = {
-        let (paths, project, rule) = (
-            state.paths.clone(),
-            caller.rules_project.clone(),
-            ask.rule.clone(),
-        );
-        blocking(move || Ok(rules::is_allowed(&paths, &project, &rule)))
-            .await
-            .unwrap_or(false)
+    let paths = state.paths.clone();
+    let project = caller.rules_project.clone();
+    let allowed = blocking(move || Ok(rules::load(&paths, &project)))
+        .await
+        .unwrap_or_default();
+    if allowed.iter().any(|entry| entry.rule == ask.rule) {
+        return Ok(());
+    }
+    let legacy = ask.screenshot_folder.is_some() && {
+        let exact = super::decide::exact_rule(command);
+        allowed.iter().any(|entry| entry.rule == exact)
     };
-    if allowed
+    if legacy
         || crate::acp::channel::current_approval_level(
             state,
             &caller.project_id,
@@ -172,6 +191,8 @@ async fn permitted(
         .await
             == AcpApprovalLevel::FullAccess
     {
+        // Exact grants and Skip permissions keep the CLI's existing overwrite behavior.
+        ask.screenshot_folder = None;
         return Ok(());
     }
     let answer = ask_with_card(
