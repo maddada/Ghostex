@@ -152,6 +152,7 @@ pub struct SessionState {
     pub side_chat_of: Option<Value>,
     /// The session's secret requests (`extras::secret_requests`); unchanged on omission.
     pub secret_requests: Option<Value>,
+    pub can_attach_secret: bool,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
     /// The branch this chat last ran on and the folder's now, while they differ
@@ -291,6 +292,7 @@ impl Default for SessionState {
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,
+            can_attach_secret: false,
             needs_you: None,
             branch_change: None,
             session_work: Default::default(),

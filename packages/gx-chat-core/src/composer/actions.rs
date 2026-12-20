@@ -119,6 +119,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 from_history: false,
             }]
         }
+        ActionKind::EditDraft
+            if state.session.can_attach_secret && text_param(action) == "/secret" =>
+        {
+            crate::extras::secret_requests::open_attachment(state);
+            apply_suggestion_completion(state, String::new(), 0, true)
+        }
         ActionKind::EditDraft => edit_draft(state, action, context),
         ActionKind::SaveDraft => save_draft(state, action),
         ActionKind::RecallHistory => recall_history(state, action),
@@ -615,6 +621,10 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
             }
             None => return Vec::new(),
         };
+        if command.name == "secret" && state.session.can_attach_secret {
+            crate::extras::secret_requests::open_attachment(state);
+            return apply_suggestion_completion(state, String::new(), 0, true);
+        }
         if command.insert_text.is_none()
             && key == Some("enter")
             && state.composer.suggestions.text == format!("/{}", command.name)
@@ -955,6 +965,7 @@ fn open_reference(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         )];
     }
     match classify_link_href(href) {
+        LinkTarget::File(path) if crate::composer::links::private_secret_file(&path) => Vec::new(),
         LinkTarget::File(path) => {
             let position = file_position_from_href(href);
             vec![Effect::Open(crate::effect::OpenTarget::File {

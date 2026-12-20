@@ -195,3 +195,13 @@ fn has_uri_scheme(value: &str) -> bool {
     }
     false
 }
+
+/// A private attachment must never open as a preview or be imported as a
+/// regular file. The location and generated id come from secret_requests/store.rs.
+pub fn private_secret_file(path: &str) -> bool {
+    let mut parts = path.rsplit(['/', '\\']);
+    let id = parts.next().unwrap_or_default();
+    parts.next() == Some("secret-requests")
+        && id.len() == 32
+        && id.bytes().all(|b| b.is_ascii_hexdigit())
+}

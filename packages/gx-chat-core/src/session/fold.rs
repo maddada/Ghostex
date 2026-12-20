@@ -338,6 +338,9 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.side_chats.clone()));
 
+    folded.result.state.can_attach_secret = side
+        .can_attach_secret
+        .or_else(|| previous_side.and_then(|s| s.can_attach_secret));
     folded.result.state.secret_requests = side
         .secret_requests
         .clone()

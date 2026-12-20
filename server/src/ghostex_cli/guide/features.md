@@ -9618,11 +9618,15 @@ voice agent's xAI and OpenAI key fields, where the key is then read from
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
 whether it worked.
 
-Only you answer a secret request, and only you can have Ghostex read a
-1Password reference: from Ghostex on your computer or your paired phone. An
-agent, a script using the token file, the browser version (`ghostex web`) and
-another computer's agents are refused, for the card, for "Check a 1Password reference"
-and for a reference pasted into a voice key.
+Choose Attach > Secret or type /secret in the empty chat box. Enter a public
+name and a private value. Save privately adds a lock chip with the name and
+file path. Pasting a recognized key fills an open request or offers a new
+private file. Paste as text puts it in the ordinary message instead.
+The agent's computer keeps the file until you delete it at that path, unless
+you pick 1 week or 1 month under Keep. Removing a chip leaves its file in place.
+
+Only callers with the owner's secret permission can save a secret or have
+Ghostex read a 1Password reference. Agent session tokens and guests cannot.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,

@@ -29,6 +29,9 @@ use serde_json::{Value, json};
 /// The masked field of each open card, by request id.
 #[derive(Default)]
 pub(super) struct SecretRequestInputs {
+    name: Option<Entity<InputState>>,
+    pending_paste: Option<String>,
+    pasted_into: Option<String>,
     fields: HashMap<String, (Entity<InputState>, Subscription)>,
     /// The user clicked into the chat box while a card was open, and it still has the keyboard:
     /// the chat box takes their typing until it loses focus or the last card closes.
@@ -75,6 +78,62 @@ fn copy_selection_over_secret_field(card: &Value, window: &mut Window, cx: &mut 
 const AWAY_AT_LEAST: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl NativeChatView {
+    pub(super) fn can_attach_secret(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if !web_sys::window().is_some_and(|w| w.is_secure_context()) {
+            return false;
+        }
+        self.snapshot["canAttachSecret"] == true
+    }
+
+    pub(super) fn offer_private_paste(
+        &mut self,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_attach_secret()
+            || !ghostex_gx_chat_core::composer::secret_like::private_paste(value)
+        {
+            return false;
+        }
+        if let Some(id) = self.snapshot["secretRequests"]
+            .as_array()
+            .and_then(|rows| {
+                rows.iter().find(|row| {
+                    row["open"] == true
+                        && row["busy"] != true
+                        && self
+                            .secret_request_inputs
+                            .fields
+                            .get(row["id"].as_str().unwrap_or_default())
+                            .is_some_and(|(field, _)| field.read(cx).value().is_empty())
+                })
+            })
+            .map(|row| text(row, "id"))
+        {
+            let field = self.secret_request_inputs.fields[&id].0.clone();
+            field.update(cx, |field, cx| {
+                field.set_masked(true, window, cx);
+                field.set_value(value.to_string(), window, cx)
+            });
+            self.secret_request_inputs.pasted_into = Some(id);
+            cx.notify();
+        } else if !self
+            .secret_request_inputs
+            .fields
+            .contains_key("composer-secret")
+        {
+            self.secret_request_inputs.composer_chosen = true;
+            self.secret_request_inputs.pending_paste = Some(value.to_owned());
+            self.invoke(
+                json!({"type":"answerSecretRequest","requestId":"composer-secret","open":true}),
+                cx,
+            );
+        }
+        true
+    }
+
     fn secret_request_field(
         &mut self,
         id: &str,
@@ -247,6 +306,7 @@ impl NativeChatView {
             .fields
             .values()
             .map(|(input, _)| input)
+            .chain(self.secret_request_inputs.name.iter())
     }
 
     fn save_secret_request(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -257,8 +317,13 @@ impl NativeChatView {
         if secret.trim().is_empty() {
             return;
         }
+        let name = self
+            .secret_request_inputs
+            .name
+            .as_ref()
+            .map(|field| field.read(cx).value().to_string());
         self.invoke(
-            json!({"type":"answerSecretRequest","requestId":id,"secret":secret}),
+            json!({"type":"answerSecretRequest","requestId":id,"secret":secret,"name":name}),
             cx,
         );
     }
@@ -316,6 +381,17 @@ impl NativeChatView {
         self.secret_request_inputs
             .keep_triggers
             .retain(|id, _| open.contains(id));
+        if !open.iter().any(|id| id == "composer-secret") {
+            self.secret_request_inputs.name = None;
+        }
+        if self
+            .secret_request_inputs
+            .pasted_into
+            .as_ref()
+            .is_some_and(|id| !open.contains(id))
+        {
+            self.secret_request_inputs.pasted_into = None;
+        }
         if open.is_empty() {
             self.secret_request_inputs.composer_chosen = false;
         }
@@ -405,6 +481,11 @@ impl NativeChatView {
         let forwarded = card["fromThread"].is_object();
         let input =
             self.secret_request_field(&id, text(card, "placeholder"), forwarded, window, cx);
+        let attachment = card["attachment"] == true;
+        if attachment && let Some(value) = self.secret_request_inputs.pending_paste.take() {
+            input.update(cx, |field, cx| field.set_value(value, window, cx));
+            self.secret_request_inputs.pasted_into = Some(id.clone());
+        }
         let has_text = !input.read(cx).value().trim().is_empty();
         let error = text(card, "error");
         let mut body = vec![
@@ -443,6 +524,7 @@ impl NativeChatView {
                 })
                 .child(
                     Input::new(&input)
+                        .mask_toggle()
                         .disabled(busy)
                         .caret_color(p.foreground)
                         .w_full()
@@ -450,6 +532,41 @@ impl NativeChatView {
                 )
                 .into_any_element(),
         ];
+        if attachment {
+            let name = self.secret_request_inputs.name.get_or_insert_with(|| {
+                cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. API_TOKEN"))
+            });
+            body.insert(
+                1,
+                Input::new(name).disabled(busy).w_full().into_any_element(),
+            );
+        }
+        if !busy && self.secret_request_inputs.pasted_into.as_ref() == Some(&id) {
+            let target = id.clone();
+            body.push(
+                self.tone_button(
+                    "private-paste-text",
+                    "Paste as text",
+                    None,
+                    ToneButton::Secondary,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some((field, _)) = this.secret_request_inputs.fields.get(&target) {
+                        let value = field.read(cx).value().to_string();
+                        field.update(cx, |f, cx| f.set_value(String::new(), window, cx));
+                        this.secret_request_inputs.pasted_into = None;
+                        if attachment {
+                            this.decline_secret_request(&target, cx);
+                        }
+                        this.insert_composer_drop_text(&value, window, cx);
+                    }
+                }))
+                .into_any_element(),
+            );
+        }
         if !error.is_empty() {
             body.push(
                 div()

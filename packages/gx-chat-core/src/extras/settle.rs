@@ -170,6 +170,12 @@ fn settle_with_ids(
                 crate::extras::side_chats::settle(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if let Some(more) = crate::extras::secret_requests::settle_attachment(
+                state,
+                *request_id,
+                answer.clone(),
+            ) {
+                effects.extend(more);
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {

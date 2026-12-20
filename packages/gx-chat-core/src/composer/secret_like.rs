@@ -65,7 +65,16 @@ pub(crate) const PREFIXES: &[Prefix] = &[
     prefix("gxd_", 20, true, false),
 ];
 
-/// Whether `text` looks like it holds a key or token.
+/// Only a complete, known key or private key block warrants an offer on paste.
+pub fn private_paste(text: &str) -> bool {
+    let token = text.trim();
+    (token.starts_with("-----BEGIN ") && token.contains("PRIVATE KEY-----"))
+        || (token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            && (known_prefix(token) || aws_key_id(token)))
+}
+
 pub fn looks_like_secret(text: &str) -> bool {
     if text.contains("PRIVATE KEY-----") {
         return true;
