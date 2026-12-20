@@ -1887,6 +1887,24 @@ impl NativeChatView {
             || in_list(&self.snapshot["resourceIndex"])
     }
 
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn shows_waiting_page_in_inbox(&self, page_id: &str) -> bool {
+        if self.pane_hidden || self.last_render.is_none() {
+            return false;
+        }
+        let matches = |value: &Value| {
+            value
+                .get("pageId")
+                .or_else(|| value.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        };
+        let in_list = |arr: &Value| arr.as_array().is_some_and(|rows| rows.iter().any(matches));
+        in_list(&self.snapshot["workDock"]["rows"])
+            || in_list(&self.snapshot["workDock"]["statuses"]["rows"])
+            || in_list(&self.snapshot["openQuestions"]["items"])
+    }
+
     /// Apply everything the runtime thread has drained since the last wake, then ask for one
     /// redraw.
     ///

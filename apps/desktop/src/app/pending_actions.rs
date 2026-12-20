@@ -224,6 +224,63 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
     }
 }
 
+/// Waits briefly for visible chat views behind a floating Live page modal to apply the optimistic
+/// removal (`pageSubmitPending`) and present one main-window frame before the modal unmaps, so
+/// closing the modal never exposes a stale Inbox row while CEF tears down. Bounded so a parked or
+/// minimized main window never stalls closing.
+pub(crate) async fn wait_for_page_hidden_and_painted(
+    page_id: String,
+    machine_id: Option<String>,
+    cx: &mut AsyncApp,
+) {
+    let any_showing = |cx: &mut App| -> bool {
+        cx.try_global::<PendingActions>().is_some_and(|queue| {
+            queue
+                .chats
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .filter(|chat| {
+                    machine_matches(machine_id.as_deref(), &chat.read(cx).config.machine_id)
+                })
+                .any(|chat| chat.read(cx).shows_waiting_page_in_inbox(&page_id))
+        })
+    };
+    if !cx.update(any_showing) {
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(180);
+    while std::time::Instant::now() < deadline {
+        cx.background_executor()
+            .timer(Duration::from_millis(4))
+            .await;
+        if !cx.update(any_showing) {
+            break;
+        }
+    }
+    let Some(main_window) =
+        cx.update(|cx| crate::app::helpers::window_glass::main_window_handle(cx))
+    else {
+        return;
+    };
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    let scheduled = main_window
+        .update(cx, |_, window, _| {
+            window.refresh();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |_, _| {
+                    let _ = tx.send(());
+                });
+            });
+        })
+        .is_ok();
+    if !scheduled {
+        return;
+    }
+    let timeout = cx.background_executor().timer(Duration::from_millis(350));
+    futures::pin_mut!(rx, timeout);
+    let _ = futures::future::select(rx, timeout).await;
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

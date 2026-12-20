@@ -110,7 +110,7 @@ impl GpuiVisualPageModalWindow {
             &self.url,
             body,
             subject,
-            machine_id,
+            machine_id.clone(),
             cx,
         );
         // The page answered: its pill and question counts go with the window.
@@ -118,6 +118,12 @@ impl GpuiVisualPageModalWindow {
         let modal = cx.weak_entity();
         let own_window = gpui::Window::window_handle(window);
         cx.spawn(async move |_, cx| {
+            crate::app::pending_actions::wait_for_page_hidden_and_painted(
+                page_id,
+                machine_id,
+                cx,
+            )
+            .await;
             super::fade_out_and_close(modal, own_window, cx).await;
         })
         .detach();
