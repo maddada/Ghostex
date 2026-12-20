@@ -130,17 +130,25 @@ fn computers_view(setup: &Setup) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn lineup_view(agents: &[Agent]) -> Vec<Value> {
+pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
     agents
         .iter()
         .map(|agent| {
+            // CDXC:Coordinators 2026-12-20 WHY: #1907. Thread rules resolve explicit
+            // Codex picks against all_models (Agent::model). The setup shortlist
+            // groups GPT tiers together, so a newer Astra hides a runnable Sol.
+            let models = if thread_rules && agent.family == "codex" {
+                &agent.all_models
+            } else {
+                &agent.models
+            };
             json!({
                 "agentId": agent.id,
                 "name": agent.name,
                 "family": agent.family,
                 "icon": agent.icon,
                 "defaultModel": agent.main_model().map(|model| model.value.clone()),
-                "models": agent.models.iter().map(|model| json!({
+                "models": models.iter().map(|model| json!({
                     "value": model.value,
                     "label": model.label,
                     "defaultEffort": model.default_effort,
@@ -276,7 +284,7 @@ fn read_view(
     let (setup, stored) = shared_setup(db, &agents)?;
     Ok(json!({
         "setup": setup_view(&setup, stored.as_ref()),
-        "agents": lineup_view(&agents),
+        "agents": lineup_view(&agents, false),
         "lowUsageChoices": LOW_USAGE_CHOICES,
         "computers": computers_view(&setup),
         "coordinators": coordinators_view(db, repository)?,

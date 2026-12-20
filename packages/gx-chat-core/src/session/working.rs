@@ -125,6 +125,13 @@ pub fn merge_status(
     }
 }
 
+fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
+    state.pending.sends.iter().any(|entry| {
+        entry.queued_prompt_id.is_none()
+            && !super::sends::native_antigravity_follow_up(state, entry)
+    })
+}
+
 /// The raw live signal, before the lifecycle settle.
 ///
 /// Three independent starts: the `working` flag on reads and snapshots, the server's
@@ -133,11 +140,7 @@ pub fn merge_status(
 /// CDXC:SessionChat 2026-11-09 WHY: gxserver's `agentGone` means no agent process runs in the session, so the server's working flag is stale (nothing ever reports the turn's end) and only a send the user just made counts. Without this the card kept naming the killed call and the composer kept Stop after Quiet had let its words go; subagents run inside the agent, so a roster still saying "working" is stale too.
 pub fn working_signal(state: &crate::state::ChatState) -> bool {
     let session = &state.session;
-    let optimistic = state
-        .pending
-        .sends
-        .iter()
-        .any(|entry| entry.queued_prompt_id.is_none());
+    let optimistic = has_optimistic_send(state);
     if session.agent_gone {
         return optimistic;
     }
@@ -381,11 +384,7 @@ pub fn stamp_working_started(state: &mut crate::state::ChatState, now_ms: f64) {
 /// owns the presentation until the transcript advances past its user turn.
 pub fn is_working(state: &crate::state::ChatState) -> bool {
     let session = &state.session;
-    let optimistic = state
-        .pending
-        .sends
-        .iter()
-        .any(|entry| entry.queued_prompt_id.is_none());
+    let optimistic = has_optimistic_send(state);
     let override_working = derive_working_override(
         working_signal(state),
         session.lifecycle.as_ref(),

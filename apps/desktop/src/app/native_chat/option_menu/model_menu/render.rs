@@ -770,7 +770,7 @@ impl ChatOptionMenuPanel {
     }
 
     /// A backend's row (fx): its name, lit while it holds the session's model, and a chevron; a
-    /// click, Enter or Right opens its models beside the card.
+    /// click, Enter, Left or Right opens its models beside the card.
     fn render_model_side_list_row(
         &self,
         index: usize,

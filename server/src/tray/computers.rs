@@ -102,6 +102,13 @@ fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
     }
 }
 
+/// Connected computers past `MAX_COMPUTERS`, which the menu only counts.
+pub(super) fn left_out() -> usize {
+    crate::connected_computers::list()
+        .len()
+        .saturating_sub(MAX_COMPUTERS)
+}
+
 /// The connected computers with their last read for the requested `broadcast` masking state,
 /// starting a new read of each one that is due. A computer not read yet (or whose cached read was
 /// prepared under the opposite Broadcast mode state) is left out until its fresh read lands.
@@ -278,7 +285,7 @@ fn read_cached(
             parse_remote_snapshot_bytes(&bytes, prev_fingerprint, broadcast)
         }
         FetchSnapshot::Fallback => read_legacy_lists(computer, broadcast),
-        FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached right now"),
+        FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached"),
     }
 }
 
@@ -308,7 +315,7 @@ fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutco
                 fingerprint: None,
             }
         }
-        _ => ReadOutcome::Unavailable("Can't be reached right now"),
+        _ => ReadOutcome::Unavailable("Can't be reached"),
     }
 }
 
@@ -662,13 +669,13 @@ fn parse_remote_snapshot_bytes(
         return ReadOutcome::Unchanged;
     }
     let Ok(envelope) = serde_json::from_slice::<SnapshotEnvelope<'_>>(bytes) else {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     };
     if envelope.ok == Some(false) {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     }
     let Some(snapshot) = envelope.result.and_then(|result| result.snapshot) else {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     };
     let grouped = grouped_from_snapshot(&snapshot, broadcast);
     ReadOutcome::Updated {

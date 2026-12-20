@@ -114,9 +114,7 @@ impl GhostexGpuiApp {
             machine_id: target_machine_id,
             project_id: target_project_id.clone(),
             session_id: target_session_id.clone(),
-            sidebar_session_id: format!(
-                "combined-session:{target_project_id}:{target_session_id}"
-            ),
+            sidebar_session_id: format!("combined-session:{target_project_id}:{target_session_id}"),
             shell_session_id,
             app: Some(cx.weak_entity()),
             parent_native_view: std::ptr::null_mut(),
@@ -170,6 +168,39 @@ impl GhostexGpuiApp {
     fn initial_web_chat_presentation(&self, session: &SessionKey) -> Option<serde_json::Value> {
         let mut state = self.chat_presentations.get(session).cloned();
         let presentation = self.gx_store.core.presentation();
+        // The web host binds directly to a server-created draft, skipping the desktop's
+        // pre-launch view. Seed the same model without replacing a cached chat or using this
+        // computer's settings for a Cloud Box.
+        if state.is_none() && session.machine.remote_id().is_none() {
+            if let Some(record) = presentation
+                .session(session)
+                .filter(|r| r.agent_session_id.is_none())
+            {
+                if let Some(id) = record.agent_id.as_deref() {
+                    let hud = self.gx_store_launch_hud();
+                    let fallback = serde_json::json!({"agentId": id, "icon": record.agent_icon});
+                    let row = hud
+                        .as_ref()
+                        .and_then(|hud| hud["agents"].as_array())
+                        .and_then(|rows| rows.iter().find(|row| row["agentId"] == id))
+                        .unwrap_or(&fallback);
+                    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+                    if let Some(agent) = super::staged::resolve_staged_agent_row(
+                        row,
+                        true,
+                        Some(settings.object()),
+                        crate::app::gx_chat::current_model_catalog().as_ref(),
+                    ) {
+                        state = Some(serde_json::json!({
+                            "agent": super::staged::canonical_staged_agent(agent.icon.as_deref(), id),
+                            "sessionAgentId": id,
+                            "nonCliMode": agent.non_cli_mode,
+                            "selectedOptions": agent.selected_options(),
+                        }));
+                    }
+                }
+            }
+        }
         let working_directory = presentation
             .session(session)
             .and_then(|record| record.cwd.clone())

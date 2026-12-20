@@ -93,6 +93,25 @@ pub fn queue_session_chat_option(
         state
             .get(&catalog.model.id)
             .map(|entry| entry.value.clone())
+            .or_else(|| {
+                catalog
+                    .model
+                    .default_value
+                    .as_deref()
+                    .filter(|v| !crate::menus::catalog::is_placeholder_model_value(v))
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                catalog
+                    .model
+                    .choice_list()
+                    .iter()
+                    .find(|c| {
+                        c.group.as_deref() != Some(crate::menus::catalog::LEGACY_GROUP_ID)
+                            && !crate::menus::catalog::is_placeholder_model_value(&c.value)
+                    })
+                    .map(|c| c.value.clone())
+            })
     };
     let Some(model) = model.filter(|model| !model.is_empty()) else {
         return Some(QueuedOption::Swallowed);

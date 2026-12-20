@@ -5,6 +5,7 @@
 // CDXC:Tray 2026-12-06 DECISION in server/src/tray/supervisor.rs (Omarchy: a bar widget with the
 // number as text; Stop server asks first).
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Effects
 import Quickshell
 import qs.Commons
@@ -32,15 +33,34 @@ BarWidget {
   readonly property bool shown: status !== null
   readonly property int working: shown ? Math.max(0, Math.min(999, Number(status.working) || 0)) : 0
 
-  // The popup's level: the main menu, a project's sessions, or Stop server's question.
+  // The popup's level: the main menu, a submenu (by the keys that lead to it, so it stays open and
+  // current while the helper rewrites the file), or Stop server's question.
   property bool popupOpen: false
-  property var submenu: null
+  property var path: []
   property bool askingStop: false
-  readonly property var rows: !shown ? [] : (submenu ? submenu.entries : status.menu).slice(0, 60)
+  readonly property var level: {
+    var found = { depth: 0, row: null, entries: shown ? status.menu : [] }
+    for (var i = 0; i < path.length; i++) {
+      var next = found.entries.find(entry => entry.kind === "submenu" && entry.key === path[i])
+      if (!next || !Array.isArray(next.entries)) break
+      found = { depth: i + 1, row: next, entries: next.entries }
+    }
+    return found
+  }
+  // A submenu that went away stays closed when it comes back.
+  onLevelChanged: if (level.depth < path.length) Qt.callLater(function() { if (level.depth < path.length) show(path.slice(0, level.depth)) })
+  // Through text, so an update that changes nothing on this level leaves its rows alone.
+  readonly property string rowsText: JSON.stringify(level.entries)
+  readonly property var rows: JSON.parse(rowsText)
+
+  function show(keys) {
+    flick.contentY = 0
+    path = keys
+  }
 
   function close() {
     popupOpen = false
-    submenu = null
+    show([])
     askingStop = false
   }
 
@@ -52,7 +72,7 @@ BarWidget {
 
   function choose(entry) {
     if (entry.kind === "submenu") {
-      submenu = entry
+      show(path.slice(0, level.depth).concat([entry.key]))
     } else if (entry.action === "stop") {
       askingStop = true
     } else if (entry.kind === "item" || entry.kind === "check") {
@@ -124,67 +144,86 @@ BarWidget {
     owner: root
     bar: root.bar
     open: root.popupOpen && root.shown
-    contentWidth: popup.fittedContentWidth(Style.space(280))
-    contentHeight: popup.fittedContentHeight(root.askingStop ? question.implicitHeight : menu.implicitHeight, Style.space(480))
+    // One width for every level, whatever the titles are: long names are cut to it.
+    contentWidth: popup.fittedContentWidth(Style.space(320))
+    // Never taller than the screen: the rows scroll when they need more.
+    contentHeight: popup.fittedContentHeight(root.askingStop ? question.implicitHeight : header.height + menu.implicitHeight)
     onVisibleChanged: if (!visible) root.close()
 
+    // A submenu opens in place, with a row back that stays put while the rows scroll.
     Column {
-      id: menu
-      visible: !root.askingStop
+      id: header
+      visible: !root.askingStop && root.level.depth > 0
       width: parent.width
+      height: visible ? implicitHeight : 0
       spacing: 0
 
-      // A project's sessions open in place, with a row back to the menu.
-      PopupMenuRow {
-        visible: root.submenu !== null
-        text: (Commons.I18n.rightToLeft ? "\u203a  " : "\u2039  ") + (root.submenu ? String(root.submenu.text || "") : "")
-        onTriggered: root.submenu = null
+      MenuRow {
+        entry: root.level.row
+        lead: Commons.I18n.rightToLeft ? "\u203a  " : "\u2039  "
+        onTriggered: root.show(root.path.slice(0, root.level.depth - 1))
       }
-      Separator { visible: root.submenu !== null }
+      Separator {}
+    }
 
-      Repeater {
-        model: root.rows
-        delegate: Loader {
-          required property var modelData
-          width: menu.width
-          sourceComponent: modelData.kind === "separator" ? separatorRow
-            : modelData.kind === "label" ? labelRow : entryRow
+    Flickable {
+      id: flick
+      visible: !root.askingStop
+      anchors.top: header.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      contentWidth: width
+      contentHeight: menu.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+      flickableDirection: Flickable.VerticalFlick
+      interactive: contentHeight > height + 1
 
-          Component {
-            id: separatorRow
-            Separator {}
-          }
+      ScrollBar.vertical: ScrollBar {
+        id: scrollBar
+        readonly property real room: flick.interactive ? width : 0
+        policy: flick.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+      }
 
-          Component {
-            id: labelRow
-            Item {
-              width: menu.width
-              implicitHeight: Style.spacing.popupRowHeight
-              Text {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: Style.spacing.controlPaddingX
-                anchors.right: parent.right
-                anchors.rightMargin: Style.spacing.controlPaddingX
-                textFormat: Text.PlainText
-                text: String(modelData.text || "")
-                color: Commons.Color.popups.text
+      WheelScroll { flickable: flick }
+
+      Column {
+        id: menu
+        width: flick.width - scrollBar.room
+        spacing: 0
+
+        Repeater {
+          model: root.rows
+          delegate: Loader {
+            required property var modelData
+            width: menu.width
+            sourceComponent: modelData.kind === "separator" ? separatorRow
+              : modelData.kind === "label" ? labelRow : entryRow
+
+            Component {
+              id: separatorRow
+              Separator {}
+            }
+
+            Component {
+              id: labelRow
+              RowWords {
+                width: menu.width
+                height: Style.spacing.popupRowHeight
+                entry: modelData
                 opacity: 0.6
-                elide: Text.ElideRight
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
               }
             }
-          }
 
-          Component {
-            id: entryRow
-            PopupMenuRow {
-              width: menu.width
-              text: String(modelData.text || "")
-              checked: modelData.kind === "check" && modelData.checked === true
-              submenu: modelData.kind === "submenu"
-              onTriggered: root.choose(modelData)
+            Component {
+              id: entryRow
+              MenuRow {
+                entry: modelData
+                checked: modelData.kind === "check" && modelData.checked === true
+                submenu: modelData.kind === "submenu"
+                onTriggered: root.choose(modelData)
+              }
             }
           }
         }
@@ -232,6 +271,72 @@ BarWidget {
         text: strings.t("stop.cancel")
         onTriggered: root.askingStop = false
       }
+    }
+  }
+
+  // A row's name, cut with "…" where it meets the note (a count, a state, a project) at the far
+  // edge, which is never cut. The full words show on hover when the name was.
+  component RowWords: Item {
+    id: words
+    property var entry: null
+    property string lead: ""
+    // Kept free at the far edge for the row's own mark.
+    property real markRoom: 0
+    property bool hovered: wordsHover.hovered
+    readonly property var parts: entry && entry.parts ? entry.parts : null
+    readonly property bool cut: nameText.truncated || noteText.text.endsWith("\u2026")
+
+    Text {
+      id: nameText
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.leftMargin: Style.spacing.controlPaddingX
+      width: Math.min(implicitWidth, Math.max(0, words.width - Style.spacing.controlPaddingX * 2 - words.markRoom
+        - (noteText.visible ? noteText.implicitWidth + Style.space(12) : 0)))
+      textFormat: Text.PlainText
+      text: words.lead + String((words.parts ? words.parts.name : words.entry ? words.entry.text : "") || "")
+      color: Commons.Color.popups.text
+      elide: Text.ElideRight
+      maximumLineCount: 1
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+    }
+
+    Text {
+      id: noteText
+      visible: text !== ""
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.controlPaddingX + words.markRoom
+      textFormat: Text.PlainText
+      text: String(words.parts && words.parts.note || "")
+      color: Commons.Color.popups.text
+      // A status line is dim as a whole already.
+      opacity: words.entry && words.entry.kind === "label" ? 1 : 0.6
+      font.family: Style.font.family
+      font.pixelSize: Style.font.body
+    }
+
+    HoverHandler { id: wordsHover }
+
+    PanelToolTip {
+      visible: words.hovered && words.cut && words.parts !== null && root.popupOpen
+      text: String(words.parts && words.parts.full || "")
+      width: Math.min(implicitWidth, words.width)
+      margins: 0
+    }
+  }
+
+  // Omarchy's row (hover, checkmark, submenu arrow) with the words above.
+  component MenuRow: PopupMenuRow {
+    id: menuRow
+    property var entry: null
+    property string lead: ""
+    RowWords {
+      anchors.fill: parent
+      entry: menuRow.entry
+      lead: menuRow.lead
+      markRoom: menuRow.submenu || menuRow.checked ? Style.font.body + Style.space(4) : 0
     }
   }
 

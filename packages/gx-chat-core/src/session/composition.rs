@@ -407,6 +407,11 @@ fn compose_after(
     let queue = (*state.session.queue_prompts).clone().unwrap_or_default();
     let mut startup_pending =
         pending_with_startup_sends(&state.pending.sends, &queue, state.session.agent.as_deref());
+    for send in &mut startup_pending {
+        if super::sends::native_antigravity_follow_up(state, send) {
+            send.sent_while_working = false;
+        }
+    }
     // Messages this computer holds while the session's computer is offline.
     startup_pending.extend(crate::session::computer::held_as_pending(state));
     // Messages that were not sent, above the sends still on their way: they are older.

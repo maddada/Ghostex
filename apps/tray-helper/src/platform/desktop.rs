@@ -57,7 +57,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
         .iter()
         .map(|entry| match entry {
             Entry::Separator => Row::Separator(PredefinedMenuItem::separator()),
-            Entry::Label { text } => {
+            Entry::Label { text, .. } => {
                 *next_label += 1;
                 Row::Item(MenuItem::with_id(
                     format!("label:{next_label}"),
@@ -66,7 +66,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
                     None,
                 ))
             }
-            Entry::Item { text, action } => {
+            Entry::Item { text, action, .. } => {
                 Row::Item(MenuItem::with_id(action.as_str(), text, true, None))
             }
             Entry::Check {
@@ -80,7 +80,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
                 *checked,
                 None,
             )),
-            Entry::Submenu { text, entries } => {
+            Entry::Submenu { text, entries, .. } => {
                 let submenu = Submenu::new(text, true);
                 for row in rows(entries, next_label) {
                     let _ = submenu.append(row.item());

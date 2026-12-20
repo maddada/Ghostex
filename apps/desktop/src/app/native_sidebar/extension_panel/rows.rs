@@ -89,6 +89,7 @@ impl GhostexGpuiApp {
         };
         let title =
             crate::app::screenshot_mode::masked_string(row.title.clone().unwrap_or_default());
+        let side_panel = place.surface == "sidePanel";
         let click_place = place.clone();
         let click_block = block_id.to_string();
         let click_item = row.id.clone();
@@ -159,13 +160,13 @@ impl GhostexGpuiApp {
             .when_some(menu, |frame, menu| {
                 frame.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |_, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        Self::show_native_sidebar_context_menu(
+                        Self::show_native_pointer_menu(
                             &menu,
-                            None,
                             event.position,
                             scale,
+                            side_panel.then_some(app.native_sidebar.extension_side_panel_bounds),
                             window,
                             cx,
                         );

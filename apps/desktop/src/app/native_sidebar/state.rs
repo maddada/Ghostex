@@ -73,6 +73,7 @@ pub(crate) struct NativeSidebarState {
     pub(crate) extension_dock_area: super::menus::MenuOwner,
     /// The side panel view's width as last drawn, which decides a map's layout there.
     pub(crate) extension_side_panel_width: f32,
+    pub(crate) extension_side_panel_bounds: gpui::Bounds<gpui::Pixels>,
     /// The hover texts of panels' project and session items (gx_store/panel_refs.rs).
     pub(crate) extension_ref_hover:
         std::cell::RefCell<Option<crate::app::gx_store::panel_refs::PanelRefHoverCache>>,
