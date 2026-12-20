@@ -2,6 +2,7 @@ use super::super::window::ChatOptionMenuPanel;
 use super::style::{
     BAR_HEIGHT, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, Palette, ROW_GAP, TRAIT_ROW_HEIGHT,
 };
+use crate::app::window::native_modal_kit::SideListPlace;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -101,7 +102,7 @@ impl ChatOptionMenuPanel {
         }
         anchor.size.height = px(TRAIT_ROW_HEIGHT * scale);
         self.menu.update(cx, |menu, cx| {
-            menu.open_panel(
+            menu.open_side_list(
                 vec![json!({"modelMenuFlyout":setting})],
                 anchor,
                 FLYOUT_WIDTH,
@@ -165,7 +166,7 @@ impl ChatOptionMenuPanel {
             px((1.0 + BAR_HEIGHT + search + error + 4.0 + index as f32 * MODEL_ROW_HEIGHT) * scale);
         anchor.size.height = px(MODEL_ROW_HEIGHT * scale);
         self.menu.update(cx, |menu, cx| {
-            menu.open_panel(
+            menu.open_side_list(
                 vec![json!({"modelMenuFlyout":setting})],
                 anchor,
                 FLYOUT_WIDTH,
@@ -249,7 +250,10 @@ impl ChatOptionMenuPanel {
         let key = &event.keystroke;
         let cursor = self.model_flyout_cursor(&choices);
         match key.key.as_str() {
-            "escape" | "left" => {
+            // The arrow that points back at the picker shuts the list; over the picker either does.
+            "left" if self.menu.read(cx).side_list_place == SideListPlace::Left => {}
+            "right" if self.menu.read(cx).side_list_place == SideListPlace::Right => {}
+            "escape" | "left" | "right" => {
                 let depth = self.depth;
                 self.menu
                     .update(cx, |menu, cx| menu.truncate(depth, true, cx));

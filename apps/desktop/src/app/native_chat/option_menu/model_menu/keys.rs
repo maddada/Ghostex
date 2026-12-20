@@ -222,14 +222,13 @@ impl ChatOptionMenuPanel {
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
                 }
             }
-            // Right opens a backend's side list (fx); Left shuts it from the list itself.
+            // Left or Right opens a backend's side list (fx), whichever side it goes to; the arrow
+            // back to the picker shuts it (`model_flyout_key`).
             "left" | "right"
                 if state.active < rows && state.rows()[state.active]["sideList"].is_object() =>
             {
-                if key == "right" {
-                    let active = state.active;
-                    self.open_model_side_list(active, window, cx);
-                }
+                let active = state.active;
+                self.open_model_side_list(active, window, cx);
             }
             "left" | "right" if state.active >= footer => {
                 let buttons = count - footer;

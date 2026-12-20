@@ -1,4 +1,5 @@
 use super::super::{appearance::ChatAppearance, state::NativeChatView};
+use crate::app::window::native_modal_kit::{SideListPlace, side_list_place};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle,
     Styled as _, Subscription, Window, WindowBounds, WindowOptions, px, size,
@@ -87,6 +88,10 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     reopening: bool,
     /// A side panel is opening (`open_side_panel`): it goes left of the menu when there is room.
     side_left: bool,
+    /// The panel opening is one of the model picker's side lists (`open_side_list`).
+    side_list: bool,
+    /// Where the open side list went from the picker.
+    pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
     /// list lines its right edge up with the trigger's instead of its left.
@@ -535,6 +540,21 @@ impl ChatOptionMenu {
         self.side_left = false;
     }
 
+    /// One of the model picker's side lists, at `depth`: placed by `side_list_place`, and it takes
+    /// the keyboard, unlike `open_side_panel`.
+    pub(super) fn open_side_list(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        width: f32,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.side_list = true;
+        self.open_panel(rows, anchor, width, depth, cx);
+        self.side_list = false;
+    }
+
     /// Whether a side panel is open beside the menu.
     pub(in crate::app::native_chat) fn has_side_panel(&self) -> bool {
         self.windows.len() > 1
@@ -685,7 +705,26 @@ impl ChatOptionMenu {
         } else {
             height
         };
-        let x = if below && right_aligned {
+        let side_list = self.side_list.then(|| {
+            side_list_place(
+                anchor.left(),
+                anchor.right(),
+                width,
+                available.left() + margin,
+                available.right() - margin,
+                px(4.0 * scale),
+            )
+        });
+        if let Some(place) = side_list {
+            self.side_list_place = place;
+        }
+        let x = if let Some(place) = side_list {
+            match place {
+                SideListPlace::Left => anchor.left() - width - px(4.0 * scale),
+                SideListPlace::Right => anchor.right() + px(4.0 * scale),
+                SideListPlace::Over => anchor.right() - width - px(4.0 * scale),
+            }
+        } else if below && right_aligned {
             anchor.right() - width
         } else if let Some(MenuSide::Pill(within)) = side {
             super::super::pills_strip::strip_menu_left(anchor, within, width)
@@ -702,7 +741,15 @@ impl ChatOptionMenu {
         } else {
             anchor.left() - width - px(4.0 * scale)
         };
-        let y = if side.is_some()
+        let y = if side_list == Some(SideListPlace::Over) {
+            // Over the picker, next to the row it belongs to, so the row stays in view.
+            let above = anchor.top() - px(4.0 * scale) - height;
+            if above >= available.top() + margin {
+                above
+            } else {
+                anchor.bottom() + px(4.0 * scale)
+            }
+        } else if side.is_some()
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
             anchor.top() - height - px(4.0 * scale)
@@ -1202,6 +1249,8 @@ impl NativeChatView {
             closed: false,
             reopening: false,
             side_left: false,
+            side_list: false,
+            side_list_place: SideListPlace::Left,
             anchors: vec![],
             parent,
             compact: below,
