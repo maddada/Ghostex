@@ -394,14 +394,6 @@ pub(crate) fn resolve_launch_default(
             return Some(pin);
         }
     }
-    // When Codex has no explicit Settings override and no valid remembered default (for example
-    // right after `~/.codex/config.toml` was edited outside Ghostex), honor Codex's own config
-    // default before falling back to the catalog's newest model.
-    if family == "codex" {
-        if let Some((model, effort)) = codex_config_default_model() {
-            return Some(enriched_preview_pin(family, model, effort, None, None));
-        }
-    }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
     // (CDXC:AgentProviders 2026-11-05), so never force a hard-coded fallback at launch.
     if matches!(family, "cursor" | "opencode") {
@@ -509,7 +501,7 @@ pub(crate) fn preview_launch_default(
             return None;
         }
     }
-    // 2. Authoritative launch default (`agentDefaultModels` -> remembered pin -> config -> catalog).
+    // 2. Authoritative launch default (`agentDefaultModels` -> remembered pin -> catalog).
     if let Some(pin) = resolve_launch_default(family, settings) {
         return Some(enriched_preview_pin(
             family,
@@ -1269,47 +1261,6 @@ pub(crate) fn cursor_config_default_model() -> Option<(String, Option<String>)> 
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())?;
     parse_cursor_cli_config_default(&config)
-}
-
-/// Concrete default `(model, effort)` configured in Codex's `config.toml` (respecting `CODEX_HOME`
-/// and active `profile`), or `None` when absent or unlaunchable.
-fn codex_config_default_model() -> Option<(String, Option<String>)> {
-    if cfg!(test) {
-        return None;
-    }
-    let home = crate::accounts::launch::home().ok();
-    let dir = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.as_ref()
-                .map(|home| ghostex_paths::agent_homes::codex_default_home(home))
-        })?;
-    let text = fs::read_to_string(dir.join("config.toml")).ok()?;
-    let config = text.parse::<toml_edit::DocumentMut>().ok()?;
-    let read_str = |table: &toml_edit::Item, key: &str| {
-        table
-            .get(key)
-            .and_then(|item| item.as_str())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    };
-    let root = config.as_item();
-    let profile_table = read_str(root, "profile")
-        .as_deref()
-        .and_then(|name| root.get("profiles").and_then(|profiles| profiles.get(name)));
-    let model = profile_table
-        .and_then(|table| read_str(table, "model"))
-        .or_else(|| read_str(root, "model"))?;
-    if !launchable_model("codex", &model) {
-        return None;
-    }
-    let effort = profile_table
-        .and_then(|table| read_str(table, "model_reasoning_effort"))
-        .or_else(|| read_str(root, "model_reasoning_effort"))
-        .map(|e| e.to_ascii_lowercase())
-        .filter(|e| !ghostex_gx_chat_core::menus::catalog::is_placeholder_effort_value(e));
-    Some((model, effort))
 }
 
 /// Concrete default `(model, variant)` configured in OpenCode's global config file, for display.
