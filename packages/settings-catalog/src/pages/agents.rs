@@ -25,8 +25,10 @@ pub(crate) fn agent_roles() -> Section {
         "agentRoles",
         "Agent roles",
         vec![
-            row("defaultPromptAgent", "Default Prompt Agent", "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection."),
-            row("newSessionAgentScope", "Remember the agent you pick", "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.").options(NEW_SESSION_AGENT_SCOPE_OPTIONS),
+            // CDXC:AgentLauncher 2026-12-20 DECISION in default_agent.rs: the one row of this card that is no Power User Flag, so everyone sees it and search finds it.
+            row("defaultAgentId", "Default agent", "New chats start with this agent, in every project where you haven't picked another one."),
+            row("defaultPromptAgent", "Agent for Ghostex's own prompts", "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here."),
+            row("newSessionAgentScope", "Remember the agent you pick", "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.").options(NEW_SESSION_AGENT_SCOPE_OPTIONS),
         ],
     )
 }

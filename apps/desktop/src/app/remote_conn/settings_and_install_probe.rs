@@ -108,6 +108,15 @@ impl GhostexGpuiApp {
             &mut settings_object,
             source,
         );
+        // The agent of Ghostex's own prompts goes along with a new Default agent, whoever saves it
+        // (Settings, `ghostex settings`, settings sync, the phone).
+        if ghostex_settings_catalog::default_agent::carry_prompt_agent(
+            &previous_settings_object,
+            &mut settings_object,
+            crate::app::gx_store::read_primary_agent_launcher_id().as_deref(),
+        ) {
+            crate::app::settings_modal_lifecycle::clear_prompt_agent_overrides(cx);
+        }
         let broadcast_turned_on =
             crate::app::screenshot_mode::turned_on(&previous_settings_object, &settings_object);
         let broadcast_changed = previous_settings_object

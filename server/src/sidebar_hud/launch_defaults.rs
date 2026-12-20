@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 /// Marks each launcher row whose CLI is missing on this computer (`cliMissing: true`) and adds
-/// `defaultAgentId`: the user's default agent (`defaultPromptAgentId`) when it is offered and
+/// `defaultAgentId`: the user's default agent (Settings > Agents > Default agent, else `defaultPromptAgentId`) when it is offered and
 /// installed, else the first offered agent that is installed. Left out when none is.
 ///
 /// CDXC:AgentLauncher 2026-12-06 WHY: with no remembered pick, the new-chat launcher started the
@@ -47,7 +47,7 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     }
 }
 
-/// `defaultPromptAgentId` from the settings file (which onboarding and Settings > Agents write),
+/// Settings > Agents > Default agent, then `defaultPromptAgentId` from the settings file (which onboarding and Settings > Agents write),
 /// then gxserver's own copy, then the built-in default: the order `chief::model::default_agent`
 /// reads them in.
 fn configured_default_agent_ids(
@@ -62,13 +62,17 @@ fn configured_default_agent_ids(
             .filter(|id| !id.is_empty())
             .map(str::to_string)
     };
-    let from_file = crate::shared_settings_file::read_shared_settings(paths)
+    let file = crate::shared_settings_file::read_shared_settings(paths);
+    let default_agent = file
         .as_ref()
-        .and_then(text);
+        .and_then(Value::as_object)
+        .and_then(ghostex_settings_catalog::default_agent::default_agent_id)
+        .map(str::to_string);
+    let from_file = file.as_ref().and_then(text);
     let from_server = crate::agents::read_agent_settings(db)
         .ok()
         .and_then(|settings| text(&Value::Object(settings)));
-    [from_file, from_server]
+    [default_agent, from_file, from_server]
         .into_iter()
         .flatten()
         .chain(std::iter::once(

@@ -833,6 +833,12 @@ pub(crate) enum SettingsModalCommand {
         timeout: std::time::Duration,
         reply: GxserverRpcReply,
     },
+    /// The agent new chats start with and the projects that keep another one, for Settings > Agents
+    /// > Default agent, after doing `action` (gx_store/default_agent.rs).
+    DefaultAgent {
+        action: crate::app::gx_store::DefaultAgentAction,
+        reply: Box<dyn FnOnce(crate::app::gx_store::DefaultAgentFacts, &mut gpui::App)>,
+    },
     /// Writes `text` to the clipboard with the app's copy feedback (`playCopySound` and the
     /// "Copied!" bubble) the React copy buttons gave.
     CopyToClipboard(String),

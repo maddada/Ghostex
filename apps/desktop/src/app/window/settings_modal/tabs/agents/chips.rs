@@ -189,9 +189,10 @@ impl AgentsTab {
             return None;
         }
         // The agents the Defaults card points at stay on.
-        let (prompt_agent, title_agent) = {
+        let (default_agent, prompt_agent, title_agent) = {
             let values = self.store.read(cx).values();
             (
+                values.string("defaultAgentId"),
                 values.string("defaultPromptAgentId"),
                 values.string("sessionTitleGenerationAgent"),
             )
@@ -199,7 +200,9 @@ impl AgentsTab {
         let unused: Vec<String> = agents
             .iter()
             .filter(|agent| agent.enabled && agent.is_default && !agent.used_before())
-            .filter(|agent| agent.agent_id != prompt_agent && agent.agent_id != title_agent)
+            .filter(|agent| {
+                ![&default_agent, &prompt_agent, &title_agent].contains(&&agent.agent_id)
+            })
             .map(|agent| agent.agent_id.clone())
             .collect();
         if unused.len() < TIDY_UP_MIN {

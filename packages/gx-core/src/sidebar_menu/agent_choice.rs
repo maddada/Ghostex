@@ -1,6 +1,13 @@
 //! Which agent a project's "Create <agent>" button, New Agent Session and the New Thread picker
 //! start: the agent last picked in that project, in its Space, or anywhere, as Settings > Agents
-//! "Remember the picked agent" says.
+//! "Remember the agent you pick" says, and the Default agent where nothing was picked.
+//!
+//! CDXC:AgentLauncher 2026-12-20 DECISION:
+//! User: "how do i pick a default agent? it's not clear and when i search i can't find the option", then "Add the picker" (Q2039): Settings > Agents has a Default agent (`defaultAgentId`) everyone sees, and new chats start with it in every project with no pick of its own. It replaces "the agent picked last anywhere" below for anyone who has picked a default; with none picked (existing users until they choose) the 2026-10-30 rule below stands as it was. Starting the default agent in a project with no pick records no pick, so that project follows the next default too.
+//!
+//! WHY: with "one choice for every project" a pick made in a chat is that choice, as before, so it
+//! wins over the default until the default is set again (`picked_over`); it never rewrites the
+//! setting, so the agent of Ghostex's own prompts never moves with a chat.
 //!
 //! CDXC:AgentLauncher 2026-10-30 DECISION:
 //! User (for a Discord user who works on some projects with Claude only and others with Codex only): remember the agent picked on the project header's agent button per project by default, with a setting to remember it per project, per Space, or everywhere (one choice for every project, the behaviour before). The header button's logo shows the agent that project will start, and its tooltip stays as it was. A project with no choice yet starts the agent picked last anywhere, which is also where an existing user's one stored choice carries over. The middle option is the sidebar's Spaces and is called "Per Space" (user: "call it Per Space please"), never "per workspace". The phone follows the same setting (apps/mobile/app/src/components/sessions/agentChoice.ts).
@@ -9,7 +16,7 @@
 //! setting later starts from what the user actually picked in each project and Space. A worktree
 //! and a session group share their project's choice. With Spaces turned off there is one Space, so
 //! "per Space" reads as "everywhere".
-//! SEE-ALSO: apps/desktop/src/app/gx_store/primary_launcher.rs (storage), packages/client-storage/catalog.ts (`launcherChoices`).
+//! SEE-ALSO: apps/desktop/src/app/gx_store/primary_launcher.rs (storage), packages/client-storage/catalog.ts (`launcherChoices`), packages/settings-catalog/src/default_agent.rs (the setting and the prompts' agent), apps/mobile/app/src/components/sessions/agentChoice.ts (the phone's same rule).
 
 use std::collections::BTreeMap;
 
@@ -142,6 +149,11 @@ impl AgentChoicePlace {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AgentChoices {
     pub scope: AgentChoiceScope,
+    /// Settings > Agents > Default agent (`defaultAgentId`); `None` until one is picked.
+    pub default: Option<String>,
+    /// The default the last pick was made over: while it is still the default, that pick stands
+    /// for "one choice for every project".
+    pub picked_over: Option<String>,
     /// The agent picked last anywhere (`ghostex-sidebar-project-terminal-launcher`).
     pub last: Option<String>,
     pub by_project: BTreeMap<String, String>,
@@ -167,7 +179,17 @@ impl AgentChoices {
         };
         choices.by_project = read_map(document.get("projects"));
         choices.by_space = read_map(document.get("spaces"));
+        choices.picked_over = document
+            .get("pickedOver")
+            .and_then(Value::as_str)
+            .and_then(clean_agent_id);
         choices
+    }
+
+    /// The same choices with Settings > Agents > Default agent.
+    pub fn with_default(mut self, default: Option<&str>) -> Self {
+        self.default = default.and_then(clean_agent_id);
+        self
     }
 
     /// The choices document to store under `AGENT_CHOICES_STORAGE_KEY`.
@@ -183,12 +205,16 @@ impl AgentChoices {
         let mut document = Map::new();
         document.insert("projects".to_string(), map(&self.by_project));
         document.insert("spaces".to_string(), map(&self.by_space));
+        if let Some(picked_over) = &self.picked_over {
+            document.insert("pickedOver".to_string(), Value::String(picked_over.clone()));
+        }
         Value::Object(document).to_string()
     }
 
     /// The agents a launch at `place` tries, in order: the one remembered for its project or Space
-    /// (as the setting says), then the one picked last anywhere. A caller takes the first that is
-    /// still offered.
+    /// (as the setting says), then the Default agent, then the one picked last anywhere. With one
+    /// choice for every project, a pick made since the default was set comes before it. A caller
+    /// takes the first that is still offered.
     pub fn candidates(&self, place: &AgentChoicePlace) -> Vec<&str> {
         let remembered = match self.scope {
             AgentChoiceScope::Project => place
@@ -196,15 +222,19 @@ impl AgentChoices {
                 .as_ref()
                 .and_then(|key| self.by_project.get(key)),
             AgentChoiceScope::Space => place.space.as_ref().and_then(|key| self.by_space.get(key)),
-            AgentChoiceScope::Everywhere => None,
+            AgentChoiceScope::Everywhere => self
+                .last
+                .as_ref()
+                .filter(|_| self.default.is_some() && self.picked_over == self.default),
         };
-        let mut candidates: Vec<&str> = remembered.map(String::as_str).into_iter().collect();
-        if let Some(last) = self
-            .last
-            .as_deref()
-            .filter(|last| !candidates.contains(last))
+        let mut candidates: Vec<&str> = Vec::new();
+        for agent_id in [remembered, self.default.as_ref(), self.last.as_ref()]
+            .into_iter()
+            .flatten()
         {
-            candidates.push(last);
+            if !candidates.contains(&agent_id.as_str()) {
+                candidates.push(agent_id);
+            }
         }
         candidates
     }
@@ -215,17 +245,54 @@ impl AgentChoices {
     }
 
     /// Remembers a pick at `place`: as the last agent anywhere, for its project and for its Space.
+    /// The Default agent started where nothing was picked is no pick: that project or Space keeps
+    /// following the default.
     pub fn remember(&mut self, agent_id: &str, place: &AgentChoicePlace) {
         let Some(agent_id) = clean_agent_id(agent_id) else {
             return;
         };
-        if let Some(key) = place.project.as_deref() {
-            insert_bounded(&mut self.by_project, key, &agent_id);
+        let is_default = self.default.as_ref() == Some(&agent_id);
+        for (map, key) in [
+            (&mut self.by_project, place.project.as_deref()),
+            (&mut self.by_space, place.space.as_deref()),
+        ] {
+            if let Some(key) = key.filter(|key| !is_default || map.contains_key(*key)) {
+                insert_bounded(map, key, &agent_id);
+            }
         }
-        if let Some(key) = place.space.as_deref() {
-            insert_bounded(&mut self.by_space, key, &agent_id);
-        }
+        self.picked_over = self.default.clone();
         self.last = Some(agent_id);
+    }
+
+    /// Takes a new Default agent (`None` goes back to the agent picked last). What projects and
+    /// Spaces remember stays.
+    pub fn set_default(&mut self, agent_id: Option<&str>) {
+        self.default = agent_id.and_then(clean_agent_id);
+        self.picked_over = None;
+    }
+
+    /// "Use it everywhere": every project and Space forgets its own pick and follows the default.
+    pub fn forget_places(&mut self) {
+        self.by_project.clear();
+        self.by_space.clear();
+        self.picked_over = None;
+    }
+
+    /// The places that keep starting another agent than the default, as the setting counts them:
+    /// projects, Spaces, or none with one choice for every project. Empty with no default.
+    pub fn places_with_another_agent(&self) -> Vec<(&str, &str)> {
+        let Some(default) = self.default.as_deref() else {
+            return Vec::new();
+        };
+        let map = match self.scope {
+            AgentChoiceScope::Project => &self.by_project,
+            AgentChoiceScope::Space => &self.by_space,
+            AgentChoiceScope::Everywhere => return Vec::new(),
+        };
+        map.iter()
+            .filter(|(_, agent_id)| agent_id.as_str() != default)
+            .map(|(key, agent_id)| (key.as_str(), agent_id.as_str()))
+            .collect()
     }
 }
 
@@ -451,6 +518,91 @@ mod tests {
         assert_eq!(started(&host, "local|regula").as_deref(), Some("claude"));
         host.agents = vec![agent("pi")];
         assert_eq!(started(&host, "local|regula").as_deref(), Some("pi"));
+    }
+
+    #[test]
+    fn default_agent_starts_every_project_without_its_own_pick() {
+        // Codex was picked in Regula, then Claude anywhere else last; Pi becomes the default.
+        let mut choices = picked(AgentChoiceScope::Project);
+        choices.remember("claude", &AgentChoicePlace::default());
+        choices.set_default(Some("pi"));
+        assert_eq!(choices.agent_for(&place("local|new", None)), Some("pi"));
+        assert_eq!(
+            choices.candidates(&place("local|regula", None)),
+            vec!["codex", "pi", "claude"]
+        );
+        // A pick in one project stays there.
+        choices.remember("claude", &place("local|harbor", None));
+        assert_eq!(
+            choices.agent_for(&place("local|harbor", None)),
+            Some("claude")
+        );
+        assert_eq!(choices.agent_for(&place("local|new", None)), Some("pi"));
+        assert_eq!(choices.default.as_deref(), Some("pi"));
+    }
+
+    #[test]
+    fn starting_the_default_agent_is_no_pick() {
+        let mut choices = AgentChoices::default().with_default(Some("codex"));
+        choices.remember("codex", &place("local|harbor", Some("local|work")));
+        assert!(choices.by_project.is_empty() && choices.by_space.is_empty());
+        choices.set_default(Some("claude"));
+        assert_eq!(
+            choices.agent_for(&place("local|harbor", None)),
+            Some("claude")
+        );
+        // Going back to the default in a project that had another pick is a pick.
+        choices.remember("codex", &place("local|harbor", None));
+        choices.remember("claude", &place("local|harbor", None));
+        choices.set_default(Some("pi"));
+        assert_eq!(
+            choices.agent_for(&place("local|harbor", None)),
+            Some("claude")
+        );
+    }
+
+    #[test]
+    fn use_it_everywhere_makes_every_project_follow_the_default() {
+        let mut choices = picked(AgentChoiceScope::Project);
+        choices.remember("pi", &place("local|harbor", Some("local|work")));
+        choices.set_default(Some("pi"));
+        assert_eq!(
+            choices.places_with_another_agent(),
+            vec![("local|regula", "codex")]
+        );
+        choices.forget_places();
+        assert!(choices.places_with_another_agent().is_empty());
+        assert_eq!(choices.agent_for(&place("local|regula", None)), Some("pi"));
+    }
+
+    #[test]
+    fn one_choice_for_every_project_follows_the_newer_of_default_and_pick() {
+        let mut choices = picked(AgentChoiceScope::Everywhere);
+        choices.set_default(Some("pi"));
+        let anywhere = place("local|harbor", None);
+        assert_eq!(choices.agent_for(&anywhere), Some("pi"));
+        choices.remember("claude", &place("local|regula", None));
+        assert_eq!(choices.agent_for(&anywhere), Some("claude"));
+        // Stored and read again, then the default changes from another computer.
+        let stored = choices.document_json();
+        let read = |default: &str| {
+            AgentChoices::from_storage(AgentChoiceScope::Everywhere, Some("claude"), Some(&stored))
+                .with_default(Some(default))
+        };
+        assert_eq!(read("pi").agent_for(&anywhere), Some("claude"));
+        assert_eq!(read("codex").agent_for(&anywhere), Some("codex"));
+        assert!(choices.places_with_another_agent().is_empty());
+    }
+
+    #[test]
+    fn without_a_default_nothing_changes() {
+        let choices = picked(AgentChoiceScope::Project).with_default(Some("  "));
+        assert_eq!(choices.default, None);
+        assert_eq!(
+            choices.agent_for(&place("local|legal", None)),
+            Some("codex")
+        );
+        assert!(choices.places_with_another_agent().is_empty());
     }
 
     #[test]

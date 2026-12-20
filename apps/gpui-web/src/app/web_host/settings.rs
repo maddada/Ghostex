@@ -329,6 +329,10 @@ impl GhostexGpuiApp {
             | SettingsModalCommand::CaptureAppWindow { reply } => {
                 reply(Err(ONLY_IN_THE_APP.to_string()), cx);
             }
+            SettingsModalCommand::DefaultAgent { action, reply } => {
+                let facts = self.gx_store_default_agent(action, cx);
+                cx.defer(move |cx| reply(facts, cx));
+            }
             SettingsModalCommand::CopyToClipboard(text) => {
                 crate::app::helpers::gpui_copy_to_clipboard(
                     gpui::ClipboardItem::new_string(text),

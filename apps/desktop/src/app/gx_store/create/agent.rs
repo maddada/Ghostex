@@ -139,7 +139,22 @@ impl GhostexGpuiApp {
         let place = self.gx_store_agent_choice_place(group_id);
         let mut choices = super::super::read_agent_choices();
         choices.remember(agent_id, &place);
-        self.note_primary_agent_launcher(agent_id, &choices);
+        self.gx_store_save_agent_choices(choices, cx);
+    }
+
+    /// Takes changed agent choices at once (the header buttons, New Agent Session) and stores them
+    /// in the background.
+    pub(crate) fn gx_store_save_agent_choices(
+        &mut self,
+        choices: ghostex_gx_core::AgentChoices,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(last) = choices.last.clone() {
+            self.note_primary_agent_launcher(&last, &choices);
+        } else {
+            #[cfg(not(ghostex_web))]
+            self.gx_store_note_agent_choices(&choices);
+        }
         #[cfg(not(ghostex_web))]
         self.gx_store_begin_agent_choices_write();
         let background = cx.background_executor().clone();

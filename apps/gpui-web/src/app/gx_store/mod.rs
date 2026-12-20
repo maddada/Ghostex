@@ -10,6 +10,7 @@ mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
+mod default_agent;
 mod diagnostics;
 mod draft_arrivals;
 /// Items of desktop store files the page does not compile whole (`extracted-items.txt`).
@@ -99,6 +100,7 @@ pub(crate) use cloud_boxes::{
     cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target,
     resolve_remote_visual_page_url,
 };
+pub(crate) use default_agent::{DefaultAgentAction, DefaultAgentFacts};
 pub(crate) use host::GxStoreHost;
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

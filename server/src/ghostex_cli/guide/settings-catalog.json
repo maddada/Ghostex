@@ -12260,9 +12260,21 @@
       "agentWritable": false
     },
     {
+      "key": "defaultAgentId",
+      "title": "Default agent",
+      "subtitle": "New chats start with this agent, in every project where you haven't picked another one.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentRoles",
+      "sectionTitle": "Agent roles",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "defaultPromptAgent",
-      "title": "Default Prompt Agent",
-      "subtitle": "Choose the agent used by Git helper prompts, project board Start Work, Send Bug / Feedback's agent, and the default worktree first-prompt selection.",
+      "title": "Agent for Ghostex's own prompts",
+      "subtitle": "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12274,7 +12286,7 @@
     {
       "key": "newSessionAgentScope",
       "title": "Remember the agent you pick",
-      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.",
+      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12300,8 +12312,8 @@
     },
     {
       "key": "defaultPromptAgentId",
-      "title": "Default Prompt Agent",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. Use an id from the configured agents.",
+      "title": "Agent for Ghostex's own prompts",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
