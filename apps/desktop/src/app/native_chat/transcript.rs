@@ -796,7 +796,9 @@ impl NativeChatView {
             bubble_appearance.code_text = p.primary;
             // The delivery indicator sits left of the bubble, level with its last line, so it never drifts away from a short prompt. It hangs off the bubble's own left edge (6px gap, the 1px border counted) because a flex row around the bubble measured a prompt with an inline picture at min-content, one word per line.
             // A message with pictures and no words draws only its pictures and icons (as the phone does).
-            let has_body = !body.trim().is_empty() || self.attaching_pictures(&id) > 0;
+            let secrets = self.secret_tiles(Some(message), p, cx);
+            let has_body =
+                secrets.is_some() || !body.trim().is_empty() || self.attaching_pictures(&id) > 0;
             let indicator = self.delivery_indicator(message, p, cx);
             if !has_body {
                 let failed_delivery = self.render_startup_delivery(message, false, p, cx);
@@ -846,6 +848,7 @@ impl NativeChatView {
                     !body.trim().is_empty(),
                     p,
                 ))
+                .children(secrets)
                 .children(indicator);
             let failed_delivery = self.render_startup_delivery(message, false, p, cx);
             // The prompt's own pictures sit above the bubble, where their author put them.

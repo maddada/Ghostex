@@ -935,6 +935,11 @@ impl NativeChatView {
             })
             .children(first_message_card)
             .children(attachment_previews)
+            .children(if collapsed {
+                None
+            } else {
+                self.secret_tiles(None, p, cx)
+            })
             .children(self.render_queue(p, cx))
             .child(
                 self.with_composer_top_right(

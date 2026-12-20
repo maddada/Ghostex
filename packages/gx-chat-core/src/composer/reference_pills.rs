@@ -46,6 +46,8 @@ const EXTENSIONLESS_FILE_NAMES: &[&str] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReferenceKind {
+    /// A private attachment has a tile outside the text field.
+    Secret,
     File,
     Folder,
     Image,
@@ -88,6 +90,7 @@ impl ReferenceKind {
     /// The wire spelling, which is what the identity string and the document carry.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Secret => "secret",
             Self::File => "file",
             Self::Folder => "folder",
             Self::Image => "image",
@@ -475,6 +478,10 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
 
 /// Visible text whose measured width owns the pill icon and label.
 pub fn reference_pill_text(label: &str, path: &str, kind: ReferenceKind) -> String {
+    if kind == ReferenceKind::Secret {
+        // GPUI discards an empty replacement. Keep the source range atomic.
+        return "\u{200b}".into();
+    }
     // CDXC:SessionChat 2026-09-27 DECISION: User: there must be a space after the Side Chat pill in the chat box. The pill stands for `/btw ` including its space (so Backspace takes the whole pill), so it draws that space at full width instead of the thin gap other pills end with.
     let trailing = if kind == ReferenceKind::SideChat {
         "\u{a0}"
@@ -959,7 +966,18 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
         {
             continue;
         }
-        let kind = reference_kind(&label, &destination.path);
+        // CDXC:Secrets 2026-12-20 DECISION: Q2058 D. Keep the original link in the
+        // draft for undo, sync and send, but show a removable row above the field
+        // and the same row below a sent message, without the folder or emoji.
+        let (kind, label) = match label.strip_prefix("🔒 ") {
+            Some(name)
+                if !name.is_empty()
+                    && crate::composer::links::private_secret_file(&destination.path) =>
+            {
+                (ReferenceKind::Secret, name.to_owned())
+            }
+            _ => (reference_kind(&label, &destination.path), label),
+        };
         if label.starts_with('$') && !is_skill_file(&label, &destination.path) {
             continue;
         }

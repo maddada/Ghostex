@@ -425,18 +425,46 @@ pub fn settle_attachment(
         path.replace('\\', "/")
     );
     close_attachment(panels);
-    let caret = state.composer.caret;
-    let edit = crate::composer::references::insert_reference(
-        &state.composer.text,
-        &reference,
-        caret,
-        caret,
-    );
+    // Keep typing at the original caret. The attachment belongs to the
+    // whole message, so it must not split a word or a markdown link.
+    let draft = &state.composer.text;
+    let content = format!("{draft} {reference}");
     Some(vec![Effect::SetComposerText {
-        content: edit.text,
-        caret: Some(edit.caret),
+        content,
+        caret: Some(state.composer.caret),
         from_history: false,
     }])
+}
+
+/// Extract only links to saved private files, before markdown parsing.
+pub(crate) fn split_attachments(markdown: &str) -> (std::borrow::Cow<'_, str>, Vec<Value>) {
+    use crate::composer::reference_pills::{composer_references, ReferenceKind};
+    use crate::composer::text::Utf16Text;
+    if !markdown.contains("[🔒 ") {
+        return (markdown.into(), Vec::new());
+    }
+    let mut rows = Vec::new();
+    let mut body = String::new();
+    let indexed = Utf16Text::new(markdown);
+    let mut cursor = 0;
+    for row in composer_references(markdown)
+        .into_iter()
+        .filter(|r| r.kind == ReferenceKind::Secret)
+    {
+        let start = indexed.index_of_offset(row.start);
+        let end = indexed.index_of_offset(row.end);
+        body.push_str(&indexed.slice(cursor, start));
+        if body.ends_with(' ') && indexed.at(end) == Some(' ') {
+            body.pop();
+        }
+        cursor = end;
+        rows.push(json!({"name": row.label, "path": row.path}));
+    }
+    if rows.is_empty() {
+        return (markdown.into(), rows);
+    }
+    body.push_str(&indexed.slice(cursor, indexed.len()));
+    (body.trim().to_owned().into(), rows)
 }
 
 /// Takes the answer to [`answer`]: a refusal shows on its card (the field keeps the text, so the
@@ -560,7 +588,7 @@ mod attachment_tests {
         open_attachment(&mut state);
         assert_eq!(project(&state), json!([]));
         state.session.can_attach_secret = true;
-        state.composer.text = "use  now".into();
+        state.composer.text = "use now".into();
         state.composer.caret = 4;
         open_attachment(&mut state);
         let save = UserAction {
@@ -588,9 +616,20 @@ mod attachment_tests {
             panic!()
         };
         assert!(!content.contains(&marker));
-        assert_eq!(content, &format!("use [🔒 DEMO_KEY]({file}) now"));
+        assert_eq!(content, &format!("use now [🔒 DEMO_KEY]({file})"));
         assert!(attachment_reference_paths(content).is_empty());
-        assert_eq!(composer_references(content)[0].label, "🔒 DEMO_KEY");
+        let row = &composer_references(content)[0];
+        assert_eq!(row.label, "DEMO_KEY");
+        assert_eq!(row.kind.as_str(), "secret");
+        assert_eq!(
+            crate::composer::references::remove_reference(content, row.start, row.end).text,
+            "use now"
+        );
+        let (body, rows) = split_attachments(content);
+        assert_eq!(body, "use now");
+        assert_eq!(rows[0]["name"], "DEMO_KEY");
+        assert_eq!(rows[0]["path"], file);
+        assert!(!rows[0].to_string().contains(&marker));
         assert_eq!(
             crate::transcript::markdown_links::markdown_reference(file, "🔒 DEMO_KEY").unwrap()
                 ["label"],
