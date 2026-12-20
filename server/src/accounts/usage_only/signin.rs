@@ -143,6 +143,11 @@ pub(crate) fn start(
             UsageProvider::Gemini => Err(Failure::Unavailable(super::retire::RETIRED.to_string())),
         }
         .and_then(|signed_in| {
+            // A replacement or cancellation and the final save must have one order.
+            let active = started.map(|_| job.0.lock().unwrap_or_else(|e| e.into_inner()));
+            if active.as_ref().is_some_and(|job| job.cancelled) {
+                return Err(Failure::Unavailable("Sign-in cancelled.".into()));
+            }
             let mut generation = started.map(|_| super::antigravity::login_generation());
             if generation.as_deref().copied() != started {
                 return Err(Failure::Unavailable(

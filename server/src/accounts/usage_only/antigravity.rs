@@ -328,6 +328,8 @@ pub(crate) fn switch_account(
     crate::agent_hooks::probing::resolve_probe_command("agy", &home)
         .ok_or_else(|| DomainStateError::bad_request(NOT_INSTALLED))?;
     let (landed_paths, landed_id) = (paths.clone(), id.to_string());
+    // The login is computer-wide. Even a re-added row may have read the old
+    // login before agy finished switching, so invalidate it on completion too.
     let landed = move || {
         let mut generation = login_generation();
         *generation = generation.wrapping_add(1);
@@ -1568,6 +1570,16 @@ printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5
     let stale = login_generation().wrapping_sub(1);
     finish_refresh(&paths, &old, stale, Ok(json!({"ghostexFileLogin":true})));
     assert!(super::reading(&old.id).is_none());
+    super::keep_reading(
+        &old.id,
+        super::fresh_reading(map(
+            &json!({"quota":{"gemini-5h":{"remaining_fraction":0.75}}}),
+        )),
+    );
+    assert!(!super::reading(&old.id).unwrap().usage.is_empty());
+    super::publish(&paths, &old, Err(Failure::Unavailable(NO_USAGE.into())));
+    assert!(super::reading(&old.id).unwrap().usage.is_empty());
+    super::forget_reading(&old.id);
     assert!(matches!(
         apply_status(&paths, &old, json!({"ghostexFileLogin":true})),
         Err(Failure::Unavailable(_))

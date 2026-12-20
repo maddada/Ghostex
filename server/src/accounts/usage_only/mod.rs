@@ -281,7 +281,11 @@ fn publish(
     account: &store::UsageAccount,
     result: Result<(Reading, Option<store::Credential>), http::Failure>,
 ) {
-    let previous = reading(&account.id);
+    // The CLI login can change outside Ghostex. On a failed read there is
+    // no evidence that an old Antigravity quota still belongs to this login.
+    let previous = (account.provider != UsageProvider::Antigravity)
+        .then(|| reading(&account.id))
+        .flatten();
     let cached = match result {
         Ok((reading, renewed)) => {
             if let Some(credential) = renewed {
@@ -589,9 +593,15 @@ pub(crate) fn handle(
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let mut generation = id
+                .starts_with("antigravity-")
+                .then(antigravity::login_generation);
             let saved = store::update(paths, id, |account| account.user_disabled = !enabled)
                 .map_err(io_error)?;
             if saved {
+                if let Some(current) = generation.as_mut() {
+                    **current = current.wrapping_add(1);
+                }
                 forget_reading(id);
             }
             Ok(saved)
