@@ -12,7 +12,7 @@ use crate::app::gx_store::gx_rpc;
 mod projects_lifted {
     use std::collections::HashMap;
 
-    use crate::app::helpers::gpui_remote_sidebar_project_id_allowed;
+    use crate::app::helpers::{gpui_remote_sidebar_project_id_allowed, gpui_sidebar_agent_icon};
     include!(concat!(env!("OUT_DIR"), "/projects_lifted.rs"));
 }
 
