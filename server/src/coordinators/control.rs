@@ -302,22 +302,14 @@ pub(crate) fn handle(
     if let Some(m) = shared.as_object_mut() {
         m.remove("updatedAt");
     }
+    let lineup = super::settings::lineup_view(&agents, true);
     let run = |db: &Connection| {
         let current = read(db, &k)?;
         let mut profiles = read_metadata(db, PROFILES)?;
         let row = read_metadata(db, &storage(&k))?;
         let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
-        let rev = digest(
-            &json!([
-                current,
-                row["nonce"],
-                machines,
-                shared,
-                defaults,
-                super::settings::lineup_view(&agents)
-            ])
-            .to_string(),
-        );
+        let rev =
+            digest(&json!([current, row["nonce"], machines, shared, defaults, lineup]).to_string());
         let check = || {
             if text(params, "revision") != rev {
                 Err(bad("The coordinator, rules or computers changed. Reload and review the latest settings."))
@@ -514,7 +506,7 @@ pub(crate) fn handle(
             "computers": machines,
             "shared": shared,
             "pending": pending,
-            "agents": super::settings::lineup_view(&agents),
+            "agents": lineup,
             "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
         });
         if own {

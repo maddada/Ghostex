@@ -17,7 +17,8 @@ use crate::{
 
 pub(crate) const TRAY_STATUS_ENDPOINT: &str = "/api/trayStatus";
 
-/// Projects and sessions per project the menu lists; the counts include every session.
+/// Projects and sessions per project the menu lists; the counts include every session, and what is
+/// left out is counted too (`moreProjects`, `moreSessions`), so the menu can say so.
 const MAX_PROJECTS: usize = 12;
 const MAX_SESSIONS_PER_PROJECT: usize = 15;
 /// How often the app is asked whether an update exists (the tray reads its status every few seconds).
@@ -60,6 +61,15 @@ impl TrayState {
             TrayState::NeedsYou => "needsYou",
             TrayState::Working => "working",
             TrayState::Done => "done",
+        }
+    }
+
+    /// Waiting for you first, then working, then done.
+    fn rank(self) -> u8 {
+        match self {
+            TrayState::NeedsYou => 0,
+            TrayState::Working => 1,
+            TrayState::Done => 2,
         }
     }
 }
@@ -112,10 +122,13 @@ pub(super) struct Grouped {
     pub(super) working: u32,
     pub(super) needs_you: u32,
     pub(super) projects: Vec<Value>,
+    /// Projects with open sessions that `projects` leaves out.
+    pub(super) more_projects: usize,
 }
 
 /// Counts and groups tray rows into menu projects: projects in first-seen order, and within each
-/// the sessions waiting first, then working, then done. Masks titles and project names when
+/// the sessions waiting first, then working, then done. With more than `MAX_PROJECTS`, projects that
+/// wait for you are kept first, then ones with a working agent. Masks titles and project names when
 /// `broadcast` is true (`tray/broadcast.rs`).
 pub(super) fn group_rows<'a>(
     rows: impl IntoIterator<Item = TrayRow<'a>>,
@@ -173,27 +186,51 @@ pub(super) fn group_rows<'a>(
             }
         }
     }
+    let more_projects = projects.len().saturating_sub(MAX_PROJECTS);
+    if more_projects > 0 {
+        let mut ranked: Vec<(u8, usize)> = projects
+            .iter()
+            .enumerate()
+            .map(|(index, (_, _, sessions))| {
+                let best = sessions.iter().map(|(row_state, _)| row_state.rank()).min();
+                (best.unwrap_or(u8::MAX), index)
+            })
+            .collect();
+        ranked.sort_unstable();
+        let kept: std::collections::HashSet<usize> = ranked
+            .into_iter()
+            .take(MAX_PROJECTS)
+            .map(|(_, index)| index)
+            .collect();
+        let mut index = 0;
+        projects.retain(|_| {
+            index += 1;
+            kept.contains(&(index - 1))
+        });
+    }
     let projects = projects
         .into_iter()
-        .take(MAX_PROJECTS)
         .map(|(id, name, mut sessions)| {
-            sessions.sort_by_key(|(row_state, _)| match row_state {
-                TrayState::NeedsYou => 0,
-                TrayState::Working => 1,
-                TrayState::Done => 2,
-            });
+            sessions.sort_by_key(|(row_state, _)| row_state.rank());
+            let more_sessions = sessions.len().saturating_sub(MAX_SESSIONS_PER_PROJECT);
             let sessions: Vec<Value> = sessions
                 .into_iter()
                 .take(MAX_SESSIONS_PER_PROJECT)
                 .map(|(_, session)| session)
                 .collect();
-            json!({ "id": id, "name": name, "sessions": sessions })
+            json!({
+                "id": id,
+                "name": name,
+                "sessions": sessions,
+                "moreSessions": more_sessions,
+            })
         })
         .collect();
     Grouped {
         working,
         needs_you,
         projects,
+        more_projects,
     }
 }
 
@@ -258,6 +295,7 @@ fn connected_computers(broadcast: bool) -> (Vec<Value>, u32, u32) {
                     "working": grouped.working,
                     "needsYou": grouped.needs_you,
                     "projects": grouped.projects,
+                    "moreProjects": grouped.more_projects,
                 })
             }
             super::computers::Read::Unavailable(reason) => json!({
@@ -339,7 +377,9 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
         "working": here.working + working_elsewhere,
         "needsYou": here.needs_you + needs_you_elsewhere,
         "projects": here.projects,
+        "moreProjects": here.more_projects,
         "computers": computers,
+        "moreComputers": super::computers::left_out(),
         "startServerAtLogin": start_at_login,
         // The tray's Broadcast mode row and icon (tray/broadcast.rs).
         "broadcastMode": broadcast_mode,

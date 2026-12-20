@@ -82,6 +82,20 @@ pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
     crate::extras::agents::transcript_agent([state.session.agent.as_deref(), None]) == Some("codex")
 }
 
+/// CDXC:SessionChat 2026-12-20 WHY: Native Antigravity records a mid-turn prompt as USER_INPUT
+/// in the running turn. On cancellation there may never be a reply to retire its echo (#1908).
+/// Keep the words until the transcript catches up, but they neither start a new turn nor sit
+/// in a terminal queue that Play can release with Escape.
+pub(super) fn native_antigravity_follow_up(state: &ChatState, send: &PendingSend) -> bool {
+    send.sent_while_working
+        && state.session.non_cli_mode
+        && send.queued_prompt_id.is_none()
+        && send.startup_delivery.is_none()
+        && !send.awaiting_attachments
+        && crate::extras::agents::transcript_agent([state.session.agent.as_deref(), None])
+            == Some("antigravity")
+}
+
 /// A `!` shell line's echo. Claude and Codex record the command as a shell row (folded into the
 /// tool card by `fold_shell_commands`), so their echo is drawn as that card, still running: Claude
 /// writes the row only once the command has finished, and an interactive `! aws login` would
@@ -239,8 +253,10 @@ pub fn begin_interrupt(state: &mut ChatState, context: &ChatContext) -> bool {
     state.session.interrupted = true;
     // Agent work Quiet: the stop outlives the flag, which clears once working settles.
     state.transcript_view.quiet_card = crate::session::working::stopped_at(state);
-    // `setPending([])`: a new array even when there was nothing to drop.
-    state.pending.sends.clear();
+    // Native Antigravity has already taken the follow-up even if its transcript is late.
+    let mut sends = std::mem::take(&mut state.pending.sends);
+    sends.retain(|send| native_antigravity_follow_up(state, send));
+    state.pending.sends = sends;
     state.messages.new_composition_identity();
     let sent_at_ms = context.now_millis();
     let id = next_pending_send_id(state, sent_at_ms);
