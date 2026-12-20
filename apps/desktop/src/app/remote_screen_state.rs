@@ -29,12 +29,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::MachineId;
-use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
+use ghostex_gx_protocol::remote_screen::{RemoteScreenPendingApproval, RemoteScreenStatus};
 use gpui::AnyElement;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
+    gpui_gxserver_rpc_result_waiting_out_restart, gpui_gxserver_rpc_result_with_code,
     gpui_remote_gxserver_post_typed_operation, gxserver_post_typed_operation,
     parse_gpui_gxserver_rpc_result, titlebar_active_text_color, titlebar_inactive_text_color,
     titlebar_popup_menu_hover_color,
@@ -51,6 +52,8 @@ const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
+    /// An answer and its status read both lost contact. Recheck on the next local status.
+    static RECHECK_ASKS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// The connected computers whose Turn on is on its way.
     static TURNING_ON: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
@@ -61,6 +64,16 @@ fn machine_key(machine: &MachineId) -> String {
 
 fn status_of(key: &str) -> Option<RemoteScreenStatus> {
     STATUS.with(|status| status.borrow().get(key).cloned())
+}
+
+fn answerable_asks(
+    status: &RemoteScreenStatus,
+) -> impl Iterator<Item = &RemoteScreenPendingApproval> {
+    let now = chrono::Utc::now().timestamp_millis() as u64;
+    status
+        .pending_approvals
+        .iter()
+        .filter(move |pending| status.enabled && pending.expires_at_ms > now)
 }
 
 fn post(
@@ -346,6 +359,7 @@ impl GhostexGpuiApp {
         status: &RemoteScreenStatus,
         cx: &mut gpui::Context<Self>,
     ) {
+        let retry = RECHECK_ASKS.take();
         let old = status_of("");
         // The notice says whether the sound is asked for too, so it follows the Sound switch.
         let same_words = old
@@ -360,50 +374,85 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         for approval_id in &shown {
-            if !status
-                .pending_approvals
-                .iter()
-                .any(|pending| &pending.approval_id == approval_id)
-            {
+            if !answerable_asks(status).any(|pending| &pending.approval_id == approval_id) {
                 self.remove_gpui_app_toast(&format!("{ASK_ID_PREFIX}{approval_id}"), cx);
             }
         }
-        for pending in &status.pending_approvals {
-            if same_words && shown.contains(&pending.approval_id) {
+        for pending in answerable_asks(status) {
+            if same_words
+                && shown.contains(&pending.approval_id)
+                && !retry.contains(&pending.approval_id)
+            {
                 continue;
             }
-            let device = if pending.device_name.trim().is_empty() {
-                "A device".to_string()
-            } else {
-                pending.device_name.clone()
-            };
-            self.upsert_gpui_app_toast(
-                GpuiAppToast {
-                    id: format!("{ASK_ID_PREFIX}{}", pending.approval_id),
-                    level: GpuiAppToastLevel::Warning,
-                    title: "Allow screen control?".to_string(),
-                    description: Some(if status.sound_enabled {
-                        format!(
-                            "{device} wants to view and control this computer's screen and hear its sound. You can stop sharing at any time."
-                        )
-                    } else {
-                        format!(
-                            "{device} wants to view and control this computer's screen. You can stop sharing at any time."
-                        )
-                    }),
-                    copy_text: None,
-                    action: Some(GpuiAppToastAction::RemoteScreenApproval {
-                        approval_id: pending.approval_id.clone(),
-                        decision: RemoteScreenDecision::Decline,
-                    }),
-                    loading: false,
-                    persistent: true,
-                    duration_ms: 0,
-                    epoch: 0,
-                },
-                cx,
-            );
+            self.show_remote_screen_ask(pending, status.sound_enabled, cx);
         }
+    }
+
+    fn show_remote_screen_ask(
+        &mut self,
+        pending: &RemoteScreenPendingApproval,
+        sound_enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let device = if pending.device_name.trim().is_empty() {
+            "A device".to_string()
+        } else {
+            pending.device_name.clone()
+        };
+        let description = if sound_enabled {
+            format!(
+                "{device} wants to view and control this computer's screen and hear its sound. You can stop sharing at any time."
+            )
+        } else {
+            format!(
+                "{device} wants to view and control this computer's screen. You can stop sharing at any time."
+            )
+        };
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: format!("{ASK_ID_PREFIX}{}", pending.approval_id),
+                level: GpuiAppToastLevel::Warning,
+                title: "Allow screen control?".to_string(),
+                description: Some(description),
+                copy_text: None,
+                action: Some(GpuiAppToastAction::RemoteScreenApproval {
+                    approval_id: pending.approval_id.clone(),
+                    decision: RemoteScreenDecision::Decline,
+                }),
+                loading: false,
+                persistent: true,
+                duration_ms: 0,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    // The same phone joins its pending request on reconnect. Only a fresh read can
+    // confirm that the click didn't settle it; a newer event can still cancel it.
+    fn retry_remote_screen_ask(
+        &mut self,
+        approval_id: String,
+        refreshed: Option<RemoteScreenStatus>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !status_of("").is_some_and(|current| {
+            answerable_asks(&current).any(|pending| pending.approval_id == approval_id)
+        }) {
+            return false;
+        }
+        let Some(refreshed) = refreshed else {
+            RECHECK_ASKS.with(|ids| ids.borrow_mut().insert(approval_id));
+            return false;
+        };
+        let Some(pending) =
+            answerable_asks(&refreshed).find(|pending| pending.approval_id == approval_id)
+        else {
+            return false;
+        };
+        self.show_remote_screen_ask(pending, refreshed.sound_enabled, cx);
+        true
     }
 
     /// Decline, Allow once or Always allow on the ask-once notice.
@@ -414,16 +463,42 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let params = json!({ "approvalId": approval_id, "decision": decision.wire() });
-        let answer = cx
-            .background_executor()
-            .spawn(async move { post(None, "/api/remoteScreenApprove", &params) });
+        let answer = cx.background_executor().spawn(async move {
+            let error = gpui_gxserver_rpc_result_with_code(
+                "/api/remoteScreenApprove",
+                &params,
+                RPC_TIMEOUT,
+            )
+            .err()?;
+            let refreshed = match error.code.as_deref() {
+                Some("notFound" | "remoteScreenOff") => None,
+                _ => gpui_gxserver_rpc_result_waiting_out_restart(
+                    "/api/remoteScreenStatus",
+                    &json!({}),
+                    RPC_TIMEOUT,
+                )
+                .ok()
+                .and_then(|value| serde_json::from_value(value).ok()),
+            };
+            Some((error, refreshed))
+        });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
+            if let Some((error, refreshed)) = answer.await {
                 let _ = this.update(cx, |this, cx| {
+                    let message = match error.code.as_deref() {
+                        Some("notFound" | "remoteScreenOff") => &error.message,
+                        _ => {
+                            if this.retry_remote_screen_ask(approval_id, refreshed, cx) {
+                                "Ghostex couldn't verify your answer. Choose again on this computer."
+                            } else {
+                                "Ghostex couldn't verify your answer. Try Open screen again on the other device."
+                            }
+                        }
+                    };
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Answer did not go through",
-                        &error,
+                        message,
                         cx,
                     );
                 });

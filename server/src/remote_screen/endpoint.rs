@@ -12,7 +12,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::{
-    approvals::{self, ApprovalDecision},
+    approvals::{self, ApprovalDecision, ApprovalResolution},
     diagnose, gate, helper, lock, permissions,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
@@ -235,6 +235,13 @@ pub(crate) async fn handle_remote_screen_http(
             rpc_error(code, message, Some(request_id.clone())),
         )
     };
+    let screen_off = || {
+        fail(
+            StatusCode::FORBIDDEN,
+            "remoteScreenOff",
+            "Remote screen is off on this computer.".to_string(),
+        )
+    };
     let is_agent_route = matches!(
         endpoint_path.as_str(),
         REMOTE_SCREEN_DISPLAYS_ENDPOINT
@@ -257,7 +264,6 @@ pub(crate) async fn handle_remote_screen_http(
             "Only your own apps and paired phones can open this computer's screen.".to_string(),
         );
     }
-    let enabled = gate::remote_screen_enabled(&state.paths);
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return fail(StatusCode::BAD_REQUEST, "badRequest", error.message),
@@ -265,7 +271,7 @@ pub(crate) async fn handle_remote_screen_http(
     let result = match endpoint_path.as_str() {
         REMOTE_SCREEN_STATUS_ENDPOINT => {
             let _ = tokio::task::spawn_blocking(permissions::current).await;
-            status_json(state, enabled)
+            status_json(state, gate::remote_screen_enabled(&state.paths))
         }
         REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT => {
             if !may_manage_screen(caller) {
@@ -294,7 +300,7 @@ pub(crate) async fn handle_remote_screen_http(
                 .ok()
                 .flatten();
             broadcast_screen(state, now.is_some_and(|p| !p.all_on()));
-            status_json(state, enabled)
+            status_json(state, gate::remote_screen_enabled(&state.paths))
         }
         REMOTE_SCREEN_STOP_ENDPOINT => {
             let stopped = helper::stop();
@@ -345,7 +351,11 @@ pub(crate) async fn handle_remote_screen_http(
                 );
             };
             match approvals::resolve_approval(&state.paths, approval_id, decision) {
-                Ok(Some(info)) => {
+                Ok(ApprovalResolution::SharingOff) => {
+                    broadcast_state_changed(state);
+                    return screen_off();
+                }
+                Ok(ApprovalResolution::Answered(info)) => {
                     broadcast_state_changed(state);
                     json!({
                         "resolved": true,
@@ -354,7 +364,7 @@ pub(crate) async fn handle_remote_screen_http(
                         "deviceName": info.device_name,
                     })
                 }
-                Ok(None) => {
+                Ok(ApprovalResolution::NotFound) => {
                     return fail(
                         StatusCode::NOT_FOUND,
                         "notFound",
@@ -412,12 +422,8 @@ pub(crate) async fn handle_remote_screen_http(
             json!({ "cleared": cleared })
         }
         REMOTE_SCREEN_DISPLAYS_ENDPOINT => {
-            if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+            if !gate::remote_screen_enabled(&state.paths) {
+                return screen_off();
             }
             if matches!(caller, Principal::Session { .. })
                 && !gate::remote_screen_agent_access_enabled(&state.paths)
@@ -589,12 +595,8 @@ pub(crate) async fn handle_remote_screen_http(
             }
         }
         REMOTE_SCREEN_START_ENDPOINT => {
-            if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+            if !gate::remote_screen_enabled(&state.paths) {
+                return screen_off();
             }
 
             let viewer_name_param = params
@@ -616,8 +618,11 @@ pub(crate) async fn handle_remote_screen_http(
                             .get("waitForApproval")
                             .and_then(Value::as_bool)
                             .unwrap_or(true);
-                        let (pending, rx, created) =
-                            approvals::request_approval(device_id, &display_name);
+                        let Some((pending, rx, created)) =
+                            approvals::request_approval(&state.paths, device_id, &display_name)
+                        else {
+                            return screen_off();
+                        };
                         if created {
                             state.event_hub.broadcast(json!({
                                 "type": "remoteScreenApprovalRequested",
@@ -647,7 +652,12 @@ pub(crate) async fn handle_remote_screen_http(
                                 ),
                             );
                         }
-                        match tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await {
+                        let answer = tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await;
+                        // Sharing may have stopped during the wait, even after an Allow.
+                        if !gate::remote_screen_enabled(&state.paths) {
+                            return screen_off();
+                        }
+                        match answer {
                             Ok(Ok(ApprovalDecision::Always | ApprovalDecision::Once)) => {}
                             Ok(Ok(ApprovalDecision::Decline)) => {
                                 return fail(

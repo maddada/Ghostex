@@ -40,10 +40,10 @@ pub(super) fn listening(ticket: &str) -> bool {
 /// and tell the clients either way (the frame carries the switches they draw).
 pub(crate) fn note_settings_changed(state: &AppState) {
     let paths = &state.paths;
-    let (enabled, moved, turned_on) = {
+    let (enabled, moved, turned_on, cancelled) = {
         // Read under the lock, so a slower caller cannot put older switches back.
         let mut last = LAST_SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
-        let enabled = super::gate::remote_screen_enabled(paths);
+        let (enabled, cancelled) = super::approvals::sync_sharing(paths);
         let switches = [
             enabled,
             super::gate::remote_screen_ask_once(paths),
@@ -55,7 +55,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
         let moved = last.is_some_and(|last| last != read);
         let turned_on = enabled && last.is_some_and(|(last, _)| !last[0]);
         *last = Some(read);
-        (enabled, moved, turned_on)
+        (enabled, moved, turned_on, cancelled)
     };
     if turned_on {
         // A Mac that has not allowed GhostexScreen yet asks now, not when a viewer connects
@@ -71,7 +71,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
     if !enabled && super::helper::stop() {
         LAST_RUNNING.store(false, Ordering::Relaxed);
     }
-    if moved {
+    if moved || cancelled {
         super::endpoint::broadcast_state_changed(state);
     }
 }

@@ -14,7 +14,9 @@ mod proxy;
 mod switch;
 mod watch;
 
-pub(crate) use endpoint::{handle_remote_screen_http, REMOTE_SCREEN_ENDPOINTS};
+pub(crate) use endpoint::{
+    handle_remote_screen_http, REMOTE_SCREEN_APPROVE_ENDPOINT, REMOTE_SCREEN_ENDPOINTS,
+};
 pub(crate) use gate::remote_screen_enabled;
 pub(crate) use proxy::handle_remote_screen_proxy;
 pub(crate) use switch::{dispatch as remote_screen_switch, REMOTE_SCREEN_SWITCH_ENDPOINT};
