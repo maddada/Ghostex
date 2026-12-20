@@ -407,22 +407,39 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
         }
     }
 
-    // 3. Reconcile `work_snoozed` once RPC finished and server confirms snooze/unsnooze.
-    let confirmed_snoozes: Vec<String> = state
-        .extras
-        .panels
-        .work_snoozed
-        .iter()
-        .filter(|(_, entry)| !entry.in_flight)
-        .filter(|(key, entry)| {
-            let (_, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
-            match entry.until_ms {
-                Some(_) => server_until.is_some(),
-                None => server_until.is_none(),
+    // 3. Reconcile `work_snoozed` once RPC finished and server confirms this specific operation
+    // (never letting an old wire `snoozedUntil` confirm a newer snooze after an intervening
+    // unsnooze).
+    let mut clear_replaced: Vec<String> = Vec::new();
+    let mut confirmed_snoozes: Vec<String> = Vec::new();
+    for (key, entry) in &state.extras.panels.work_snoozed {
+        if entry.in_flight {
+            continue;
+        }
+        let (_, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
+        match entry.until_ms {
+            Some(_) => {
+                if server_until.is_none() && entry.replaced_server_until.is_some() {
+                    clear_replaced.push(key.clone());
+                } else if server_until.is_some() && server_until != entry.replaced_server_until {
+                    confirmed_snoozes.push(key.clone());
+                }
             }
-        })
-        .map(|(key, _)| key.clone())
-        .collect();
+            None => {
+                if server_until.is_none()
+                    || (entry.replaced_server_until.is_some()
+                        && server_until != entry.replaced_server_until)
+                {
+                    confirmed_snoozes.push(key.clone());
+                }
+            }
+        }
+    }
+    for key in clear_replaced {
+        if let Some(entry) = state.extras.panels.work_snoozed.get_mut(&key) {
+            entry.replaced_server_until = None;
+        }
+    }
     if !confirmed_snoozes.is_empty() {
         for key in confirmed_snoozes {
             state.extras.panels.work_snoozed.remove(&key);
@@ -443,7 +460,7 @@ fn is_board_answer_confirmed_by_server(state: &ChatState, key: &str) -> bool {
             .is_some_and(|items| {
                 items.iter().any(|item| {
                     text(item, "tag") == tag
-                        && item["open"] == true
+                        && item["open"] != false
                         && state
                             .extras
                             .panels

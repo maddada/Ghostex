@@ -1182,3 +1182,330 @@ fn remote_computer_slow_link_stale_frames_and_reconnect_zero_flicker() {
     assert_eq!(host.board_needs_count(), 0);
     assert!(host.status_row_keys().is_empty());
 }
+
+/// 11. Regression tests for out-of-order edge cases:
+/// - `needsYou.items` without an explicit `open` field never bounce back before confirming frame
+/// - Reopened `work-done:` item sends a fresh `sendRequestId` on its second completion
+/// - Overlapping Snooze/Unsnooze and old D1 deadline never corrupt or prematurely drop D2
+/// - Superseded ping `pingsRead` failure never wipes out a newer `pingsRead` mark
+/// - Threadless `needs` item finishes cleanly in `work_panel` without stale `"1 for you"` chip,
+///   and optimistically unsnoozed `ask_row` leaves `"later"` cleanly.
+#[test]
+fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
+    let mut host = TestHost::new("local");
+
+    // 1) `needsYou.items` omits `open` on the wire (membership == open).
+    let needs_you_wire = json!({
+        "items": [{
+            "tag": "NY1",
+            "title": "Confirm DNS",
+            "askedAt": "2026-12-20T10:00:00Z",
+            "options": [{ "label": "Done", "recommended": true }],
+        }],
+        "statuses": [],
+    });
+    let threadless_work = work_payload(vec![
+        work_item_with_ask(11, "Threadless ask", "Q11", "2026-12-20T10:00:00Z", true),
+        json!({
+            "key": "work:12",
+            "ref": "W12",
+            "kind": "item",
+            "title": "Reopenable done task",
+            "status": "needs",
+            "at": "2026-12-20T10:00:00Z",
+            "now": "Check it",
+            "today": true,
+            "asks": [],
+            "threads": [],
+            "waits": [],
+            "steps": [],
+            "owner": { "kind": "coordinator", "label": "Coordinator" },
+            "history": [],
+        }),
+    ]);
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1,
+            "needsYou": needs_you_wire,
+            "sessionWork": threadless_work,
+        }),
+    );
+    host.clear_rpcs();
+    assert!(host.dock_row_keys().contains(&"needs-you:NY1".to_string()));
+
+    // Answer NY1, settle RPC Ok before confirming frame arrives -> stale frame still carrying NY1
+    // must NOT make NY1 reappear!
+    host.action(json!({
+        "type": "coordinatorBoardAnswer",
+        "key": "needs-you:NY1",
+        "item": "NY1",
+        "label": "Done",
+        "text": "NY1: Done",
+    }));
+    let ny_rec = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_ok(ny_rec, json!({ "ok": true }));
+    let ny_msg = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_ok(ny_msg, json!({ "ok": true }));
+    host.send_state_frame(json!({
+        "inboxVersion": 2,
+        "needsYou": needs_you_wire,
+        "sessionWork": threadless_work,
+    }));
+    assert!(
+        !host.dock_row_keys().contains(&"needs-you:NY1".to_string()),
+        "needs-you item without `open` field must stay hidden until server drops it"
+    );
+
+    // 2) Threadless `needs` item W11: answering Q11 moves it to `done` (not `moving`) and clears
+    // its "1 for you" chip immediately.
+    host.action(json!({
+        "type": "coordinatorBoardAnswer",
+        "key": "work-ask:W11:Q11",
+        "item": "W11",
+        "ask": "Q11",
+        "label": "Yes",
+        "text": "W11 Q11: Yes",
+    }));
+    host.action(json!({
+        "type": "toggleCoordinatorBoardGroup",
+        "group": "done",
+    }));
+    let board_val = host.board();
+    let groups = board_val["groups"].as_array().unwrap();
+    let moving_rows = groups
+        .iter()
+        .find(|g| g["id"] == "moving")
+        .and_then(|g| g["rows"].as_array());
+    let done_rows = groups
+        .iter()
+        .find(|g| g["id"] == "done")
+        .unwrap()["rows"]
+        .as_array()
+        .unwrap();
+    assert!(
+        moving_rows.is_none_or(|rows| !rows.iter().any(|r| r["key"] == "work:11")),
+        "threadless needs item should finish, not move to In progress"
+    );
+    let w11_done = done_rows
+        .iter()
+        .find(|r| r["key"] == "work:11")
+        .expect("W11 should appear under done");
+    assert!(
+        !w11_done["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|c| c["kind"] == "question"),
+        "answered item must not keep stale '1 for you' chip"
+    );
+    host.clear_rpcs();
+
+    // 3) Reopened `work-done:W12` receives a distinct `sendRequestId` on its second completion.
+    host.action(json!({
+        "type": "coordinatorBoardAnswer",
+        "key": "work-done:W12",
+        "item": "W12",
+        "label": "Done",
+        "text": "W12: Done",
+    }));
+    let rec1 = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_ok(rec1, json!({ "ok": true }));
+    let (msg1_id, _, msg1_params) = host.pending_rpcs.remove(0);
+    let send_id_1 = msg1_params["sendRequestId"].as_str().unwrap().to_string();
+    host.settle_rpc_ok(msg1_id, json!({ "ok": true }));
+    // Server confirms finished, then reopens W12 at a later timestamp.
+    host.send_state_frame(json!({
+        "inboxVersion": 3,
+        "sessionWork": work_payload(vec![json!({
+            "key": "work:12",
+            "ref": "W12",
+            "kind": "item",
+            "title": "Reopenable done task",
+            "status": "finished",
+            "at": "2026-12-20T10:01:00Z",
+            "today": true,
+            "asks": [],
+            "threads": [],
+            "waits": [],
+            "steps": [],
+            "owner": { "kind": "coordinator", "label": "Coordinator" },
+            "history": [],
+        })]),
+    }));
+    host.send_state_frame(json!({
+        "inboxVersion": 4,
+        "sessionWork": work_payload(vec![json!({
+            "key": "work:12",
+            "ref": "W12",
+            "kind": "item",
+            "title": "Reopenable done task",
+            "status": "needs",
+            "at": "2026-12-20T10:02:00Z",
+            "now": "Check again",
+            "today": true,
+            "asks": [],
+            "threads": [],
+            "waits": [],
+            "steps": [],
+            "owner": { "kind": "coordinator", "label": "Coordinator" },
+            "history": [],
+        })]),
+    }));
+    host.action(json!({
+        "type": "coordinatorBoardAnswer",
+        "key": "work-done:W12",
+        "item": "W12",
+        "label": "Done",
+        "text": "W12: Done",
+    }));
+    let rec2 = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_ok(rec2, json!({ "ok": true }));
+    let (_, _, msg2_params) = host.pending_rpcs.remove(0);
+    let send_id_2 = msg2_params["sendRequestId"].as_str().unwrap().to_string();
+    assert_ne!(
+        send_id_1, send_id_2,
+        "second Done after reopen must use a distinct sendRequestId"
+    );
+
+    // 4) Wire has snooze D1 -> optimistic Unsnooze moves ask_row to `needs` with no Snoozed text
+    // -> Snooze D2 before Unsnooze frame arrives -> stale D1 + intervening Unsnooze frame must
+    // NOT expose the row!
+    let snoozed_d1_work = work_payload(vec![json!({
+        "key": "work:13",
+        "ref": "W13",
+        "kind": "item",
+        "title": "Snooze race",
+        "status": "needs",
+        "at": "2026-12-20T10:00:00Z",
+        "today": true,
+        "asks": [{
+            "tag": "Q13",
+            "text": "Pick branch",
+            "open": true,
+            "askedAt": "2026-12-20T10:00:00Z",
+            "snoozedUntil": "2026-12-20T12:00:00Z",
+            "snoozedUntilLabel": "12:00",
+            "answers": [{ "label": "Main", "recommended": true }],
+        }],
+        "threads": [],
+        "waits": [],
+        "steps": [],
+        "owner": { "kind": "coordinator", "label": "Coordinator" },
+        "history": [],
+    })]);
+    host.send_state_frame(json!({
+        "inboxVersion": 5,
+        "sessionWork": snoozed_d1_work,
+    }));
+    host.clear_rpcs();
+    assert!(!host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()));
+
+    host.action(json!({
+        "type": "unsnoozeWorkAsk",
+        "key": "work-ask:W13:Q13",
+        "item": "W13",
+        "ask": "Q13",
+    }));
+    let unsnooze_req = host.pending_rpcs.remove(0).0;
+    // Check ask_row group and openLine while Unsnooze is optimistic.
+    let needs_rows = host.board()["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == "needs")
+        .unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let ask_row = needs_rows
+        .iter()
+        .find(|r| r["key"] == "work-ask:W13:Q13")
+        .expect("unsnoozed ask must be in needs group");
+    assert_eq!(ask_row["openLine"].as_str().unwrap_or_default(), "");
+    assert!(
+        !ask_row["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Snoozed"),
+        "unsnoozed ask must not retain stale Snoozed text, got {:?}",
+        ask_row["detail"]
+    );
+    host.settle_rpc_ok(unsnooze_req, json!({ "ok": true }));
+
+    // Re-snooze (D2) before Unsnooze's server frame lands, and let D2's RPC settle Ok.
+    host.action(json!({
+        "type": "snoozeWorkAsk",
+        "key": "work-ask:W13:Q13",
+        "item": "W13",
+        "ask": "Q13",
+        "hours": 6,
+    }));
+    let snooze2_req = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_ok(snooze2_req, json!({ "ok": true }));
+
+    // Server sends stale D1 frame, then intervening unsnoozed frame -> row MUST stay snoozed!
+    host.send_state_frame(json!({
+        "inboxVersion": 6,
+        "sessionWork": snoozed_d1_work,
+    }));
+    assert!(!host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()));
+    host.send_state_frame(json!({
+        "inboxVersion": 7,
+        "sessionWork": work_payload(vec![work_item_with_ask(
+            13,
+            "Snooze race",
+            "Q13",
+            "2026-12-20T10:00:00Z",
+            true,
+        )]),
+    }));
+    assert!(
+        !host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()),
+        "intervening Unsnooze frame must not expose row after newer Snooze D2"
+    );
+
+    // 5) Superseded ping Read (A) -> Undo (B) -> Read (C): A failing later must NOT unmark C.
+    host.send_state_frame(json!({
+        "inboxVersion": 8,
+        "sessionWork": work_payload(vec![work_item_with_ask(
+            14,
+            "Ping owner race",
+            "Q14",
+            "2026-12-20T10:00:00Z",
+            true,
+        )]),
+    }));
+    host.clear_rpcs();
+    assert_eq!(host.ping_count(), 1);
+    host.action(json!({
+        "type": "markAllInboxRead",
+        "undo": true,
+        "pageIds": [],
+        "todoTags": [],
+        "statusIds": [],
+        "pingKeys": ["work-ask:W14:Q14"],
+    }));
+    let read_a = host.pending_rpcs.remove(0).0;
+    assert_eq!(host.ping_count(), 0);
+    host.action(json!({ "type": "undoMarkAllInboxRead" }));
+    let undo_b = host.pending_rpcs.remove(0).0;
+    assert_eq!(host.ping_count(), 1);
+    host.action(json!({
+        "type": "inboxPings",
+        "op": "read",
+        "keys": ["work-ask:W14:Q14"],
+    }));
+    let read_c = host.pending_rpcs.remove(0).0;
+    assert_eq!(host.ping_count(), 0);
+    // B and C succeed while A fails late -> key stays read (ping_count stays 0)!
+    host.settle_rpc_ok(undo_b, json!({ "ok": true }));
+    host.settle_rpc_ok(read_c, json!({ "ok": true }));
+    host.settle_rpc_err(read_a, Some("error"), "Late timeout on A");
+    assert_eq!(
+        host.ping_count(),
+        0,
+        "superseded earlier pingsRead failure must not roll back newer pingsRead mark"
+    );
+}

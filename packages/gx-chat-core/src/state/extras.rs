@@ -172,6 +172,12 @@ pub struct PanelsState {
     /// Cards whose answer gxserver recorded but whose message did not go: another try sends the
     /// message without recording it again.
     pub board_answer_unsent: std::collections::BTreeSet<String>,
+    /// Per-card `sendRequestId` captured when a completion / answer begins, reused across retries
+    /// of that same attempt and cleared once delivered (or rejected before recording) so a later
+    /// completion after reopening gets a fresh delivery id.
+    pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
+    /// Monotonic counter for disambiguating successive `work-done:` deliveries on the same item.
+    pub board_answer_generation: u64,
     /// The parameters of each board answer call in flight (its record or its message), by RPC id,
     /// so a call gxserver never answered goes again as it was (`coordinator_board::wait_out_answer`).
     pub board_answer_calls: std::collections::BTreeMap<u64, serde_json::Value>,
@@ -250,6 +256,8 @@ impl Default for PanelsState {
             board_answer_requests: Default::default(),
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
+            board_answer_delivery_ids: Default::default(),
+            board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
             page_question_counts: Default::default(),
@@ -292,12 +300,16 @@ pub struct PendingPageSubmit {
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkSnoozeEntry {
+    /// Request id of the RPC that created this entry, so a superseded earlier RPC settling or
+    /// rolling back never mutates a newer overlapping operation's entry.
+    pub op_id: u64,
     /// `Some(until_ms)` for an optimistic Snooze; `None` for an optimistic Unsnooze.
     pub until_ms: Option<i64>,
     /// The ask's version (`askedAt`) when clicked so a newer ask version shows immediately.
     pub version: String,
-    /// Server's `snoozedUntil` string observed when Unsnooze was clicked, so Unsnooze holds until
-    /// server drops it or sends a different newer snooze.
+    /// Server's `snoozedUntil` string observed when Snooze or Unsnooze was clicked, so Unsnooze
+    /// holds until the server clears/changes it and a new Snooze after an optimistic Unsnooze is
+    /// never confirmed by an older wire `snoozedUntil`.
     pub replaced_server_until: Option<String>,
     /// True while the RPC is still in flight.
     pub in_flight: bool,

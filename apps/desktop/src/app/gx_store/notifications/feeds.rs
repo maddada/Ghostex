@@ -29,10 +29,56 @@ pub(super) enum PendingFeedOpKind {
     ClearAll(Vec<String>),
 }
 
+impl PendingFeedOpKind {
+    fn is_bulk(&self) -> bool {
+        matches!(self, Self::MarkAllRead(_) | Self::ClearAll(_))
+    }
+
+    fn affects_id(&self, id: &str) -> bool {
+        match self {
+            Self::MarkRead(ids) | Self::MarkAllRead(ids) | Self::ClearAll(ids) => {
+                ids.iter().any(|item| item == id)
+            }
+            Self::MarkUnread(target) | Self::Dismiss(target) => target == id,
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        if self.is_bulk() || other.is_bulk() {
+            return true;
+        }
+        match self {
+            Self::MarkRead(ids) | Self::MarkAllRead(ids) | Self::ClearAll(ids) => {
+                ids.iter().any(|id| other.affects_id(id))
+            }
+            Self::MarkUnread(id) | Self::Dismiss(id) => other.affects_id(id),
+        }
+    }
+
+    /// Removes target ids superseded by a newer completed operation `newer`. Returns `true` when
+    /// no target remains so this older pending overlay should no longer project over newer state.
+    fn strip_superseded_by(&mut self, newer: &Self) -> bool {
+        match self {
+            Self::MarkRead(ids) | Self::MarkAllRead(ids) | Self::ClearAll(ids) => {
+                ids.retain(|id| !newer.affects_id(id));
+                ids.is_empty()
+            }
+            Self::MarkUnread(id) | Self::Dismiss(id) => newer.affects_id(id),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct PendingFeedOp {
     pub(super) id: u64,
+    pub(super) epoch: u64,
     pub(super) kind: PendingFeedOpKind,
+    /// When true, a newer completed operation superseded all targets of this still-in-flight op,
+    /// so `overlaid_feed` skips projecting it until its late response finishes and is discarded.
+    pub(super) superseded: bool,
+    /// Approval (or bulk-seen) rows marked seen only as part of this op, promoted into
+    /// `optimistically_seen` only if the op succeeds (so failure restores prior `seen` state).
+    pub(super) seen_on_success: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -56,9 +102,10 @@ pub(crate) struct NotificationFeedsHost {
     /// snapshot so intermediate refreshes never flicker rows back, and removed on settle or
     /// rollback on failure.
     pending_ops: BTreeMap<MachineId, Vec<PendingFeedOp>>,
-    /// Highest op id whose server response has been applied to `feeds[machine]`, preventing an
-    /// older out-of-order HTTP reply from overwriting a newer operation's server state.
-    last_applied_op_id: BTreeMap<MachineId, u64>,
+    /// Highest mutation epoch whose server response has been applied to `feeds[machine]`,
+    /// preventing an older out-of-order HTTP reply (including `markShownRead` after `markAllSeen`)
+    /// from overwriting a newer mutation's server state.
+    last_applied_epoch: BTreeMap<MachineId, u64>,
 }
 
 impl NotificationFeedsHost {
@@ -88,17 +135,30 @@ impl NotificationFeedsHost {
         }
     }
 
-    /// Starts an optimistic feed mutation on `machine`. Returns `None` if an identical mutation is
-    /// already in flight (double-click deduplication).
+    /// Records that a mutation snapshot at `epoch` (such as `markAllSeen`) has been applied, so
+    /// older in-flight replies from an earlier epoch cannot overwrite it later.
+    pub(super) fn note_applied_epoch(&mut self, machine: &MachineId, epoch: u64) {
+        let entry = self.last_applied_epoch.entry(machine.clone()).or_insert(0);
+        if epoch > *entry {
+            *entry = epoch;
+        }
+    }
+
+    /// Starts an optimistic feed mutation on `machine`. Returns `None` only if the most recent
+    /// in-flight mutation touching the same row(s) is identical (suppressing double-clicks while
+    /// still permitting `MarkRead(A)` -> `MarkUnread(A)` -> `MarkRead(A)`).
     pub(super) fn begin_op(
         &mut self,
         machine: &MachineId,
         kind: PendingFeedOpKind,
+        seen_on_success: Vec<(String, String)>,
     ) -> Option<(u64, u64)> {
-        if self
-            .pending_ops
-            .get(machine)
-            .is_some_and(|ops| ops.iter().any(|op| op.kind == kind))
+        if let Some(ops) = self.pending_ops.get(machine)
+            && let Some(last_matching) = ops
+                .iter()
+                .rev()
+                .find(|op| !op.superseded && op.kind.overlaps(&kind))
+            && last_matching.kind == kind
         {
             return None;
         }
@@ -108,21 +168,41 @@ impl NotificationFeedsHost {
         self.pending_ops
             .entry(machine.clone())
             .or_default()
-            .push(PendingFeedOp { id: op_id, kind });
+            .push(PendingFeedOp {
+                id: op_id,
+                epoch,
+                kind,
+                superseded: false,
+                seen_on_success,
+            });
         Some((op_id, epoch))
     }
 
-    /// Finishes an optimistic feed mutation. Applies `message` only if no newer operation already
-    /// applied its server reply; on `None` (failure), drops only this op so the item restores to
-    /// its exact previous position while other concurrent ops stay active.
+    /// Finishes an optimistic feed mutation. Always removes the op from `pending_ops`. Applies
+    /// `message` only if no newer mutation epoch (including `markAllSeen`) already applied its
+    /// server reply, and marks older in-flight ops whose targets this completion superseded so
+    /// they cannot replay stale state over the newer result. On `None` (failure), drops only this
+    /// op (and its scoped seen markers) so the row restores to its exact previous state.
     pub(super) fn finish_op(
         &mut self,
         machine: &MachineId,
         op_id: u64,
         message: Option<Value>,
     ) -> bool {
+        let mut completed: Option<PendingFeedOp> = None;
         if let Some(ops) = self.pending_ops.get_mut(machine) {
-            ops.retain(|op| op.id != op_id);
+            if let Some(pos) = ops.iter().position(|op| op.id == op_id) {
+                completed = Some(ops.remove(pos));
+            }
+            if let (Some(done), Some(_)) = (&completed, &message) {
+                for older in ops.iter_mut() {
+                    if older.id < done.id && !older.superseded {
+                        if older.kind.strip_superseded_by(&done.kind) {
+                            older.superseded = true;
+                        }
+                    }
+                }
+            }
             if ops.is_empty() {
                 self.pending_ops.remove(machine);
             }
@@ -130,9 +210,15 @@ impl NotificationFeedsHost {
         let Some(message) = message else {
             return false;
         };
-        let last = self.last_applied_op_id.get(machine).copied().unwrap_or(0);
-        if op_id >= last {
-            self.last_applied_op_id.insert(machine.clone(), op_id);
+        let op_epoch = completed.as_ref().map(|op| op.epoch).unwrap_or(0);
+        if let Some(done) = completed {
+            for (item_id, wire_kind) in done.seen_on_success {
+                self.mark_item_seen(machine, item_id, &wire_kind);
+            }
+        }
+        let last = self.last_applied_epoch.get(machine).copied().unwrap_or(0);
+        if op_epoch >= last {
+            self.last_applied_epoch.insert(machine.clone(), op_epoch);
             self.hold(machine.clone(), message);
         }
         true
@@ -200,7 +286,28 @@ impl NotificationFeedsHost {
                 }
             }
             if let Some(ops) = ops {
-                for op in ops {
+                for op in ops.iter().filter(|op| !op.superseded) {
+                    if !op.seen_on_success.is_empty() {
+                        for item in items.iter_mut() {
+                            let Some(object) = item.as_object_mut() else {
+                                continue;
+                            };
+                            let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+                            let kind = object
+                                .get("kind")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            if op
+                                .seen_on_success
+                                .iter()
+                                .any(|(seen_id, seen_kind)| seen_id == id && seen_kind == kind)
+                                && object.get("seen") != Some(&Value::Bool(true))
+                            {
+                                object.insert("seen".into(), Value::Bool(true));
+                                changed = true;
+                            }
+                        }
+                    }
                     match &op.kind {
                         PendingFeedOpKind::MarkRead(ids) | PendingFeedOpKind::MarkAllRead(ids) => {
                             for item in items.iter_mut() {
@@ -447,7 +554,7 @@ impl GhostexGpuiApp {
         host.optimistically_seen
             .retain(|machine, _| listed(machine));
         host.pending_ops.retain(|machine, _| listed(machine));
-        host.last_applied_op_id
+        host.last_applied_epoch
             .retain(|machine, _| listed(machine));
         host.remote_machines = machines
             .iter()

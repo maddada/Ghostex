@@ -268,16 +268,17 @@ pub fn handle_with_ids(
                 return Vec::new();
             }
             let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+            let request_id = next_request_id();
             let previous = state.extras.panels.work_snoozed.insert(
                 key.clone(),
                 crate::state::WorkSnoozeEntry {
+                    op_id: request_id,
                     until_ms: None,
                     version,
                     replaced_server_until: server_until,
                     in_flight: true,
                 },
             );
-            let request_id = next_request_id();
             state.extras.panels.board_change_requests.insert(
                 request_id,
                 crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
@@ -758,13 +759,14 @@ pub(crate) fn snooze_work_ask(
     {
         return None;
     }
-    let (version, _) = crate::extras::work_cards::ask_snooze_meta(state, key);
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
     let previous = state.extras.panels.work_snoozed.insert(
         key.to_string(),
         crate::state::WorkSnoozeEntry {
+            op_id: request_id,
             until_ms: Some(until),
             version,
-            replaced_server_until: None,
+            replaced_server_until: server_until,
             in_flight: true,
         },
     );

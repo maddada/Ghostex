@@ -65,6 +65,9 @@ pub struct PingsState {
     pub read: BTreeSet<String>,
     /// Pings an Undo made unread again here before gxserver's frame drops them from its list.
     pub unread: BTreeSet<String>,
+    /// Latest `request_id` owning each key's optimistic `read` / `unread` mark, so a superseded
+    /// older request failing later never rolls back a newer operation's mark.
+    pub key_owners: std::collections::BTreeMap<String, u64>,
     /// In-flight `pingsRead` / `pingsUnread` RPCs mapped to `(is_mark_read, keys)` for rollback
     /// on genuine server/network failure (while staying silent on older daemons that do not know
     /// the kind).
@@ -243,6 +246,7 @@ pub(crate) fn mark_keys_read(
     let panel = &mut state.extras.panels.inbox_pings;
     for key in &fresh {
         panel.unread.remove(key);
+        panel.key_owners.insert(key.clone(), request_id);
     }
     panel.read.extend(fresh.iter().cloned());
     (
@@ -266,6 +270,7 @@ pub(crate) fn mark_keys_unread(
     for key in keys {
         panel.read.remove(key);
         panel.unread.insert(key.clone());
+        panel.key_owners.insert(key.clone(), request_id);
     }
     Some(send_pings(state, "pingsUnread", keys, false, request_id))
 }
@@ -379,11 +384,15 @@ pub fn reconcile(state: &mut ChatState) {
     let panel = &mut state.extras.panels.inbox_pings;
     panel.read.retain(|key| !wire.contains(key.as_str()));
     panel.unread.retain(|key| wire.contains(key.as_str()));
+    panel
+        .key_owners
+        .retain(|key, _| panel.read.contains(key) || panel.unread.contains(key));
 }
 
 /// The answer to a `pingsRead` or `pingsUnread` call. Against an older gxserver that does not know
-/// the kind, keeps the local mark quietly; on a real error (offline/timeout/5xx), rolls back the
-/// keys and shows a short error toast. `None` when `request_id` is not one of these.
+/// the kind, keeps the local mark quietly; on a real error (offline/timeout/5xx), rolls back only
+/// keys still owned by this request (never a newer superseding op) and shows a short error toast.
+/// `None` when `request_id` is not one of these.
 pub fn settle(
     state: &mut ChatState,
     request_id: u64,
@@ -408,15 +417,25 @@ pub fn settle(
     if unsupported_by_old_server {
         return Some(Vec::new());
     }
-    let panel = &mut state.extras.panels.inbox_pings;
-    if mark_read {
+    let mut rolled_back_any = false;
+    {
+        let panel = &mut state.extras.panels.inbox_pings;
         for key in &keys {
-            panel.read.remove(key);
+            if panel.key_owners.get(key) != Some(&request_id) {
+                continue;
+            }
+            panel.key_owners.remove(key);
+            rolled_back_any = true;
+            if mark_read {
+                panel.read.remove(key);
+            } else {
+                panel.unread.remove(key);
+            }
         }
-    } else {
-        for key in &keys {
-            panel.unread.remove(key);
-        }
+    }
+    reconcile(state);
+    if !rolled_back_any {
+        return Some(Vec::new());
     }
     state.core.request_publish();
     let prefix = if mark_read {

@@ -1283,6 +1283,25 @@ pub(crate) fn ask_snooze_meta(state: &ChatState, key: &str) -> (String, Option<S
     (String::new(), None)
 }
 
+/// Delivery salt for a `work-done:<ref>` completion: combines the item's current `at` timestamp
+/// with the client's monotonic completion generation so reopening an item and pressing Done again
+/// produces a distinct `sendRequestId` while retries of the same completion reuse the captured id.
+pub(crate) fn done_delivery_salt(state: &ChatState, key: &str, generation: u64) -> String {
+    let Some(reference) = key.strip_prefix("work-done:") else {
+        return String::new();
+    };
+    let at = work_of(state)
+        .and_then(|work| work["items"].as_array())
+        .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
+        .map(|item| text(item, "at"))
+        .unwrap_or_default();
+    if at.is_empty() {
+        format!("g{generation}")
+    } else {
+        format!("{at}-g{generation}")
+    }
+}
+
 /// Looks up the current version fingerprint (`askedAt` / `sentAt` / `at`) for any board/Inbox
 /// answer key so optimistic entries bind to that exact item version.
 pub(crate) fn item_version_for_key(state: &ChatState, key: &str) -> String {

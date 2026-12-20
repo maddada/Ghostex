@@ -177,27 +177,25 @@ impl GhostexGpuiApp {
                         .filter(|item| item.machine == machine && !item.awaiting_approval)
                         .map(|item| item.id.clone())
                         .collect();
-                    let seen_items: Vec<(String, &'static str)> = self
+                    let seen_items: Vec<(String, String)> = self
                         .notification_feed_state
                         .items
                         .iter()
-                        .filter(|item| item.machine == machine)
-                        .map(|item| (item.id.clone(), item.kind.wire_name()))
+                        .filter(|item| item.machine == machine && item.awaiting_approval)
+                        .map(|item| (item.id.clone(), item.kind.wire_name().to_string()))
                         .collect();
                     let op_kind = if command == NotificationFeedCommand::MarkAllRead {
                         PendingFeedOpKind::MarkAllRead(ids)
                     } else {
                         PendingFeedOpKind::ClearAll(ids)
                     };
-                    let Some((op_id, _)) = self.gx_store.notifications.begin_op(&machine, op_kind)
+                    let Some((op_id, _)) =
+                        self.gx_store
+                            .notifications
+                            .begin_op(&machine, op_kind, seen_items)
                     else {
                         continue;
                     };
-                    for (item_id, wire_kind) in seen_items {
-                        self.gx_store
-                            .notifications
-                            .mark_item_seen(&machine, item_id, wire_kind);
-                    }
                     started_any = true;
                     let error_title = if command == NotificationFeedCommand::MarkAllRead {
                         "Could not mark all read"
@@ -262,19 +260,24 @@ impl GhostexGpuiApp {
                     }
                     _ => return,
                 };
-                let Some((op_id, _)) = self.gx_store.notifications.begin_op(machine, op_kind)
+                let seen_on_success = match command {
+                    NotificationFeedCommand::MarkRead => existing
+                        .as_ref()
+                        .map(|(_, wire_kind, _)| vec![(id.to_string(), (*wire_kind).to_string())])
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let Some((op_id, _)) =
+                    self.gx_store
+                        .notifications
+                        .begin_op(machine, op_kind, seen_on_success)
                 else {
                     return;
                 };
                 match command {
                     NotificationFeedCommand::MarkRead => {
-                        if let Some((key, wire_kind, _)) = existing {
+                        if let Some((key, _, _)) = existing {
                             self.notifications_panel_kept_unread.remove(&key);
-                            self.gx_store.notifications.mark_item_seen(
-                                machine,
-                                id.to_string(),
-                                wire_kind,
-                            );
                         }
                     }
                     NotificationFeedCommand::MarkUnread => {
@@ -328,6 +331,9 @@ impl GhostexGpuiApp {
                     if this.gx_store.notifications.epoch(&machine) != started_epoch {
                         return;
                     }
+                    this.gx_store
+                        .notifications
+                        .note_applied_epoch(&machine, started_epoch);
                     this.gx_store_store_notification_feed(machine, message, cx);
                 });
             })
@@ -349,11 +355,11 @@ impl GhostexGpuiApp {
             let Some(route) = self.gx_store_notification_feed_route(&machine) else {
                 continue;
             };
-            let Some((op_id, _)) = self
-                .gx_store
-                .notifications
-                .begin_op(&machine, PendingFeedOpKind::MarkRead(ids.clone()))
-            else {
+            let Some((op_id, _)) = self.gx_store.notifications.begin_op(
+                &machine,
+                PendingFeedOpKind::MarkRead(ids.clone()),
+                Vec::new(),
+            ) else {
                 continue;
             };
             cx.spawn(async move |this, cx| {

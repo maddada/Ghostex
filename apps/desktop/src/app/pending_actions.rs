@@ -14,7 +14,9 @@
 //! apps/desktop/src/app/window/visual_page_modal/page_submit.rs (Live page Send and Archive),
 //! packages/client-storage/catalog.ts (`pendingActions`).
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
@@ -408,11 +410,30 @@ fn run_command(command: PendingActionCommand, cx: &mut App) {
     publish(cx);
 }
 
+/// Monotonic per-action storage write generation, locked around `write_record` / `remove_record`
+/// on background threads so an earlier detached `keep()` can never overwrite a later failure
+/// snapshot or `forget()` deletion.
+fn persist_generations() -> &'static Mutex<HashMap<String, u64>> {
+    static GENERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn next_persist_generation(id: &str) -> u64 {
+    let mut map = persist_generations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let next = map.get(id).copied().unwrap_or(0).wrapping_add(1).max(1);
+    map.insert(id.to_string(), next);
+    next
+}
+
 /// Starts (or restarts) the tries of the queued action `id`; `write` persists it concurrently so
 /// SQLite I/O never delays the network request.
 fn send(id: String, write: bool, cx: &mut App) {
     if write && let Some(action) = queued_action(&id, cx) {
-        cx.spawn(async move |cx| keep(&action, cx).await).detach();
+        let generation = next_persist_generation(&id);
+        cx.spawn(async move |cx| keep(&action, generation, cx).await)
+            .detach();
     }
     let task = cx.spawn({
         let id = id.clone();
@@ -438,29 +459,37 @@ fn queued_action(id: &str, cx: &App) -> Option<PendingAction> {
         .map(|queued| queued.action.clone())
 }
 
-/// Writes the action to client storage, off the app's thread.
-async fn keep(action: &PendingAction, cx: &mut AsyncApp) {
+/// Writes the action to client storage, off the app's thread, skipping if a newer snapshot or
+/// `forget()` has already superseded `generation`.
+async fn keep(action: &PendingAction, generation: u64, cx: &mut AsyncApp) {
     let Ok(raw) = serde_json::to_string(action) else {
         return;
     };
-    let stored = key(&action.id);
+    let id = action.id.clone();
+    let stored = key(&id);
     cx.background_executor()
         .spawn(async move {
+            let map = persist_generations()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if map.get(&id).copied().unwrap_or(0) != generation {
+                return;
+            }
             let _ = write_record(STORE, &stored, &raw, now_ms());
         })
         .await;
-    // Landed or dismissed while it was being written: the copy goes too.
-    let id = action.id.clone();
-    cx.update(|cx| {
-        if queued_action(&id, cx).is_none() {
-            forget(id, cx);
-        }
-    });
 }
 
 fn forget(id: String, cx: &mut App) {
+    let generation = next_persist_generation(&id);
     cx.background_executor()
         .spawn(async move {
+            let map = persist_generations()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if map.get(&id).copied().unwrap_or(0) != generation {
+                return;
+            }
             let _ = remove_record(&key(&id));
         })
         .detach();
@@ -530,7 +559,9 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
     action.failure = Some(failed.clone());
     let action = action.clone();
     notify_chats_for_page_action(&action, PageActionPhase::Failed(&failed), cx);
-    cx.spawn(async move |cx| keep(&action, cx).await).detach();
+    let generation = next_persist_generation(&action.id);
+    cx.spawn(async move |cx| keep(&action, generation, cx).await)
+        .detach();
     publish(cx);
     None
 }

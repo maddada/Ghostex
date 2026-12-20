@@ -26,6 +26,17 @@ pub(super) struct CatchUpPage {
     _submit_task: Option<Task<()>>,
 }
 
+impl Drop for CatchUpPage {
+    fn drop(&mut self) {
+        if let Some(closure) = self._submit_closure.as_ref() {
+            clear_submit_handler_if_same(closure);
+        }
+        if !self.url.is_empty() {
+            call_page(JsValue::NULL);
+        }
+    }
+}
+
 fn set_submit_handler(handler: Option<&Closure<dyn FnMut(JsValue)>>) {
     let value = handler
         .map(|closure| closure.as_ref().clone())
@@ -35,6 +46,17 @@ fn set_submit_handler(handler: Option<&Closure<dyn FnMut(JsValue)>>) {
         &JsValue::from_str("ghostexCatchUpPageSubmit"),
         &value,
     );
+}
+
+fn clear_submit_handler_if_same(handler: &Closure<dyn FnMut(JsValue)>) {
+    if let Ok(current) = js_sys::Reflect::get(
+        &js_sys::global(),
+        &JsValue::from_str("ghostexCatchUpPageSubmit"),
+    ) {
+        if current == *handler.as_ref() {
+            set_submit_handler(None);
+        }
+    }
 }
 
 fn call_page(request: JsValue) {
@@ -204,13 +226,12 @@ impl NativeChatView {
         self.drop_catch_up_page(cx);
     }
 
-    /// Takes the frame down (the card moved on, closed, or the pane hid).
+    /// Takes the visible frame down (the card moved on, closed, or the pane hid). Keeps the submit
+    /// listener alive while this chat view lives so any retired iframe finishing its `/answers`
+    /// request still delivers `settled` or `failed` back into `gx-chat-core`.
     pub(super) fn drop_catch_up_page(&mut self, _cx: &mut Context<Self>) {
-        let taken = std::mem::take(&mut self.board.catch_up_page);
-        if taken._submit_closure.is_some() {
-            set_submit_handler(None);
-        }
-        if !taken.url.is_empty() {
+        if !self.board.catch_up_page.url.is_empty() {
+            self.board.catch_up_page.url.clear();
             call_page(JsValue::NULL);
         }
     }

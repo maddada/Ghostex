@@ -470,14 +470,20 @@ pub(crate) fn frame_index_with_digest(
             }
             apply_immediate_page_settlement(&mut entry, &overlay, &sent_ids);
             let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
-            let answered_at = if entry.kind == "page" && entry.status == "answered" {
-                entry
-                    .settled_at_ms
-                    .or_else(|| crate::visual_pages::page_answered_at_ms(&root_dir, &entry.id))
-            } else {
-                None
-            };
-            entry.settled_at_ms = [answered_at, local_settled].into_iter().flatten().max();
+            let overlay_or_answered_at =
+                if entry.kind == "page" && matches!(entry.status.as_str(), "answered" | "seen") {
+                    entry.settled_at_ms.or_else(|| {
+                        (entry.status == "answered")
+                            .then(|| crate::visual_pages::page_answered_at_ms(&root_dir, &entry.id))
+                            .flatten()
+                    })
+                } else {
+                    None
+                };
+            entry.settled_at_ms = [overlay_or_answered_at, local_settled]
+                .into_iter()
+                .flatten()
+                .max();
             entry
         })
         .filter_map(|entry| serde_json::to_value(entry).ok())

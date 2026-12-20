@@ -6,11 +6,63 @@
 // desktop's browser view in the same place).
 
 let frame = null;
+let inFlightPageId = null;
+// Iframes retired while their `/answers` fetch is still in flight, keyed by pageId: parked off-screen
+// so Catch up can advance or close immediately without aborting the request or losing `settled`/`failed`.
+const retiring = new Map();
+const RETIRING_GC_MS = 10 * 60 * 1000;
+
+function isKnownFrameSource(source) {
+  if (!source) return false;
+  if (frame && source === frame.contentWindow) return true;
+  for (const entry of retiring.values()) {
+    if (source === entry.frame.contentWindow) return true;
+  }
+  return false;
+}
+
+function cleanupRetiring(pageId) {
+  const entry = retiring.get(pageId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  entry.frame.remove();
+  retiring.delete(pageId);
+}
+
+function retireActiveFrame() {
+  if (!frame) return;
+  const active = frame;
+  const pageId = inFlightPageId;
+  frame = null;
+  inFlightPageId = null;
+  if (pageId) {
+    cleanupRetiring(pageId);
+    active.style.cssText =
+      'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;border:0;visibility:hidden;pointer-events:none;';
+    const timer = setTimeout(() => cleanupRetiring(pageId), RETIRING_GC_MS);
+    retiring.set(pageId, { frame: active, timer });
+  } else {
+    active.remove();
+  }
+}
 
 window.addEventListener('message', (event) => {
-  if (!frame || event.source !== frame.contentWindow) return;
+  if (!isKnownFrameSource(event.source)) return;
   const data = event.data;
   if (!data || data.type !== 'ghostexPageSubmit') return;
+  const pageId = typeof data.pageId === 'string' ? data.pageId : '';
+  if (data.phase === 'pending') {
+    if (pageId && frame && event.source === frame.contentWindow) {
+      inFlightPageId = pageId;
+    }
+  } else if (data.phase === 'settled' || data.phase === 'failed') {
+    if (pageId && inFlightPageId === pageId && frame && event.source === frame.contentWindow) {
+      inFlightPageId = null;
+    }
+    if (pageId) {
+      cleanupRetiring(pageId);
+    }
+  }
   if (typeof globalThis.ghostexCatchUpPageSubmit === 'function') {
     globalThis.ghostexCatchUpPageSubmit(data);
   }
@@ -24,9 +76,11 @@ function canvasOrigin() {
 
 globalThis.ghostexCatchUpPage = (request) => {
   if (!request) {
-    frame?.remove();
-    frame = null;
+    retireActiveFrame();
     return;
+  }
+  if (frame && frame.dataset.url !== request.url && inFlightPageId) {
+    retireActiveFrame();
   }
   if (!frame) {
     frame = document.createElement('iframe');
