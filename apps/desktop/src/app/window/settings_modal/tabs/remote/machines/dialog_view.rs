@@ -380,28 +380,12 @@ pub(in super::super) fn machine_dialog(
                     .text_ellipsis()
                     .text_size(px(12.0))
                     .text_color(hsla(colors.muted))
-                    .child("Agent access, identity file, WSL"),
+                    .child("Identity file, WSL"),
             )
         })
         .into_any_element();
     let mut advanced_rows: Vec<AnyElement> = Vec::new();
     if advanced_open {
-        // CDXC:RemoteMachines 2026-11-03 DECISION: the user chose that connecting a computer is permission enough for agents on both computers to start, message and read each other's sessions, with one switch per machine to stop it (on by default). SEE-ALSO: server/src/connected_computers/registry.rs.
-        // CDXC:RemoteMachines 2026-11-09 DECISION: User: "please move agent access to advanced at the bottom". It is the first row of Advanced; turning it on works as before.
-        let agent_access = !draft.agent_access_off;
-        advanced_rows.push(list_switch_row(dialog_switch_row(
-            t,
-            "remote-machine-dialog-agent-access",
-            words::AGENT_ACCESS_TITLE,
-            words::AGENT_ACCESS_INFO,
-            agent_access,
-            move |tab| {
-                if let Some(dialog) = tab.machine_dialog.as_mut() {
-                    dialog.draft.agent_access_off = agent_access;
-                }
-            },
-            cx,
-        )));
         if !easy_connect {
             advanced_rows.push(list_row(
                 t,

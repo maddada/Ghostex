@@ -32,6 +32,7 @@ pub(crate) fn machine_with_easy_connect_code(
 mod advanced;
 mod app_update;
 mod computer_icon;
+mod computer_menu;
 mod current_machine;
 mod easy_connect;
 mod machine_dialog_list;
@@ -272,6 +273,7 @@ pub(crate) struct RemoteTab {
     /// Phones and computers from before 11.0.1 that still wait to be paired again (pair_again.rs).
     pair_again_waiting: usize,
     /// Each computer's server links (Paired computers, server_links.rs): `""` is this computer.
+    computer_menu: Option<String>,
     server_links: HashMap<String, server_links::LinksView>,
     /// This computer's Remote screen (remote_screen.rs).
     pub(super) remote_screen: remote_screen::RemoteScreenView,
@@ -422,6 +424,7 @@ impl RemoteTab {
             advanced: advanced::AdvancedState::default(),
             relay: relay::RelayState::default(),
             machine_dialog: None,
+            computer_menu: None,
             server_links: HashMap::new(),
             remote_screen: Default::default(),
             remote_screen_machines: HashSet::new(),

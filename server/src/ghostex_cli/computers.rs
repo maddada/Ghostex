@@ -298,12 +298,12 @@ fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
     }
     if super::server_links_cli::is_server_link(&computer.server_id) {
         return Err(CliError::Other(format!(
-            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or in Settings > Devices > Paired computers.",
+            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ••• menu in Settings > Devices > Paired computers.",
             name = computer.name
         )));
     }
     Err(CliError::Other(format!(
-        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on with the Agent access switch in {name}'s Edit dialog (Settings > Devices > Saved computers) on the computer that connected to the other.",
+        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on from {name}'s ••• menu in Settings > Devices > Saved computers on the computer that connected to the other.",
         name = computer.name
     )))
 }
