@@ -4,22 +4,30 @@ Run with a path to a gxserver binary. No secret in flags, environment, or
 fixtures. Scan the complete isolated home (including SQLite, logs, queues,
 crashes, telemetry spools, notifications, pages and search data) and stdout.
 Additional paths can be supplied for a browser profile or screenshots from
-the same test. Pixel checks require OCR, in addition to the byte scan.
+the same test. PNG captures require tesseract for an additional best-effort visual check.
+
+For an end-to-end check, paste the synthetic marker in an isolated chat,
+save and send it, then supply --chat-home plus the test agent's transcript
+or captured terminal history with --delivery (repeat once per mode).
+
 """
+import argparse
 import base64
 import json
 import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
 
 MARKER = b"ghp_" + b"Invented707" + b"Marker123456789"
-NEEDLES = (MARKER, base64.b64encode(MARKER), MARKER.decode().encode("utf-16-le"))
+# Include each possible alignment inside a base64-encoded JSON envelope.
+NEEDLES = (MARKER, MARKER.decode().encode("utf-16-le"), *(
+    base64.b64encode(MARKER[offset:])[:32] for offset in range(3)
+))
 
 
 def clean(data):
@@ -28,13 +36,19 @@ def clean(data):
 
 
 def scan(path, saved):
-    if path.is_symlink() or path == saved:
+    if path.is_symlink() or path in saved:
         return
     if path.is_dir():
         for child in path.iterdir():
             scan(child, saved)
     elif path.is_file():
         clean(os.fsencode(path))
+        if path.suffix.lower() == ".png":
+            words = subprocess.check_output(["tesseract", str(path), "stdout", "--psm", "11"],
+                                            stderr=subprocess.DEVNULL)
+            clean(words)
+            if b"invented707" + b"marker" in b"".join(words.lower().split()):
+                raise AssertionError("Private marker visible in screenshot")
         with path.open("rb") as file:
             tail = b""
             while chunk := file.read(1024 * 1024):
@@ -55,12 +69,15 @@ def exercise(home, server, port):
         "projectId": "Ptest", "sessionId": "Gtest", "requestId": "composer-secret",
         "answer": {"type": "attach", "keep": "week", "secret": MARKER.decode()},
     }}).encode()
-    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/answerSecretRequest",
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/answerSecretRequest?protocolVersion=1",
                                      data=body, headers={"Content-Type": "application/json"})
     for _ in range(200):
         try:
             urllib.request.urlopen(request, timeout=5)
         except urllib.error.HTTPError as err:
+            if err.code == 503:
+                time.sleep(0.1)
+                continue
             assert err.code in (401, 403), err.code
             clean(err.read())
             break
@@ -68,6 +85,8 @@ def exercise(home, server, port):
             time.sleep(0.1)
         else:
             raise AssertionError("Anonymous attachment accepted")
+    else:
+        raise RuntimeError("Did not receive the expected access refusal")
     request.add_header("Authorization", "Bearer " + token.read_text().strip())
     with urllib.request.urlopen(request, timeout=10) as response:
         reply = response.read()
@@ -84,7 +103,33 @@ def exercise(home, server, port):
     return path
 
 
+def check_chat_home(home, deliveries):
+    # An isolated UI run sends the same made-up attachment in each chat mode.
+    # Exclude only files with the exact marker bytes, never their parent.
+    folder = home / "state" / "secret-requests"
+    files = [p for p in folder.iterdir() if len(p.name) == 32 and not p.is_symlink()]
+    assert files and all(p.read_bytes() == MARKER for p in files)
+    if os.name == "posix":
+        assert all(p.stat().st_mode & 0o777 == 0o600 for p in files)
+        assert folder.stat().st_mode & 0o777 == 0o700
+    scan(home, set(files))
+    for delivery in deliveries:
+        data = delivery.read_bytes()
+        clean(data)
+        assert any(p.name.encode() in data for p in files), "No private file reference delivered"
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("server", type=Path)
+    parser.add_argument("extra", type=Path, nargs="*")
+    parser.add_argument("--chat-home", type=Path, help="Isolated chat profile after sending the marker")
+    parser.add_argument("--delivery", type=Path, action="append", default=[])
+    args = parser.parse_args()
+    if args.delivery and not args.chat_home:
+        parser.error("--delivery requires --chat-home")
+    if args.chat_home:
+        check_chat_home(args.chat_home, args.delivery)
     with tempfile.TemporaryDirectory() as root:
         home = Path(root)
         with socket.socket() as sock:
@@ -94,7 +139,7 @@ def main():
         env.update(HOME=root, GHOSTEX_HOME=root, GHOSTEX_GXSERVER_DEV_PORT=str(port),
                    GHOSTEX_AGENT_SKILLS_REMOTE="off", GHOSTEX_TELEMETRY_DISABLED="1")
         with (home / "output").open("wb") as output:
-            server = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "--foreground"],
+            server = subprocess.Popen([str(args.server.resolve()), "--foreground"],
                                       cwd=root, env=env, stdout=output, stderr=subprocess.STDOUT)
             try:
                 saved = exercise(home, server, port)
@@ -105,9 +150,10 @@ def main():
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait()
-        scan(home, saved)
-        for extra in sys.argv[2:]:
-            scan(Path(extra), saved)
+        scan(home, {saved})
+        for extra in args.extra:
+            assert extra.exists(), "Missing output to scan"
+            scan(extra, set())
         print("Private attachment passed")
 
 

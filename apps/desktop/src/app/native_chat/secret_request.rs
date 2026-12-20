@@ -107,7 +107,10 @@ impl NativeChatView {
                             .secret_request_inputs
                             .fields
                             .get(row["id"].as_str().unwrap_or_default())
-                            .is_some_and(|(field, _)| field.read(cx).value().is_empty())
+                            .is_some_and(|(field, _)| {
+                                // A second paste updates the same private offer.
+                                row["attachment"] == true || field.read(cx).value().is_empty()
+                            })
                 })
             })
             .map(|row| text(row, "id"))
