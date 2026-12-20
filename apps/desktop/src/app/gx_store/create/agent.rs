@@ -793,6 +793,15 @@ impl GhostexGpuiApp {
                         this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         return;
                     }
+                    #[cfg(ghostex_web)]
+                    if let Some(launch) = response
+                        .get("launchPresentation")
+                        .filter(|v| v["agent"].is_string())
+                    {
+                        this.chat_presentations
+                            .entry(real_session.clone())
+                            .or_insert_with(|| launch.clone());
+                    }
                     if this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx) {
                         return;
                     }

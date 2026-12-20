@@ -60,7 +60,7 @@ pub(super) async fn route_sidebar_http(
                         .map(str::trim)
                         .filter(|value| !value.is_empty());
                     let mut hud = read_sidebar_hud(&projects, active_project_id);
-                    add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db);
+                    add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db, &projects);
                     /*
                     CDXC:AgentLauncher 2026-07-12-00:00:
                     React Native Android renders agent-launcher and quick-action buttons for
@@ -218,7 +218,7 @@ pub(super) async fn route_sidebar_http(
                     }
                     let projects = repository.list_projects_without_session_history()?;
                     let mut hud = read_sidebar_hud(&projects, hud_active_project_id.as_deref());
-                    add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db);
+                    add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db, &projects);
                     let global_commands = read_sidebar_hud_global_commands(
                         &repository.list_global_sidebar_commands()?,
                     );

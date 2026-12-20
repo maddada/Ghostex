@@ -337,6 +337,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         ));
         option_labels.mode_note = Some(note);
     }
+    // CDXC:SessionChat 2026-12-20 DECISION: Keep the early picker, but never
+    // present the catalog's first model as a confirmed launch choice.
+    let waiting_for_model = state.messages.snapshot.is_none()
+        && catalog
+            .as_ref()
+            .is_some_and(|cat| !values.contains_key(&cat.model.id));
     // Never show "Default", "Default (recommended)", "Auto", "Model", or blank when the agent has
     // a concrete model list: resolve to the agent's concrete default model from the catalog.
     let concrete_default = catalog.as_ref().and_then(|cat| {
@@ -346,7 +352,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         .model
         .as_deref()
         .is_some_and(crate::menus::catalog::is_placeholder_model_label);
-    if option_labels.show_model && (option_labels.model.is_none() || model_is_placeholder) {
+    if waiting_for_model && option_labels.show_model {
+        option_labels.model = Some("Model".into());
+        option_labels.model_display = option_labels.model.clone();
+    } else if option_labels.show_model && (option_labels.model.is_none() || model_is_placeholder) {
         if let Some((_, label, _)) = concrete_default {
             option_labels.model_display = Some(crate::menus::catalog::truncate_agent_model_label(
                 &label,

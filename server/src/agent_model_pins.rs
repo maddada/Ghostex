@@ -196,6 +196,22 @@ fn save(store: &PinStore) {
     let _ = ghostex_paths::durable_file::write_durably(path, text.as_bytes());
 }
 
+/// Lets a client distinguish a newer saved pick from a pin already considered
+/// (and possibly rejected because the agent's settings changed) by the HUD.
+pub(crate) fn default_recorded_at(family: &str) -> Option<String> {
+    let family = pin_family(family)?;
+    Some(
+        store()
+            .lock()
+            .ok()?
+            .file
+            .defaults
+            .get(family)?
+            .recorded_at
+            .clone(),
+    )
+}
+
 /// Every agent's remembered default (model, effort and their labels) as settings sync carries it.
 pub(crate) fn default_pins() -> BTreeMap<String, Value> {
     let Ok(store) = store().lock() else {
