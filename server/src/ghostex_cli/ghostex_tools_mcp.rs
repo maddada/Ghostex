@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::args::Flags;
 use super::connectors_mcp::{session_from_env, target_from_env};
+use super::launchers::{cli_command, running_program};
 use super::mcp_stdio::McpStdio;
 use super::rpc::{request_gxserver_envelope, CliResult, Target, GXSERVER_PROTOCOL_VERSION};
 
@@ -59,7 +60,7 @@ fn end(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
+        let _ = std::process::Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .creation_flags(crate::platform::process::CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -147,7 +148,7 @@ impl Server {
     }
 
     fn run_command(&self, request_key: &str, args: &[&str], stdin: Option<&str>) -> Value {
-        let mut command = Command::new(&self.cli);
+        let mut command = cli_command(&self.cli);
         command
             .args(args)
             .stdin(if stdin.is_some() {
@@ -331,7 +332,7 @@ pub(super) fn run() -> CliResult<()> {
     }
     let (project_id, session_id) = session_from_env();
     let server = Arc::new(Server {
-        cli: std::env::current_exe()?,
+        cli: running_program()?,
         project_id,
         session_id,
         target: target_from_env()?,

@@ -503,6 +503,10 @@ PASS with the seconds since the send, or WARN.
 otherwise (say if it is the account: `ghostex accounts`). A message that could
 not be sent at all (the agent didn't start) shows as WARN with the send's
 error.
+**Ghostex's tools in Codex chats** (needs no Codex login; the Linux pass runs
+it too). In a terminal session, `(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"visual_guide","arguments":{"topic":"pages"}}}'; sleep 20) | "$GHOSTEX_CLI_EXECUTABLE" tools mcp`.
+**Pass:** `"isError":false` and the visuals guide. **Stop** otherwise: every
+Ghostex tool is broken (13.8.0 shipped "Unknown gxserver command" on Linux).
 
 ### 3. Coordinators
 
