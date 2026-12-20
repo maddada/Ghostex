@@ -901,6 +901,7 @@ impl NativeChatView {
         // Whether the lead itself rendered as a one-line card (a running thought inside an opened
         // Quiet View Working line).
         let mut lead_is_card = false;
+        let mut rail_thought = false;
         // Settings > Chat > Tool call cards: the calls and edits are one card after the text, which
         // owns none of them (`tool_card.rs`).
         let tool_card = message["toolCard"].is_object();
@@ -925,6 +926,7 @@ impl NativeChatView {
                         message,
                         self.quiet_working_here(),
                     );
+                rail_thought = self.quiet_boxed_here();
                 row = row.child(self.thinking_card(&id, message, body.clone(), p, cx));
                 tools_rendered = message["thinkingCard"]["calls"].is_string();
             } else if reasoning && tools {
@@ -1166,7 +1168,9 @@ impl NativeChatView {
             // On an opened Quiet View line the edited files card and the calls' card sit the
             // rail's gap apart (`card_stack_gap`), as every other card there, not the message's
             // part gap (the 2026-12-05 decision on `RAIL_ROW_GAP`).
-            if self.quiet_boxed_here() && cards.len() > 1 {
+            // Flat calls can share the Thought's message. Match the gap they get
+            // as a separate row on this rail instead of adding the prose gap.
+            if self.quiet_boxed_here() && (cards.len() > 1 || (rail_thought && !cards.is_empty())) {
                 row = row.child(
                     div()
                         .flex()
@@ -1174,6 +1178,9 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .gap(px(self.card_stack_gap(p) * s))
+                        .when(rail_thought, |stack| {
+                            stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
+                        })
                         .children(cards),
                 );
             } else {
