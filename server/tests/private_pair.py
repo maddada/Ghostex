@@ -69,14 +69,18 @@ def exercise(a, b, hub):
             if not passed:
                 raise RuntimeError(result.get("message") or "Wrong route or status")
 
-    def approve():
+    def approve(omit_switch=False):
         left, right, main = [p.call("prepare") for p in (a, b, hub)]
         pair_id = main["nonce"]
         entry = dict(pair=dict(id=pair_id, ends=[left["end"], right["end"]],
                                hub=main["end"]["address"]),
                      hub_id=hub.server, hub_name="Test relay", enabled=False)
+        if omit_switch:
+            del entry["enabled"]
         for participant in (a, b, hub):
-            participant.call("allow", id=pair_id, entry=entry)
+            reply = participant.call("allow", id=pair_id, entry=entry)
+            if reply.get("enabled") is not False:
+                raise RuntimeError("Approval did not confirm Agent access off")
         return pair_id
 
     def enable(pair_id):
@@ -86,9 +90,12 @@ def exercise(a, b, hub):
     print("Private gxservers   /   listSessions   /   " + time.strftime("%Y-%m-%d %H:%M %Z"))
     print("PASS   Regular client refused on all three private servers")
     check("Never approved", statuses=(404,))
-    pair_id = approve()
-    check("Default off")
-    enable(pair_id)
+    pair_id = approve(omit_switch=True)
+    check("Missing switch defaults off")
+    a.call("access", id=pair_id, enabled=True)
+    check("Only A enabled")
+    check("Only A enabled, via backup", blocked=True)
+    b.call("access", id=pair_id, enabled=True)
     check("Direct", "Direct")
     check("Direct blocked", "Backup", True)
     b.call("access", id=pair_id, enabled=False)

@@ -115,8 +115,10 @@ async fn run(op: Operation) -> Result<String, String> {
                 "hub_id":ends[2].server,"hub_name":prepared[2]["end"]["name"],"enabled":false});
             let allow = async {
                 for end in &ends {
-                    end.request(json!({"action":"allow","id":id,"entry":entry}))
-                        .await?;
+                    let reply = end.request(json!({"action":"allow","id":id,"entry":entry})).await?;
+                    if reply["enabled"] != false {
+                        return Err("Couldn’t confirm Agent access is off. Update Ghostex on all three computers and try again.".to_string());
+                    }
                 }
                 Ok::<_, String>(())
             }
@@ -349,8 +351,9 @@ impl GhostexGpuiApp {
                     body=body.child(v_flex().gap(px(8.)).rounded(px(12.)).bg(card_fill()).p(px(14.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
                         .child(muted(detail))
-                        .child(muted("Agent access starts off. Turning it on lets both computers’ agents read, message and start chats."))
                         .child(muted("Only an owner of both computers can approve here. Remove the pair on either computer to stop both paths."))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Agent access · Off on both computers"))
+                        .child(muted("Allow both ways keeps it off. Turn it on separately to let agents read, message and start chats in both directions."))
                         .child(h_flex().child(press("Allow both ways",Look::Primary,Operation::Allow([left,right,main])))));
                 }
             }

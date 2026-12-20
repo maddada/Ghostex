@@ -27,6 +27,9 @@ struct Entry {
     pair: Pair,
     hub_id: String,
     hub_name: String,
+    // CDXC:RemotePairing 2026-12-20 DECISION: New pairs are opt-in. Keep the
+    // pair and its veto even if a saved switch is missing or malformed.
+    #[serde(default, deserialize_with = "explicit_access")]
     enabled: bool,
     #[serde(default)]
     local: Option<Identity>,
@@ -35,6 +38,10 @@ struct Entry {
     #[serde(default)]
     saved_hub: Option<String>,
 }
+fn explicit_access<'de, D: serde::Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(input)?.as_bool() == Some(true))
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Store {
     me: Identity,
@@ -250,6 +257,7 @@ impl Store {
                 }
                 entry.enabled = false;
                 self.entries.push(entry);
+                return Ok(json!({"version":1,"enabled":false}));
             }
             "removeBackup" => {
                 let row = &mut self.entries[index.context("Pair removed.")?];
@@ -725,6 +733,38 @@ mod tests {
         std::fs::write(&settings, br#"{"remoteMachines":[]}"#).unwrap();
         assert!(!row.backup_allowed(&paths));
         assert!(row.other(&s.me).is_some());
+    }
+    #[test]
+    fn agent_access_requires_a_separate_explicit_choice() {
+        let (mut store, mut approval) = fixture();
+        approval["entry"].as_object_mut().unwrap().remove("enabled");
+        let reply = store.edit(&approval).unwrap();
+        assert_eq!(reply["enabled"], false);
+        assert!(!store.entries[0].enabled);
+        for invalid in [
+            json!({"action":"access","id":approval["id"]}),
+            json!({"action":"access","id":approval["id"],"enabled":"true"}),
+        ] {
+            assert!(store.edit(&invalid).is_err());
+            assert!(!store.entries[0].enabled);
+        }
+        store
+            .edit(&json!({"action":"access","id":approval["id"],"enabled":true}))
+            .unwrap();
+        assert!(store.entries[0].enabled);
+        let mut saved = serde_json::to_value(&store).unwrap();
+        saved["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("enabled");
+        let restored: Store = serde_json::from_value(saved.clone()).unwrap();
+        assert!(!restored.entries[0].enabled);
+        assert!(restored.entries[0].other(&restored.me).is_some());
+        for invalid in [Value::Null, json!("true"), json!(1), json!({})] {
+            saved["entries"][0]["enabled"] = invalid;
+            let restored: Store = serde_json::from_value(saved.clone()).unwrap();
+            assert!(!restored.entries[0].enabled);
+        }
     }
     #[test]
     fn switched_off_pair_stays_off_after_restart() {
