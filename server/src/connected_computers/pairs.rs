@@ -59,7 +59,7 @@ struct Store {
     me: Identity,
     entries: Vec<Entry>,
     #[serde(skip)]
-    pending: Option<(Identity, Instant)>,
+    pending: Option<(Identity, Id, Instant)>,
     #[serde(default)]
     retired: std::collections::BTreeSet<Id>,
     #[serde(default)]
@@ -486,8 +486,9 @@ impl Store {
                 self.me.public.name.clone(),
                 self.me.public.address,
             )?;
-            let result = json!({"version":1,"end":fresh.public,"nonce":rand::random::<[u8;32]>()});
-            self.pending = Some((fresh, Instant::now() + Duration::from_secs(120)));
+            let nonce = rand::random::<Id>();
+            let result = json!({"version":1,"end":fresh.public,"nonce":nonce});
+            self.pending = Some((fresh, nonce, Instant::now() + Duration::from_secs(120)));
             return Ok(result);
         }
         let id: Id = serde_json::from_value(params["id"].clone())?;
@@ -495,7 +496,8 @@ impl Store {
         match action {
             "allow" => {
                 let mut entry: Entry = serde_json::from_value(params["entry"].clone())?;
-                let (identity, until) = self.pending.take().context("Review this pair again.")?;
+                let (identity, nonce, until) =
+                    self.pending.take().context("Review this pair again.")?;
                 ensure!(
                     until > Instant::now() && !self.retired.contains(&id),
                     "This approval expired or was removed."
@@ -525,8 +527,19 @@ impl Store {
                 }
                 if self.me.public.server_id == entry.hub_id {
                     ensure!(
-                        p.hub == self.me.public.address,
-                        "The main computer changed."
+                        p.hub == self.me.public.address && id == nonce,
+                        "The main computer changed. Review this pair again."
+                    );
+                    let pair_ends = (&p.ends[0].server_id, &p.ends[1].server_id);
+                    ensure!(
+                        !self.entries.iter().any(|e| {
+                            e.local.is_none()
+                                && ((&e.pair.ends[0].server_id == pair_ends.0
+                                    && &e.pair.ends[1].server_id == pair_ends.1)
+                                    || (&e.pair.ends[0].server_id == pair_ends.1
+                                        && &e.pair.ends[1].server_id == pair_ends.0))
+                        }),
+                        "This pair already exists. Manage it in Devices."
                     );
                 } else {
                     entry.local = Some(identity);
@@ -564,9 +577,10 @@ impl Store {
                 row.enabled = params["enabled"].as_bool().context("Choose on or off.")?;
             }
             "remove" => {
+                self.pending = None;
+                self.retired.insert(id);
                 if let Some(i) = index {
                     self.entries.remove(i);
-                    self.retired.insert(id);
                 }
             }
             _ => bail!(UPDATE),
@@ -661,7 +675,7 @@ pub(crate) fn manage_with_security(
         if file(paths).is_file() {
             start(paths, server)?;
         }
-        return Ok(json!({"version":1,"pairs":summary()}));
+        return Ok(json!({"version":1,"serverId":server,"pairs":summary()}));
     }
     start(paths, server)?;
     if params["action"] == "access" && params["enabled"] == true {
@@ -1598,6 +1612,125 @@ mod tests {
             let restored: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
             assert_eq!(restored.entries[0].enabled, on);
         }
+    }
+    #[test]
+    fn m1_aborted_allow_rollback_retires_id_and_clears_pending() {
+        let (mut s, req) = fixture();
+        // Simulate rollback calling remove(id) on an endpoint whose allow never completed.
+        s.edit(&json!({"action":"remove","id":req["id"]})).unwrap();
+        assert!(
+            s.pending.is_none(),
+            "aborted rollback remove must clear armed pending identity"
+        );
+        assert!(
+            s.retired.contains(&[0u8; 32]),
+            "aborted rollback remove must retire the rolled-back pair id"
+        );
+        assert!(
+            s.edit(&req).is_err(),
+            "replaying allow immediately after rollback must fail"
+        );
+        // Even after a fresh prepare, the rolled-back pair id must remain retired.
+        let fresh = s.edit(&json!({"action":"prepare"})).unwrap();
+        let mut replay = req.clone();
+        replay["entry"]["pair"]["ends"][0] = fresh["end"].clone();
+        assert!(
+            s.edit(&replay).is_err(),
+            "replaying rolled-back pair id after fresh prepare must still fail"
+        );
+    }
+    #[test]
+    fn m4a_hub_enforces_prepare_nonce_and_rejects_duplicate_pairs() {
+        let hub = Identity::new(
+            "S3".into(),
+            "Main".into(),
+            "100.70.0.3:55003".parse().unwrap(),
+        )
+        .unwrap();
+        let end_a = Identity::new(
+            "S1".into(),
+            "EndA".into(),
+            "100.70.0.1:55001".parse().unwrap(),
+        )
+        .unwrap();
+        let end_b = Identity::new(
+            "S2".into(),
+            "EndB".into(),
+            "100.70.0.2:55002".parse().unwrap(),
+        )
+        .unwrap();
+        let mut store = Store {
+            me: hub,
+            entries: vec![],
+            retired: Default::default(),
+            pending: None,
+            known_machines: Default::default(),
+        };
+        let prepared = store.edit(&json!({"action":"prepare"})).unwrap();
+        let nonce: Id = serde_json::from_value(prepared["nonce"].clone()).unwrap();
+        let mut forged_id = nonce;
+        forged_id[0] ^= 0xff;
+        let forged_req = json!({
+            "action": "allow",
+            "id": forged_id,
+            "entry": {
+                "pair": {
+                    "id": forged_id,
+                    "ends": [end_a.public, end_b.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        assert!(
+            store.edit(&forged_req).is_err(),
+            "hub allow must reject a pair id that does not match its prepare nonce"
+        );
+
+        // Legitimate first pair succeeds with hub's prepare nonce.
+        let prepared1 = store.edit(&json!({"action":"prepare"})).unwrap();
+        let id1 = prepared1["nonce"].clone();
+        let req1 = json!({
+            "action": "allow",
+            "id": id1,
+            "entry": {
+                "pair": {
+                    "id": id1,
+                    "ends": [end_a.public, end_b.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        store.edit(&req1).unwrap();
+        assert_eq!(store.entries.len(), 1);
+
+        // Duplicate pair for the same two endpoints (even reversed order) must be rejected on Hub.
+        let prepared2 = store.edit(&json!({"action":"prepare"})).unwrap();
+        let id2 = prepared2["nonce"].clone();
+        let req2 = json!({
+            "action": "allow",
+            "id": id2,
+            "entry": {
+                "pair": {
+                    "id": id2,
+                    "ends": [end_b.public, end_a.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        assert!(
+            store.edit(&req2).is_err(),
+            "hub must reject duplicate relay entries for the same two endpoints"
+        );
+        assert_eq!(store.entries.len(), 1);
     }
 }
 

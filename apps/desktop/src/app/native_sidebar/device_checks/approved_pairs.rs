@@ -8,13 +8,111 @@ use std::time::Duration;
 #[derive(Default)]
 pub(super) struct Panel {
     busy: bool,
+    refreshing: bool,
     rows: Vec<Value>,
+    local_server_id: Option<String>,
+    endpoint_states: std::collections::BTreeMap<Vec<u8>, Vec<(String, Option<bool>)>>,
     notice: String,
     loaded: bool,
 }
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 const UPDATE: &str =
     "Update Ghostex on all three computers to use direct connections with a backup.";
+
+fn pair_id_bytes(value: &Value) -> Option<Vec<u8>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|n| n.as_u64().and_then(|v| u8::try_from(v).ok()))
+        .collect()
+}
+
+fn hub_access_status_label(states: &[(String, Option<bool>)]) -> String {
+    let [a, b] = states else {
+        return "Agent access · Checking endpoints…".into();
+    };
+    match (a.1, b.1) {
+        (Some(true), Some(true)) => "Agent access · On (both computers)".into(),
+        (Some(false), Some(false)) => "Agent access · Off (both computers)".into(),
+        (Some(true), Some(false)) => {
+            format!("Agent access · Off (on on {} only — both must be on)", a.0)
+        }
+        (Some(false), Some(true)) => {
+            format!("Agent access · Off (on on {} only — both must be on)", b.0)
+        }
+        (Some(false), None) => {
+            format!("Agent access · Off ({} is off; {} offline)", a.0, b.0)
+        }
+        (None, Some(false)) => {
+            format!("Agent access · Off ({} is off; {} offline)", b.0, a.0)
+        }
+        (Some(true), None) => {
+            format!("Agent access · Unknown ({} is on; {} offline)", a.0, b.0)
+        }
+        (None, Some(true)) => {
+            format!("Agent access · Unknown ({} is on; {} offline)", b.0, a.0)
+        }
+        (None, None) => "Agent access · Unknown (reconnect both computers to check)".into(),
+    }
+}
+
+async fn fetch_hub_endpoint_states(
+    rows: &[Value],
+    targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
+) -> std::collections::BTreeMap<Vec<u8>, Vec<(String, Option<bool>)>> {
+    let mut needed = std::collections::BTreeSet::new();
+    for row in rows {
+        if row["other"].is_string() {
+            continue;
+        }
+        for sid in row["servers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            needed.insert(sid.to_owned());
+        }
+    }
+    let mut remote_lists: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
+    for sid in needed {
+        if let Some((_, target)) = targets.iter().find(|(t_sid, _)| t_sid == &sid) {
+            if let Ok(listed) = call(Some(target.clone()), json!({"action":"list"})).await {
+                let remote_rows = listed["pairs"].as_array().cloned().unwrap_or_default();
+                remote_lists.insert(sid, remote_rows);
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for row in rows {
+        if row["other"].is_string() {
+            continue;
+        }
+        let Some(id_bytes) = pair_id_bytes(&row["id"]) else {
+            continue;
+        };
+        let names = row["names"].as_array().cloned().unwrap_or_default();
+        let servers = row["servers"].as_array().cloned().unwrap_or_default();
+        let mut pair_states = Vec::new();
+        for i in 0..2 {
+            let name = names
+                .get(i)
+                .and_then(Value::as_str)
+                .unwrap_or("Computer")
+                .to_owned();
+            let sid = servers.get(i).and_then(Value::as_str).unwrap_or_default();
+            let enabled = remote_lists.get(sid).and_then(|list| {
+                list.iter()
+                    .find(|r| pair_id_bytes(&r["id"]).as_deref() == Some(id_bytes.as_slice()))
+                    .map(|r| r["enabled"] == true)
+            });
+            pair_states.push((name, enabled));
+        }
+        out.insert(id_bytes, pair_states);
+    }
+    out
+}
 
 async fn call(target: Target, mut params: Value) -> Result<Value, String> {
     params["version"] = json!(1);
@@ -241,26 +339,114 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    fn collect_pair_remote_targets(&self) -> Vec<(String, GpuiRemoteGxserverRequestTarget)> {
+        let mut targets: Vec<(String, GpuiRemoteGxserverRequestTarget)> = self
+            .remote_gxserver_connections
+            .iter()
+            .filter_map(|(mid, conn)| {
+                let sid =
+                    crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(
+                        mid,
+                    )
+                    .or_else(|| crate::app::owner_security::re_added::first_server_id(mid))?;
+                Some((sid, conn.request_target()))
+            })
+            .collect();
+        let c = &self.native_sidebar.checks;
+        for p in computers(c) {
+            if local_id(&p.id) {
+                continue;
+            }
+            if let (Some(sid), Some(Some(target))) =
+                (server_id(c, &p.id), self.link_pair_target(&p.id))
+            {
+                if !targets.iter().any(|(existing, _)| existing == sid) {
+                    targets.push((sid.to_owned(), target));
+                }
+            }
+        }
+        targets
+    }
+
+    pub(super) fn refresh_approved_pairs_quietly(&mut self, cx: &mut Context<Self>) {
+        let panel = &mut self.native_sidebar.checks.pairs;
+        if panel.busy || panel.refreshing {
+            return;
+        }
+        panel.refreshing = true;
+        let targets = self.collect_pair_remote_targets();
+        cx.spawn(async move |this, cx| {
+            let listed = call(None, json!({"action":"list"})).await;
+            let parsed_rows = listed
+                .as_ref()
+                .ok()
+                .and_then(|r| r["pairs"].as_array())
+                .cloned()
+                .unwrap_or_default();
+            let local_sid = listed
+                .as_ref()
+                .ok()
+                .and_then(|r| r["serverId"].as_str())
+                .map(str::to_owned);
+            let endpoint_states = if listed.is_ok() {
+                fetch_hub_endpoint_states(&parsed_rows, targets).await
+            } else {
+                Default::default()
+            };
+            let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.pairs;
+                panel.refreshing = false;
+                if let Ok(_) = listed {
+                    panel.loaded = true;
+                    panel.rows = parsed_rows;
+                    if local_sid.is_some() {
+                        panel.local_server_id = local_sid;
+                    }
+                    panel.endpoint_states = endpoint_states;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn pair_action(&mut self, op: Operation, cx: &mut Context<Self>) {
         let panel = &mut self.native_sidebar.checks.pairs;
         if panel.busy {
             return;
         }
         panel.busy = true;
+        let targets = self.collect_pair_remote_targets();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = run(op).await;
             let rows = call(None, json!({"action":"list"})).await;
+            let parsed_rows = rows
+                .as_ref()
+                .ok()
+                .and_then(|r| r["pairs"].as_array())
+                .cloned()
+                .unwrap_or_default();
+            let local_sid = rows
+                .as_ref()
+                .ok()
+                .and_then(|r| r["serverId"].as_str())
+                .map(str::to_owned);
+            let endpoint_states = if rows.is_ok() {
+                fetch_hub_endpoint_states(&parsed_rows, targets).await
+            } else {
+                Default::default()
+            };
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.pairs;
                 panel.busy = false;
+                panel.refreshing = false;
                 panel.loaded = rows.is_ok();
-                panel.rows = rows
-                    .as_ref()
-                    .ok()
-                    .and_then(|r| r["pairs"].as_array())
-                    .cloned()
-                    .unwrap_or_default();
+                panel.rows = parsed_rows;
+                if local_sid.is_some() {
+                    panel.local_server_id = local_sid;
+                }
+                panel.endpoint_states = endpoint_states;
                 panel.notice = match (result, rows) {
                     (Err(e), _) | (_, Err(e)) => e,
                     (Ok(msg), _) => msg,
@@ -280,7 +466,11 @@ impl GhostexGpuiApp {
                 .into_any_element();
         }
         let local = ghostex_gx_core::LOCAL_MACHINE_ID;
-        let hub = server_id(c, local).unwrap_or_default();
+        let local_fallback = crate::app::helpers::gpui_local_gxserver_server_id();
+        let hub = server_id(c, local)
+            .or(panel.local_server_id.as_deref())
+            .or(local_fallback.as_deref())
+            .unwrap_or_default();
         let pc = computers(c);
         let participant = |id: &str| {
             Some(Participant {
@@ -306,19 +496,21 @@ impl GhostexGpuiApp {
         if !panel.notice.is_empty() {
             body = body.child(muted(panel.notice.clone()))
         }
-        if panel.loaded && panel.rows.is_empty() {
+        if !panel.loaded && panel.refreshing {
+            body = body.child(muted("Loading approved pairs…"));
+        } else if panel.loaded && panel.rows.is_empty() {
             body = body.child(muted("No approved pairs on this computer."));
         }
         for row in &panel.rows {
             let server = if row["other"].is_string() {
                 hub
             } else {
-                row["hubId"].as_str().unwrap_or_default()
+                row["hubId"].as_str().unwrap_or(hub)
             };
             let id = &row["id"];
             let mut actions = h_flex().flex_wrap().gap(px(8.));
             let mut ends = vec![];
-            if row["other"].is_string() {
+            let access_status = if row["other"].is_string() {
                 ends.push(Participant {
                     server: server.into(),
                     target: None,
@@ -340,6 +532,11 @@ impl GhostexGpuiApp {
                     Look::Secondary,
                     Operation::Change(ends.clone(), id.clone(), Some(!enabled)),
                 ));
+                if enabled {
+                    "Agent access · On on this computer (other computer must also be on)".to_owned()
+                } else {
+                    "Agent access · Off on this computer".to_owned()
+                }
             } else {
                 for key in row["servers"].as_array().into_iter().flatten() {
                     if let Some(p) = pc
@@ -373,7 +570,11 @@ impl GhostexGpuiApp {
                     Operation::RemoveBackup(hub_participant.clone(), id.clone()),
                 ));
                 ends.push(hub_participant);
-            }
+                pair_id_bytes(id)
+                    .and_then(|bytes| panel.endpoint_states.get(&bytes))
+                    .map(|states| hub_access_status_label(states))
+                    .unwrap_or_else(|| "Agent access · Refresh to check endpoints".into())
+            };
             let label = format!(
                 "{} ↔ {} · {}",
                 row["names"][0].as_str().unwrap_or_default(),
@@ -385,6 +586,7 @@ impl GhostexGpuiApp {
                 }
             );
             body = body.child(muted(label))
+                .child(muted(access_status))
                 .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. Turn off Agent access in Saved computers to block those links too."));
             if row["other"].is_string()
                 && let Some(saved) = pc
@@ -470,5 +672,38 @@ impl GhostexGpuiApp {
             }
         }
         body.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hub_access_status_label;
+
+    #[test]
+    fn hub_access_status_reports_on_off_half_on_and_offline() {
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), Some(true)), ("Mini".into(), Some(true))]),
+            "Agent access · On (both computers)"
+        );
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), Some(false)), ("Mini".into(), Some(false))]),
+            "Agent access · Off (both computers)"
+        );
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), Some(true)), ("Mini".into(), Some(false))]),
+            "Agent access · Off (on on Mac only — both must be on)"
+        );
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), Some(false)), ("Mini".into(), None)]),
+            "Agent access · Off (Mac is off; Mini offline)"
+        );
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), Some(true)), ("Mini".into(), None)]),
+            "Agent access · Unknown (Mac is on; Mini offline)"
+        );
+        assert_eq!(
+            hub_access_status_label(&[("Mac".into(), None), ("Mini".into(), None)]),
+            "Agent access · Unknown (reconnect both computers to check)"
+        );
     }
 }

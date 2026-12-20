@@ -2084,6 +2084,27 @@ async fn h5_corrupt_approved_pairs_file_fails_closed_on_restore() {
     );
 }
 
+#[tokio::test]
+async fn m3_list_returns_local_server_id_for_endpoint_controls() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_dir, state) = temp_state("Sm3a");
+    let owner = state.security.session_tokens.mint_owner("dev-m3");
+
+    let (status, listed) = post(
+        &state,
+        crate::connected_computers::pairs::ENDPOINT,
+        &owner,
+        json!({"version":1,"action":"list"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        listed["result"]["serverId"], "Sm3a",
+        "list must return local serverId so endpoint kill-switches work before deviceChecks completes: {listed}"
+    );
+}
+
 // Run in a separate process per participant, each using test_app_state_for's
 // own temporary profile. No real device keys or desktop approvals are used.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

@@ -333,6 +333,8 @@ impl GhostexGpuiApp {
                 if std::mem::take(&mut checks.quiet_followup) {
                     app.request_device_checks(true, cx);
                 }
+                #[cfg(not(ghostex_web))]
+                app.refresh_approved_pairs_quietly(cx);
                 cx.notify();
             });
             if run {
@@ -1177,6 +1179,8 @@ impl GhostexGpuiApp {
             // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check all and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
             self.native_sidebar.checks.quiet_followup = true;
             self.request_device_checks(false, cx);
+            #[cfg(not(ghostex_web))]
+            self.refresh_approved_pairs_quietly(cx);
         }
         self.notify_native_sidebar(cx);
         cx.notify();
