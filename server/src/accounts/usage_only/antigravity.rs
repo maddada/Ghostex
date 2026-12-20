@@ -833,38 +833,44 @@ fn linux_login_home(
     real_home: &Path,
 ) -> std::io::Result<(tempfile::TempDir, Option<std::fs::File>)> {
     use std::fs::OpenOptions;
-    use std::io::ErrorKind;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt};
 
     const LOGIN: &str = "antigravity-oauth-token";
-    let open = |path: &Path| {
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
-            .open(path)
-    };
     let home = tempfile::Builder::new().prefix("home-").tempdir_in(root)?;
-    if !real_home.is_absolute() {
-        return Ok((home, None));
-    }
-    let mut file = open(real_home)?;
-    let owner = file.metadata()?.uid();
-    for component in [".gemini", "antigravity-cli", LOGIN] {
-        if !file.metadata()?.is_dir() {
-            return Ok((home, None));
-        }
-        let parent = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-        file = match open(&parent.join(component)) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok((home, None)),
-            Err(e) => return Err(e),
+    // An absent or inaccessible login must not prevent a keyring read.
+    let candidate = || -> Option<std::fs::File> {
+        let open = |path: &Path| {
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+                .open(path)
+                .ok()
         };
-    }
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != owner {
+        let child = |dir: &std::fs::File, name: &std::ffi::OsStr| {
+            if !dir.metadata().ok()?.is_dir() {
+                return None;
+            }
+            let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+            open(&parent.join(name))
+        };
+        let mut dir = open(Path::new("/"))?;
+        for part in real_home.strip_prefix("/").ok()?.components() {
+            let std::path::Component::Normal(name) = part else {
+                return None;
+            };
+            dir = child(&dir, name)?;
+        }
+        let owner = dir.metadata().ok()?.uid();
+        let gemini = child(&dir, ".gemini".as_ref())?;
+        let cli = child(&gemini, "antigravity-cli".as_ref())?;
+        let file = child(&cli, LOGIN.as_ref())?;
+        let meta = file.metadata().ok()?;
+        (meta.is_file() && meta.nlink() == 1 && meta.uid() == owner).then_some(file)
+    };
+    let Some(file) = candidate() else {
         return Ok((home, None));
-    }
+    };
     let cli = real_dir_below(home.path(), &[".gemini", "antigravity-cli"])?;
     let target = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
     symlink(target, cli.join(LOGIN))?;
