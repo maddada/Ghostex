@@ -198,7 +198,7 @@ pub(crate) fn queue_badge(session: &NativeSidebarSession, scale: f32) -> Option<
             .rounded_full()
             .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
             .text_color(rgb(0x1d1704))
-            .text_size(px(10.0 * scale))
+            .text_size(px(11.0 * scale))
             .font_weight(FontWeight::BOLD)
             .child(if session.queued_prompt_count == 0 {
                 "!".to_owned()
