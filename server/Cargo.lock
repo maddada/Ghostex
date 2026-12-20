@@ -1469,7 +1469,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "rcgen",
+ "ring",
  "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
 ]

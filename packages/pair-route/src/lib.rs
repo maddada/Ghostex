@@ -1,6 +1,10 @@
 //! One approved pair. The backup copies a TLS stream to a fixed endpoint. It
 //! has neither endpoint's private key and cannot name an HTTP method or URL.
 use anyhow::{bail, ensure, Context, Result};
+use ring::{
+    rand::SystemRandom,
+    signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+};
 use rustls::{
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
     server::WebPkiClientVerifier,
@@ -8,19 +12,37 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{Read, Write},
+    collections::{HashMap, VecDeque},
+    io::{ErrorKind, Read, Write},
     net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const DNS: &str = "pair.ghostex.invalid";
 const LIMIT: usize = 16 * 1024 * 1024;
 const HELLO: &[u8; 6] = b"GXPR1\0";
+const HUB_REVOKE_DOMAIN: &[u8] = b"GXPR1-HUB-REVOKE\0";
 const TIMEOUT: Duration = Duration::from_secs(65);
+const PREAUTH_DEADLINE: Duration = Duration::from_secs(2);
+const HUB_POLL: Duration = Duration::from_millis(50);
+
+const HOP_DIRECT: u8 = 0;
+const HOP_TO_HUB: u8 = 1;
+const HOP_FROM_HUB: u8 = 2;
+const HOP_HUB_REVOKE: u8 = 3;
+
+const MODE_CALL: u8 = 1;
+const MODE_REVOKE_PAIR: u8 = 2;
+const MODE_REVOKE_BACKUP: u8 = 3;
+
+const MAX_ACTIVE_TOTAL: usize = 24;
+const MAX_ACTIVE_PER_PAIR: usize = 8;
+const MAX_PREAUTH_PER_IP: usize = 8;
+const MAX_PREAUTH_TOTAL: usize = 64;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +78,42 @@ impl Identity {
     fn key(&self) -> rustls::pki_types::PrivateKeyDer<'static> {
         PrivatePkcs8KeyDer::from(self.key.clone()).into()
     }
+    fn sign_hub_revoke(&self, id: &[u8; 32], from: usize, kind: RevokeKind) -> Result<Vec<u8>> {
+        let rng = SystemRandom::new();
+        let key_pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &self.key, &rng)
+            .map_err(|_| anyhow::anyhow!("Invalid pair signing key."))?;
+        let payload = hub_revoke_payload(id, from, kind);
+        let sig = key_pair
+            .sign(&rng, &payload)
+            .map_err(|_| anyhow::anyhow!("Could not sign pair revocation."))?;
+        Ok(sig.as_ref().to_vec())
+    }
+}
+
+fn hub_revoke_payload(id: &[u8; 32], from: usize, kind: RevokeKind) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(HUB_REVOKE_DOMAIN.len() + 34);
+    payload.extend_from_slice(HUB_REVOKE_DOMAIN);
+    payload.extend_from_slice(id);
+    payload.push(from as u8);
+    payload.push(kind as u8);
+    payload
+}
+
+fn verify_hub_revoke(
+    cert_der: &[u8],
+    id: &[u8; 32],
+    from: usize,
+    kind: RevokeKind,
+    signature: &[u8],
+) -> Result<()> {
+    let cert = CertificateDer::from(cert_der);
+    let end_entity = webpki::EndEntityCert::try_from(&cert)
+        .map_err(|_| anyhow::anyhow!("Invalid peer certificate."))?;
+    let payload = hub_revoke_payload(id, from, kind);
+    end_entity
+        .verify_signature(webpki::ring::ECDSA_P256_SHA256, &payload, signature)
+        .map_err(|_| anyhow::anyhow!("Invalid revocation signature."))?;
+    Ok(())
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +157,22 @@ pub enum Route {
     Backup,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RevokeKind {
+    Pair = 1,
+    Backup = 2,
+}
+
+impl RevokeKind {
+    fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            1 => Some(Self::Pair),
+            2 => Some(Self::Backup),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct AccessOff;
 impl std::fmt::Display for AccessOff {
@@ -107,6 +181,72 @@ impl std::fmt::Display for AccessOff {
     }
 }
 impl std::error::Error for AccessOff {}
+
+/// Tracks live sockets by pair ID so removal or turning Agent access off tears
+/// down every in-flight direct or backup connection immediately.
+#[derive(Default)]
+pub struct Connections {
+    by_pair: Mutex<HashMap<[u8; 32], Vec<(u64, TcpStream)>>>,
+    next_id: AtomicU64,
+}
+
+impl Connections {
+    fn register(self: &Arc<Self>, id: [u8; 32], stream: &TcpStream) -> Option<ConnGuard> {
+        let cloned = stream.try_clone().ok()?;
+        let token = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut map = self.by_pair.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(id).or_default().push((token, cloned));
+        Some(ConnGuard {
+            connections: Arc::clone(self),
+            id,
+            token,
+        })
+    }
+
+    pub fn close_pair(&self, id: &[u8; 32]) {
+        let streams = {
+            let mut map = self.by_pair.lock().unwrap_or_else(|e| e.into_inner());
+            map.remove(id).unwrap_or_default()
+        };
+        for (_, stream) in streams {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    pub fn close_all(&self) {
+        let all: Vec<Vec<(u64, TcpStream)>> = {
+            let mut map = self.by_pair.lock().unwrap_or_else(|e| e.into_inner());
+            map.drain().map(|(_, v)| v).collect()
+        };
+        for streams in all {
+            for (_, stream) in streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+struct ConnGuard {
+    connections: Arc<Connections>,
+    id: [u8; 32],
+    token: u64,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        let mut map = self
+            .connections
+            .by_pair
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(list) = map.get_mut(&self.id) {
+            list.retain(|(t, _)| *t != self.token);
+            if list.is_empty() {
+                map.remove(&self.id);
+            }
+        }
+    }
+}
 
 fn roots(end: &End) -> Result<RootCertStore> {
     let mut roots = RootCertStore::empty();
@@ -140,6 +280,24 @@ fn read_frame(input: &mut impl Read) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+fn read_exact_deadline(socket: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Result<()> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .context("Timed out waiting for pair handshake.")?;
+        ensure!(!remaining.is_zero(), "Timed out waiting for pair handshake.");
+        socket.set_read_timeout(Some(remaining))?;
+        match socket.read(&mut buf[filled..]) {
+            Ok(0) => bail!("Connection closed during pair handshake."),
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 fn connect(addr: SocketAddr, pair: &Pair, from: usize, hop: u8) -> Result<TcpStream> {
     let mut socket = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -151,6 +309,38 @@ fn connect(addr: SocketAddr, pair: &Pair, from: usize, hop: u8) -> Result<TcpStr
     Ok(socket)
 }
 
+fn open_tls(
+    pair: &Pair,
+    me: &Identity,
+    backup: bool,
+) -> Result<(Route, StreamOwned<ClientConnection, TcpStream>)> {
+    let from = pair.side(me)?;
+    let peer = &pair.ends[1 - from];
+    let cfg =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_root_certificates(roots(peer)?)
+            .with_client_auth_cert(me.certs(), me.key())?;
+    let (route, socket) = match connect(peer.address, pair, from, HOP_DIRECT) {
+        Ok(s) => (Route::Direct, s),
+        Err(error) if !backup => return Err(error),
+        Err(_) => (
+            Route::Backup,
+            connect(pair.hub, pair, from, HOP_TO_HUB)
+                .context("Neither the direct link nor its backup answered.")?,
+        ),
+    };
+    let mut tls = StreamOwned::new(
+        ClientConnection::new(Arc::new(cfg), DNS.try_into()?)?,
+        socket,
+    );
+    while tls.conn.is_handshaking() {
+        tls.conn.complete_io(&mut tls.sock)?;
+    }
+    pin(tls.conn.peer_certificates(), peer)?;
+    Ok((route, tls))
+}
+
 /// Only a transport failure before sending any request can select the backup.
 /// Never replay a start or message if the answer gets lost.
 pub fn exchange(
@@ -159,36 +349,51 @@ pub fn exchange(
     message: &[u8],
     backup: bool,
 ) -> Result<(Route, Vec<u8>)> {
-    let from = pair.side(me)?;
-    let peer = &pair.ends[1 - from];
-    let cfg =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_root_certificates(roots(peer)?)
-            .with_client_auth_cert(me.certs(), me.key())?;
-    let (route, socket) = match connect(peer.address, pair, from, 0) {
-        Ok(s) => (Route::Direct, s),
-        Err(error) if !backup => return Err(error),
-        Err(_) => (
-            Route::Backup,
-            connect(pair.hub, pair, from, 1)
-                .context("Neither the direct link nor its backup answered.")?,
-        ),
-    };
-    let mut tls = StreamOwned::new(
-        ClientConnection::new(Arc::new(cfg), DNS.try_into()?)?,
-        socket,
-    );
+    let (route, mut tls) = open_tls(pair, me, backup)?;
+    tls.write_all(&[MODE_CALL])?;
+    tls.flush()?;
     // Server authenticates the client and checks current approval before it sends ready.
     let mut ready = [0; 1];
     tls.read_exact(&mut ready)?;
-    pin(tls.conn.peer_certificates(), peer)?;
     if ready != [1] {
         return Err(AccessOff.into());
     }
     tls.sock.set_read_timeout(Some(TIMEOUT))?;
     frame(&mut tls, message)?;
     Ok((route, read_frame(&mut tls)?))
+}
+
+/// Sends an authenticated pair or backup revocation to the paired endpoint
+/// (direct first, then backup if allowed). Works even while Agent access is off.
+pub fn revoke(pair: &Pair, me: &Identity, kind: RevokeKind, backup: bool) -> Result<Route> {
+    let (route, mut tls) = open_tls(pair, me, backup)?;
+    let mode = match kind {
+        RevokeKind::Pair => MODE_REVOKE_PAIR,
+        RevokeKind::Backup => MODE_REVOKE_BACKUP,
+    };
+    tls.write_all(&[mode])?;
+    tls.flush()?;
+    let mut ack = [0; 1];
+    tls.read_exact(&mut ack)?;
+    ensure!(ack == [1], "Peer did not confirm revocation.");
+    Ok(route)
+}
+
+/// Sends a signed revocation directly to the backup hub using this endpoint's
+/// pinned pair key, so the hub removes and retires its relay entry immediately.
+pub fn revoke_hub(pair: &Pair, me: &Identity, kind: RevokeKind) -> Result<()> {
+    let from = pair.side(me)?;
+    let sig = me.sign_hub_revoke(&pair.id, from, kind)?;
+    ensure!(sig.len() <= 128, "Invalid revocation signature size.");
+    let mut socket = connect(pair.hub, pair, from, HOP_HUB_REVOKE)?;
+    socket.write_all(&[kind as u8])?;
+    socket.write_all(&(sig.len() as u16).to_be_bytes())?;
+    socket.write_all(&sig)?;
+    socket.flush()?;
+    let mut ack = [0; 1];
+    socket.read_exact(&mut ack)?;
+    ensure!(ack == [1], "Hub did not confirm revocation.");
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -204,13 +409,253 @@ pub enum Permit {
 pub trait Handler: Send + Sync + 'static {
     fn lookup(&self, id: &[u8; 32]) -> Option<(Pair, Permit)>;
     fn handle(&self, id: &[u8; 32], sender: &str, request: Vec<u8>) -> Result<Vec<u8>>;
+    fn revoke(&self, _id: &[u8; 32], _sender: &str, _kind: RevokeKind) -> Result<()> {
+        Ok(())
+    }
+    fn accepts_source(&self, _source: IpAddr) -> bool {
+        true
+    }
 }
 
-fn serve(mut socket: TcpStream, source: IpAddr, handler: &dyn Handler) -> Result<()> {
-    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+#[derive(Default)]
+struct Limiter {
+    preauth: Mutex<PreauthState>,
+    active_total: AtomicUsize,
+    active_per_pair: Mutex<HashMap<[u8; 32], usize>>,
+}
+
+#[derive(Default)]
+struct PreauthState {
+    next_id: u64,
+    total: usize,
+    by_ip: HashMap<IpAddr, VecDeque<(u64, TcpStream)>>,
+}
+
+impl Limiter {
+    fn acquire_preauth(self: &Arc<Self>, source: IpAddr, stream: &TcpStream) -> Option<PreauthGuard> {
+        let cloned = stream.try_clone().ok()?;
+        let mut evicted = Vec::new();
+        let token = {
+            let mut guard = self.preauth.lock().unwrap_or_else(|e| e.into_inner());
+            let state = &mut *guard;
+            let queue = state.by_ip.entry(source).or_default();
+            while queue.len() >= MAX_PREAUTH_PER_IP {
+                if let Some((_, old)) = queue.pop_front() {
+                    state.total = state.total.saturating_sub(1);
+                    evicted.push(old);
+                }
+            }
+            if state.total >= MAX_PREAUTH_TOTAL {
+                // Evict the oldest unauthenticated socket globally so idle peers cannot starve new handshakes.
+                let oldest_ip = state
+                    .by_ip
+                    .iter()
+                    .filter_map(|(ip, q)| q.front().map(|(seq, _)| (*seq, *ip)))
+                    .min_by_key(|(seq, _)| *seq)
+                    .map(|(_, ip)| ip);
+                if let Some(ip) = oldest_ip {
+                    let empty = if let Some(q) = state.by_ip.get_mut(&ip) {
+                        if let Some((_, old)) = q.pop_front() {
+                            state.total = state.total.saturating_sub(1);
+                            evicted.push(old);
+                        }
+                        q.is_empty()
+                    } else {
+                        false
+                    };
+                    if empty {
+                        state.by_ip.remove(&ip);
+                    }
+                }
+            }
+            state.next_id += 1;
+            let token = state.next_id;
+            state.by_ip.entry(source).or_default().push_back((token, cloned));
+            state.total += 1;
+            token
+        };
+        for old in evicted {
+            let _ = old.shutdown(Shutdown::Both);
+        }
+        Some(PreauthGuard {
+            limiter: Arc::clone(self),
+            source,
+            token,
+            released: false,
+        })
+    }
+
+    fn release_preauth(&self, source: IpAddr, token: u64) {
+        let mut guard = self.preauth.lock().unwrap_or_else(|e| e.into_inner());
+        let state = &mut *guard;
+        let empty = if let Some(queue) = state.by_ip.get_mut(&source) {
+            let before = queue.len();
+            queue.retain(|(t, _)| *t != token);
+            state.total = state.total.saturating_sub(before - queue.len());
+            queue.is_empty()
+        } else {
+            false
+        };
+        if empty {
+            state.by_ip.remove(&source);
+        }
+    }
+
+    fn acquire_active(self: &Arc<Self>, id: [u8; 32]) -> Option<ActiveGuard> {
+        let mut per_pair = self.active_per_pair.lock().unwrap_or_else(|e| e.into_inner());
+        let pair_count = per_pair.get(&id).copied().unwrap_or(0);
+        if pair_count >= MAX_ACTIVE_PER_PAIR {
+            return None;
+        }
+        let mut prev = self.active_total.load(Ordering::Relaxed);
+        loop {
+            if prev >= MAX_ACTIVE_TOTAL {
+                return None;
+            }
+            match self.active_total.compare_exchange(
+                prev,
+                prev + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => prev = actual,
+            }
+        }
+        *per_pair.entry(id).or_insert(0) += 1;
+        Some(ActiveGuard {
+            limiter: Arc::clone(self),
+            id,
+        })
+    }
+}
+
+struct PreauthGuard {
+    limiter: Arc<Limiter>,
+    source: IpAddr,
+    token: u64,
+    released: bool,
+}
+
+impl PreauthGuard {
+    fn release(&mut self) {
+        if !self.released {
+            self.released = true;
+            self.limiter.release_preauth(self.source, self.token);
+        }
+    }
+}
+
+impl Drop for PreauthGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+struct ActiveGuard {
+    limiter: Arc<Limiter>,
+    id: [u8; 32],
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.limiter.active_total.fetch_sub(1, Ordering::AcqRel);
+        let mut per_pair = self
+            .limiter
+            .active_per_pair
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = per_pair.get_mut(&self.id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                per_pair.remove(&self.id);
+            }
+        }
+    }
+}
+
+fn hub_is_live(handler: &dyn Handler, id: &[u8; 32], expected: &Pair) -> bool {
+    matches!(
+        handler.lookup(id),
+        Some((ref current, Permit::Hub)) if current == expected
+    )
+}
+
+fn hub_pump(
+    reader: &mut TcpStream,
+    writer: &mut TcpStream,
+    handler: &dyn Handler,
+    id: &[u8; 32],
+    expected: &Pair,
+    max_bytes: u64,
+    aborted: &AtomicBool,
+) {
+    let mut buf = [0u8; 16 * 1024];
+    let mut copied = 0u64;
+    let mut last_activity = Instant::now();
+    let _ = reader.set_read_timeout(Some(HUB_POLL));
+    let _ = writer.set_write_timeout(Some(Duration::from_secs(5)));
+    while copied < max_bytes {
+        if aborted.load(Ordering::Acquire) || !hub_is_live(handler, id, expected) {
+            aborted.store(true, Ordering::Release);
+            let _ = reader.shutdown(Shutdown::Both);
+            let _ = writer.shutdown(Shutdown::Both);
+            return;
+        }
+        let to_read = (max_bytes - copied).min(buf.len() as u64) as usize;
+        match reader.read(&mut buf[..to_read]) {
+            Ok(0) => {
+                let _ = writer.shutdown(Shutdown::Write);
+                return;
+            }
+            Ok(n) => {
+                if aborted.load(Ordering::Acquire) || !hub_is_live(handler, id, expected) {
+                    aborted.store(true, Ordering::Release);
+                    let _ = reader.shutdown(Shutdown::Both);
+                    let _ = writer.shutdown(Shutdown::Both);
+                    return;
+                }
+                if writer.write_all(&buf[..n]).is_err() {
+                    aborted.store(true, Ordering::Release);
+                    return;
+                }
+                copied += n as u64;
+                last_activity = Instant::now();
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                if last_activity.elapsed() >= TIMEOUT {
+                    aborted.store(true, Ordering::Release);
+                    let _ = reader.shutdown(Shutdown::Both);
+                    let _ = writer.shutdown(Shutdown::Both);
+                    return;
+                }
+            }
+            Err(_) => {
+                aborted.store(true, Ordering::Release);
+                return;
+            }
+        }
+    }
+    let _ = writer.shutdown(Shutdown::Write);
+}
+
+fn serve(
+    mut socket: TcpStream,
+    source: IpAddr,
+    handler: &dyn Handler,
+    connections: &Arc<Connections>,
+    limiter: &Arc<Limiter>,
+    mut preauth: PreauthGuard,
+) -> Result<()> {
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let deadline = Instant::now() + PREAUTH_DEADLINE;
     let mut header = [0; 40];
-    socket.read_exact(&mut header)?;
+    read_exact_deadline(&mut socket, &mut header, deadline)?;
     ensure!(
         &header[..6] == HELLO,
         "Update Ghostex on all three computers."
@@ -222,39 +667,78 @@ fn serve(mut socket: TcpStream, source: IpAddr, handler: &dyn Handler) -> Result
         .lookup(&id)
         .context("Pair removed or not approved")?;
     let peer = &pair.ends[from];
-    match permit {
+
+    // Check source IP and hop BEFORE promoting out of pre-auth into active slots.
+    let hop = header[39];
+    match &permit {
         Permit::Hub => {
             ensure!(
-                header[39] == 1 && peer.address.ip() == source,
+                (hop == HOP_TO_HUB || hop == HOP_HUB_REVOKE) && peer.address.ip() == source,
                 "Invalid backup source"
             );
-            let mut target = connect(pair.ends[1 - from].address, &pair, from, 2)?;
-            target.set_read_timeout(Some(TIMEOUT))?;
-            socket.set_read_timeout(Some(TIMEOUT))?;
+        }
+        Permit::Endpoint { me, backup, .. } => {
+            let direct = hop == HOP_DIRECT && source == peer.address.ip();
+            let forwarded = hop == HOP_FROM_HUB && *backup && source == pair.hub.ip();
+            ensure!(
+                pair.side(me)? != from && (direct || forwarded),
+                "Invalid endpoint"
+            );
+        }
+    }
+
+    // Handle signed Hub revocation right away (bounded 2s deadline, no forwarding).
+    if matches!(permit, Permit::Hub) && hop == HOP_HUB_REVOKE {
+        let mut meta = [0u8; 3];
+        read_exact_deadline(&mut socket, &mut meta, deadline)?;
+        let kind = RevokeKind::from_byte(meta[0]).context("Invalid revocation kind")?;
+        let sig_len = u16::from_be_bytes([meta[1], meta[2]]) as usize;
+        ensure!(sig_len > 0 && sig_len <= 128, "Invalid revocation signature");
+        let mut sig = vec![0u8; sig_len];
+        read_exact_deadline(&mut socket, &mut sig, deadline)?;
+        preauth.release();
+        verify_hub_revoke(&peer.certificate, &id, from, kind, &sig)?;
+        handler.revoke(&id, &peer.server_id, kind)?;
+        connections.close_pair(&id);
+        socket.write_all(&[1])?;
+        socket.flush()?;
+        return Ok(());
+    }
+
+    preauth.release();
+    let _active = limiter
+        .acquire_active(id)
+        .context("Too many concurrent pair connections.")?;
+    let _sock_guard = connections.register(id, &socket);
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+
+    match permit {
+        Permit::Hub => {
+            let mut target = connect(pair.ends[1 - from].address, &pair, from, HOP_FROM_HUB)?;
+            let _target_guard = connections.register(id, &target);
+            if !hub_is_live(handler, &id, &pair) {
+                let _ = target.shutdown(Shutdown::Both);
+                let _ = socket.shutdown(Shutdown::Both);
+                bail!("Pair removed");
+            }
             let mut rx = socket.try_clone()?;
             let mut tx = target.try_clone()?;
-            // Neither side can ask the relay to dial another port. Only copy a bounded stream.
+            // Neither side can ask the relay to dial another port. Only copy a bounded stream,
+            // polling lookup so removal aborts both halves immediately.
             let max = (LIMIT + 256 * 1024) as u64;
+            let aborted = AtomicBool::new(false);
             std::thread::scope(|scope| {
+                let aborted_ref = &aborted;
+                let pair_ref = &pair;
                 scope.spawn(move || {
-                    let _ = std::io::copy(&mut (&mut rx).take(max), &mut tx);
-                    let _ = tx.shutdown(Shutdown::Write);
+                    hub_pump(&mut rx, &mut tx, handler, &id, pair_ref, max, aborted_ref);
                 });
-                let _ = std::io::copy(&mut (&mut target).take(max), &mut socket);
+                hub_pump(&mut target, &mut socket, handler, &id, pair_ref, max, aborted_ref);
                 let _ = socket.shutdown(Shutdown::Both);
             });
         }
-        Permit::Endpoint {
-            me,
-            enabled,
-            backup,
-        } => {
-            let direct = header[39] == 0 && source == peer.address.ip();
-            let forwarded = header[39] == 2 && backup && source == pair.hub.ip();
-            ensure!(
-                pair.side(&me)? != from && (direct || forwarded),
-                "Invalid endpoint"
-            );
+        Permit::Endpoint { me, enabled, .. } => {
+            let direct = hop == HOP_DIRECT && source == peer.address.ip();
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let verify = WebPkiClientVerifier::builder_with_provider(
                 Arc::new(roots(peer)?),
@@ -270,17 +754,47 @@ fn serve(mut socket: TcpStream, source: IpAddr, handler: &dyn Handler) -> Result
                 tls.conn.complete_io(&mut tls.sock)?;
             }
             pin(tls.conn.peer_certificates(), peer)?;
+            let mut mode = [0u8; 1];
+            tls.read_exact(&mut mode)?;
+            match mode[0] {
+                MODE_REVOKE_PAIR => {
+                    handler.revoke(&id, &peer.server_id, RevokeKind::Pair)?;
+                    tls.write_all(&[1])?;
+                    tls.flush()?;
+                    connections.close_pair(&id);
+                    return Ok(());
+                }
+                MODE_REVOKE_BACKUP => {
+                    handler.revoke(&id, &peer.server_id, RevokeKind::Backup)?;
+                    tls.write_all(&[1])?;
+                    tls.flush()?;
+                    return Ok(());
+                }
+                MODE_CALL => {}
+                _ => bail!("Unknown pair command."),
+            }
             tls.write_all(&[enabled as u8])?;
             tls.flush()?;
             if !enabled {
                 return Ok(());
             }
             let request = read_frame(&mut tls)?;
-            if !matches!(handler.lookup(&id),Some((ref current,Permit::Endpoint {enabled:true,backup,..})) if current==&pair && (direct || backup))
-            {
+            if !matches!(
+                handler.lookup(&id),
+                Some((ref current, Permit::Endpoint { enabled: true, backup, .. }))
+                    if current == &pair && (direct || backup)
+            ) {
                 bail!("Pair disabled or removed");
             }
-            frame(&mut tls, &handler.handle(&id, &peer.server_id, request)?)?;
+            let reply = handler.handle(&id, &peer.server_id, request)?;
+            if !matches!(
+                handler.lookup(&id),
+                Some((ref current, Permit::Endpoint { enabled: true, backup, .. }))
+                    if current == &pair && (direct || backup)
+            ) {
+                bail!("Pair disabled or removed");
+            }
+            frame(&mut tls, &reply)?;
         }
     }
     Ok(())
@@ -288,21 +802,312 @@ fn serve(mut socket: TcpStream, source: IpAddr, handler: &dyn Handler) -> Result
 
 /// Run only on the local Tailscale address selected by gxserver.
 pub fn listen(listener: TcpListener, handler: Arc<dyn Handler>) -> Result<()> {
-    let active = Arc::new(AtomicUsize::new(0));
-    for socket in listener.incoming() {
-        let socket = socket?;
-        let source = socket.peer_addr()?.ip();
-        if active.load(Ordering::Relaxed) >= 24 {
+    listen_with_connections(listener, handler, Arc::new(Connections::default()))
+}
+
+pub fn listen_with_connections(
+    listener: TcpListener,
+    handler: Arc<dyn Handler>,
+    connections: Arc<Connections>,
+) -> Result<()> {
+    let limiter = Arc::new(Limiter::default());
+    for accepted in listener.incoming() {
+        let socket = match accepted {
+            Ok(socket) => socket,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock
+                        | ErrorKind::Interrupted
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::ConnectionReset
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let Ok(peer_addr) = socket.peer_addr() else {
+            continue;
+        };
+        let source = peer_addr.ip();
+        if !handler.accepts_source(source) {
             continue;
         }
-        active.fetch_add(1, Ordering::Relaxed);
-        let (count, handler) = (active.clone(), handler.clone());
-        std::thread::Builder::new()
+        let Some(preauth) = limiter.acquire_preauth(source, &socket) else {
+            continue;
+        };
+        let (handler, connections, limiter) =
+            (handler.clone(), connections.clone(), limiter.clone());
+        let _ = std::thread::Builder::new()
             .name("gx-pair".into())
             .spawn(move || {
-                let _ = serve(socket, source, &*handler);
-                count.fetch_sub(1, Ordering::Relaxed);
-            })?;
+                let _ = serve(socket, source, &*handler, &connections, &limiter, preauth);
+            });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    };
+
+    struct TestHandler {
+        pair: Mutex<Option<(Pair, Permit)>>,
+        delay: Duration,
+        revoked: Mutex<Vec<(String, RevokeKind)>>,
+    }
+    impl TestHandler {
+        fn new(pair: Pair, permit: Permit, delay: Duration) -> Self {
+            Self {
+                pair: Mutex::new(Some((pair, permit))),
+                delay,
+                revoked: Mutex::new(Vec::new()),
+            }
+        }
+    }
+    impl Handler for TestHandler {
+        fn lookup(&self, id: &[u8; 32]) -> Option<(Pair, Permit)> {
+            let guard = self.pair.lock().unwrap();
+            let (pair, permit) = guard.as_ref()?;
+            (pair.id == *id).then(|| (pair.clone(), permit.clone()))
+        }
+        fn handle(&self, _id: &[u8; 32], _sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
+            if !self.delay.is_zero() {
+                std::thread::sleep(self.delay);
+            }
+            Ok(request)
+        }
+        fn revoke(&self, id: &[u8; 32], sender: &str, kind: RevokeKind) -> Result<()> {
+            self.revoked.lock().unwrap().push((sender.to_owned(), kind));
+            let mut guard = self.pair.lock().unwrap();
+            if let Some((pair, permit)) = guard.as_mut() {
+                if pair.id == *id {
+                    match (kind, permit) {
+                        (RevokeKind::Pair, _) | (RevokeKind::Backup, Permit::Hub) => {
+                            *guard = None;
+                        }
+                        (RevokeKind::Backup, Permit::Endpoint { backup, .. }) => {
+                            *backup = false;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn m2a_open_hub_connection_closes_immediately_on_pair_removal() {
+        let ep_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ep_addr = ep_listener.local_addr().unwrap();
+        let hub_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub_addr = hub_listener.local_addr().unwrap();
+
+        let id = [7u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), ep_addr).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: hub_addr,
+        };
+        let ep_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Endpoint {
+                me: b,
+                enabled: true,
+                backup: true,
+            },
+            Duration::from_millis(500),
+        ));
+        let hub_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Hub,
+            Duration::ZERO,
+        ));
+        let hub_conns = Arc::new(Connections::default());
+        let ep_h = ep_handler.clone();
+        std::thread::spawn(move || {
+            let _ = listen(ep_listener, ep_h);
+        });
+        let hub_h = hub_handler.clone();
+        let hub_c = hub_conns.clone();
+        std::thread::spawn(move || {
+            let _ = listen_with_connections(hub_listener, hub_h, hub_c);
+        });
+
+        let pair_client = Pair {
+            id,
+            ends: [
+                a.public.clone(),
+                End {
+                    address: "127.0.0.1:0".parse().unwrap(),
+                    ..pair.ends[1].clone()
+                },
+            ],
+            hub: hub_addr,
+        };
+        let removed = Arc::new(AtomicBool::new(false));
+        let hub_rm = hub_handler.clone();
+        let hub_c_rm = hub_conns.clone();
+        let rm_flag = removed.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            *hub_rm.pair.lock().unwrap() = None;
+            hub_c_rm.close_pair(&id);
+            rm_flag.store(true, Ordering::SeqCst);
+        });
+        let result = exchange(&pair_client, &a, b"hello-after-remove", true);
+        assert!(removed.load(Ordering::SeqCst));
+        assert!(
+            result.is_err(),
+            "in-flight hub relay must abort when pair is removed, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn m2b_unauthenticated_idle_sockets_do_not_block_legitimate_pair() {
+        let ep_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ep_addr = ep_listener.local_addr().unwrap();
+
+        let id = [8u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), ep_addr).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "127.0.0.1:2".parse().unwrap(),
+        };
+        let ep_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Endpoint {
+                me: b,
+                enabled: true,
+                backup: false,
+            },
+            Duration::ZERO,
+        ));
+        let ep_h = ep_handler.clone();
+        std::thread::spawn(move || {
+            let _ = listen(ep_listener, ep_h);
+        });
+
+        let mut held = Vec::new();
+        for _ in 0..24 {
+            held.push(TcpStream::connect(ep_addr).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        let result = exchange(&pair, &a, b"legit", false);
+        drop(held);
+        assert!(
+            result.is_ok(),
+            "24 unauthenticated idle sockets must not block legitimate peer: {result:?}"
+        );
+    }
+
+    #[test]
+    fn signed_revocation_works_even_with_access_off_and_rejects_forged_hub_revoke() {
+        let ep_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ep_addr = ep_listener.local_addr().unwrap();
+        let hub_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub_addr = hub_listener.local_addr().unwrap();
+
+        let id = [9u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), ep_addr).unwrap();
+        let attacker =
+            Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: hub_addr,
+        };
+        let ep_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Endpoint {
+                me: b,
+                enabled: false,
+                backup: true,
+            },
+            Duration::ZERO,
+        ));
+        let hub_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Hub,
+            Duration::ZERO,
+        ));
+        let ep_h = ep_handler.clone();
+        std::thread::spawn(move || {
+            let _ = listen(ep_listener, ep_h);
+        });
+        let hub_h = hub_handler.clone();
+        std::thread::spawn(move || {
+            let _ = listen(hub_listener, hub_h);
+        });
+
+        // Forged hub revocation signed with a different key must fail and leave Hub untouched.
+        let mut fake_pair = pair.clone();
+        fake_pair.ends[0] = attacker.public.clone();
+        assert!(revoke_hub(&fake_pair, &attacker, RevokeKind::Pair).is_err());
+        assert!(hub_handler.lookup(&id).is_some());
+
+        // Real endpoint revocation works even while enabled == false.
+        revoke(&pair, &a, RevokeKind::Backup, false).unwrap();
+        assert!(matches!(
+            ep_handler.lookup(&id),
+            Some((_, Permit::Endpoint { backup: false, .. }))
+        ));
+        revoke(&pair, &a, RevokeKind::Pair, false).unwrap();
+        assert!(ep_handler.lookup(&id).is_none());
+
+        // Real signed hub revocation removes the Hub entry.
+        revoke_hub(&pair, &a, RevokeKind::Pair).unwrap();
+        assert!(hub_handler.lookup(&id).is_none());
+    }
+
+    #[test]
+    fn m2a_endpoint_close_aborts_inflight_direct_call() {
+        let ep_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ep_addr = ep_listener.local_addr().unwrap();
+        let id = [10u8; 32];
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), ep_addr).unwrap();
+        let pair = Pair {
+            id,
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "127.0.0.1:2".parse().unwrap(),
+        };
+        let ep_handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Endpoint {
+                me: b,
+                enabled: true,
+                backup: false,
+            },
+            Duration::from_millis(500),
+        ));
+        let ep_conns = Arc::new(Connections::default());
+        let ep_h = ep_handler.clone();
+        let ep_c = ep_conns.clone();
+        std::thread::spawn(move || {
+            let _ = listen_with_connections(ep_listener, ep_h, ep_c);
+        });
+        let ep_rm = ep_handler.clone();
+        let ep_c_rm = ep_conns.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            *ep_rm.pair.lock().unwrap() = None;
+            ep_c_rm.close_pair(&id);
+        });
+        let result = exchange(&pair, &a, b"direct-inflight", false);
+        assert!(
+            result.is_err(),
+            "in-flight direct connection must abort on close_pair: {result:?}"
+        );
+    }
 }
