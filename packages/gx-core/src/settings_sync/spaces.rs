@@ -302,9 +302,12 @@ pub fn apply_spaces_entries(
         .map(|(project, repo)| (project.as_str(), repo.as_str()))
         .collect();
     let place_of_repo = |repo: &str| -> Option<Placement> {
-        let place = value_of("repo", "place", repo)?;
-        Some(match place {
-            Value::Object(place) => match (
+        // CDXC:SettingsSync 2026-12-20 WHY:
+        // #1912: a removal travels as JSON null, decoded as SyncEntry.value = None.
+        // Only a missing key should keep the local placement on reconnect.
+        let entry = entries.get(&key("repo", "place", repo))?;
+        Some(match entry.value.as_ref() {
+            Some(Value::Object(place)) => match (
                 place.get("group").and_then(Value::as_str),
                 place.get("space").and_then(Value::as_str),
             ) {
