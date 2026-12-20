@@ -171,6 +171,7 @@ pub(crate) fn gpui_agents_hub_allowed_roots(home: &Path) -> Vec<PathBuf> {
         home.join(".pi").join("agent"),
         home.join(".qoder"),
         home.join(".rovo"),
+        home.join(".rovodev"),
     ]
     .into_iter()
     .filter_map(|path| canonicalize_simplified(&path).ok())

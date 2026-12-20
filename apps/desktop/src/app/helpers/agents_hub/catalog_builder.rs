@@ -564,6 +564,19 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
                 None,
             )],
         ),
+        (
+            "skill-rovo-dev-cli",
+            builder.home_path(&[".rovodev", "skills"]),
+            "Rovo Dev CLI (acli rovodev) global skill installed under ~/.rovodev/skills.",
+            "Rovo Dev CLI (acli rovodev) system skill installed under ~/.rovodev/skills.",
+            vec![gpui_agents_hub_profile(
+                "rovo-dev",
+                "Rovo Dev CLI skills",
+                builder.home_path(&[".rovodev"]),
+                builder.home_path(&[".rovodev", "skills"]),
+                None,
+            )],
+        ),
     ];
     let mut skill_copies = Vec::new();
     for (id_prefix, root, description, system_description, profiles) in skill_roots {
