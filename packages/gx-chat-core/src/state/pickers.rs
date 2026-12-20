@@ -56,6 +56,9 @@ pub struct PickersState {
     /// The scoped key the outbox above was last read for, so a draft session that latches its
     /// agent re-reads rather than keeping the plain key's record.
     pub model_outbox_key: Option<String>,
+    /// An early pick belongs to this chat and agent until the server confirms the queue
+    /// and the draft's final storage key. Never serialize this provisional key.
+    pub early_model_pick: Option<(String, Option<String>, ModelSelectionIntent)>,
     /// The delivery in flight: the request id and the intent id it carries.
     ///
     /// `computeModelSelectionOutbox`'s delivery `useEffect` keeps one operation per session key in

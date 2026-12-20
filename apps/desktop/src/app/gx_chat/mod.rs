@@ -81,7 +81,11 @@ pub(crate) use read_aloud::{
     read_aloud_dictating, read_aloud_on_screen, read_aloud_speech_ended, read_aloud_stop,
     read_aloud_voice_conversation,
 };
-pub(crate) use transport::{current_model_catalog, model_favorites, toggle_model_favorite};
+#[cfg(not(ghostex_web))]
+pub(crate) use transport::current_model_catalog_value;
+pub(crate) use transport::{
+    current_model_catalog, model_favorites, toggle_model_favorite, write_model_favorites,
+};
 #[cfg(not(ghostex_web))]
 pub(crate) use worker::flush_pending_writes;
 pub(crate) use worker::{ChatHostHandle, nudge_settings, set_endpoint};

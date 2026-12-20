@@ -203,7 +203,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     );
     // `chat.pendingModelSelection !== undefined && provider !== undefined`: absent means the
     // daemon never carried the field, which is the "cannot queue a model" state.
-    let can_pick_model = !state.session.pending_model_selection.is_absent() && provider.is_some();
+    // Before the first server read/snapshot arrives (`state.messages.snapshot.is_none()`), allow
+    // picking right away so a brand-new session's model picker is immediately interactive; the
+    // outbox holds the pick optimistically and delivers it once the server read confirms support.
+    let can_pick_model = (!state.session.pending_model_selection.is_absent()
+        || state.messages.snapshot.is_none())
+        && provider.is_some();
     let queued_controls = state.session.non_cli_mode
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
