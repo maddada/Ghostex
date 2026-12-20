@@ -780,6 +780,28 @@ impl SettingsOpenRequest {
     }
 }
 
+/// What the Default agent row asks for before it reads the facts again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DefaultAgentAction {
+    Read,
+    /// The setting was just picked in the row: it is the choice again where a chat's pick had
+    /// taken over ("one choice for every project").
+    Picked,
+    /// Every project and Space forgets its own pick.
+    UseEverywhere,
+}
+
+/// What the Default agent row shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DefaultAgentFacts {
+    /// The agent a project without its own pick starts now.
+    pub(crate) current: Option<String>,
+    /// The names of the projects (or Spaces) that keep starting another agent than the default.
+    pub(crate) others: Vec<String>,
+    /// `others` are Spaces: Remember the agent you pick is Per Space.
+    pub(crate) others_are_spaces: bool,
+}
+
 /// What the Settings modal asks the app to do. The native twin of the React modal's props
 /// (`onPatch`, `onChange`, `onClose`) and of every `vscode.postMessage` it made.
 pub(crate) enum SettingsModalCommand {
@@ -836,8 +858,8 @@ pub(crate) enum SettingsModalCommand {
     /// The agent new chats start with and the projects that keep another one, for Settings > Agents
     /// > Default agent, after doing `action` (gx_store/default_agent.rs).
     DefaultAgent {
-        action: crate::app::gx_store::DefaultAgentAction,
-        reply: Box<dyn FnOnce(crate::app::gx_store::DefaultAgentFacts, &mut gpui::App)>,
+        action: DefaultAgentAction,
+        reply: Box<dyn FnOnce(DefaultAgentFacts, &mut gpui::App)>,
     },
     /// Writes `text` to the clipboard with the app's copy feedback (`playCopySound` and the
     /// "Copied!" bubble) the React copy buttons gave.

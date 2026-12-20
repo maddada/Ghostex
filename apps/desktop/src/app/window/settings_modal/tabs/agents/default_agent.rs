@@ -2,15 +2,14 @@
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, SELECT_WIDTH, setting_row, settings_button, static_note,
+    ButtonVariant, RowSpec, setting_row, settings_button, static_note,
 };
-use super::super::super::model::SettingsModalCommand;
+use super::super::super::model::{DefaultAgentAction, DefaultAgentFacts, SettingsModalCommand};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::AgentsTab;
 use super::model::AgentButton;
 use super::select::DropdownOption;
-use crate::app::gx_store::{DefaultAgentAction, DefaultAgentFacts};
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
 use std::rc::Rc;
@@ -19,6 +18,8 @@ pub(super) const DEFAULT_AGENT: &str =
     ghostex_settings_catalog::default_agent::DEFAULT_AGENT_SETTING_KEY;
 /// The Advanced row for the agent of the prompts Ghostex writes (`defaultPromptAgentId`).
 pub(super) const PROMPT_AGENT_LABEL: &str = "Agent for Ghostex's own prompts";
+/// Wide enough for "Last one you picked" beside its logo.
+const CONTROL_WIDTH: f32 = 224.0;
 /// How many projects the line under the row names before it counts the rest.
 const NAMED_OTHERS: usize = 3;
 /// A select with this many options gets a search box.
@@ -150,7 +151,7 @@ impl AgentsTab {
             Some(&shown),
             "",
             options.len() >= SEARCHABLE_OPTIONS,
-            Some(SELECT_WIDTH),
+            Some(CONTROL_WIDTH),
             false,
             None,
             |page, value, _window, cx| page.pick_default_agent(value, cx),

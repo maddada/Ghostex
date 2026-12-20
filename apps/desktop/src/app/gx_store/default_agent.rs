@@ -5,28 +5,7 @@
 use ghostex_gx_core::{AgentChoicePlace, AgentChoiceScope, MachineId};
 
 use crate::GhostexGpuiApp;
-
-/// What the Default agent row asks for before it reads the facts again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DefaultAgentAction {
-    Read,
-    /// The setting was just picked in the row: it is the choice again where a chat's pick had
-    /// taken over ("one choice for every project").
-    Picked,
-    /// Every project and Space forgets its own pick.
-    UseEverywhere,
-}
-
-/// What the Default agent row shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DefaultAgentFacts {
-    /// The agent a project without its own pick starts now.
-    pub(crate) current: Option<String>,
-    /// The names of the projects (or Spaces) that keep starting another agent than the default.
-    pub(crate) others: Vec<String>,
-    /// `others` are Spaces: Remember the agent you pick is Per Space.
-    pub(crate) others_are_spaces: bool,
-}
+use crate::app::window::settings_modal::model::{DefaultAgentAction, DefaultAgentFacts};
 
 impl GhostexGpuiApp {
     pub(crate) fn gx_store_default_agent(

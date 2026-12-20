@@ -172,7 +172,7 @@ pub(crate) struct AgentsTab {
     /// Each agent's Default model picker, by agent id (default_model_picker.rs).
     default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
     /// The agent new chats start with and the projects that keep another one (default_agent.rs).
-    default_agent_facts: crate::app::gx_store::DefaultAgentFacts,
+    default_agent_facts: super::super::model::DefaultAgentFacts,
     /// Which rows the Agent roles, Defaults, Home folder and hooks cards draw on this pass: the
     /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
     /// machine's page).
