@@ -285,7 +285,7 @@ fn read_cached(
             parse_remote_snapshot_bytes(&bytes, prev_fingerprint, broadcast)
         }
         FetchSnapshot::Fallback => read_legacy_lists(computer, broadcast),
-        FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached right now"),
+        FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached"),
     }
 }
 
@@ -315,7 +315,7 @@ fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutco
                 fingerprint: None,
             }
         }
-        _ => ReadOutcome::Unavailable("Can't be reached right now"),
+        _ => ReadOutcome::Unavailable("Can't be reached"),
     }
 }
 
@@ -669,13 +669,13 @@ fn parse_remote_snapshot_bytes(
         return ReadOutcome::Unchanged;
     }
     let Ok(envelope) = serde_json::from_slice::<SnapshotEnvelope<'_>>(bytes) else {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     };
     if envelope.ok == Some(false) {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     }
     let Some(snapshot) = envelope.result.and_then(|result| result.snapshot) else {
-        return ReadOutcome::Unavailable("Can't be reached right now");
+        return ReadOutcome::Unavailable("Can't be reached");
     };
     let grouped = grouped_from_snapshot(&snapshot, broadcast);
     ReadOutcome::Updated {

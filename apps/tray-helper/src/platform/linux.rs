@@ -137,13 +137,13 @@ fn menu_items(entries: &[Entry], working: u32, confirm: bool) -> Vec<MenuItem<Gh
         .iter()
         .map(|entry| match entry {
             Entry::Separator => MenuItem::Separator,
-            Entry::Label { text } => StandardItem {
+            Entry::Label { text, .. } => StandardItem {
                 label: label(text),
                 enabled: false,
                 ..Default::default()
             }
             .into(),
-            Entry::Item { text, action } if action == "stop" && !confirm => {
+            Entry::Item { text, action, .. } if action == "stop" && !confirm => {
                 // No program here can show a confirm window: the row asks in a submenu instead.
                 let (_, detail) = actions::stop_question(working);
                 SubMenu {
@@ -161,7 +161,7 @@ fn menu_items(entries: &[Entry], working: u32, confirm: bool) -> Vec<MenuItem<Gh
                 }
                 .into()
             }
-            Entry::Item { text, action } => match Action::from_id(action) {
+            Entry::Item { text, action, .. } => match Action::from_id(action) {
                 Some(found) => activate_item(&label(text), found, true),
                 None => MenuItem::Separator,
             },

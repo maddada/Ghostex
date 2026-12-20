@@ -9983,7 +9983,8 @@ in Ghostex), then your projects with their working, needs-you and done
 sessions. While you are connected to other computers and the app is open, there
 is one row per computer instead, with its projects inside (they count in the
 number too). Long lists continue in a submenu such as "4 more computers", and
-on Omarchy the menu scrolls when it is taller than the screen. Below that:
+on Omarchy the menu scrolls when it is taller than the screen. Long names end
+in "…"; on Omarchy, point at one to read it in full. Below that:
 Update to a new version when there is one,
 Broadcast mode, Start at login, Restart server (your agents keep running) and Stop server,
 which asks first. On macOS it replaces the menu bar item the app showed
