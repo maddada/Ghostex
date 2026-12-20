@@ -274,8 +274,8 @@ impl GhostexGpuiApp {
         let server_has_question =
             session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
         let effective_pending_questions = optimistic_pings.unwrap_or(server_pending_questions);
-        let question = !hides_status
-            && optimistic_pings.map_or(server_has_question, |count| count > 0);
+        let question =
+            !hides_status && optimistic_pings.map_or(server_has_question, |count| count > 0);
         let question_fill = super::status::pending_question_fill(
             &hud["settings"],
             !hides_status && effective_pending_questions > 0,

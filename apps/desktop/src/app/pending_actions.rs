@@ -101,10 +101,7 @@ pub(crate) fn register_chat_view(chat: WeakEntity<NativeChatView>, cx: &mut App)
 
 /// Currently in-flight Live page submits for `chat_machine_id`, replayed into a newly started
 /// chat runtime so a reopened or refreshed chat never flashes an already-submitted page.
-pub(crate) fn in_flight_page_submits(
-    chat_machine_id: &str,
-    cx: &App,
-) -> Vec<(String, bool, i64)> {
+pub(crate) fn in_flight_page_submits(chat_machine_id: &str, cx: &App) -> Vec<(String, bool, i64)> {
     let Some(queue) = cx.try_global::<PendingActions>() else {
         return Vec::new();
     };
@@ -150,7 +147,9 @@ pub(crate) fn enqueue_live_page_submit(
     let action = PendingAction {
         id: format!(
             "page\u{1f}{}\u{1f}{page_id}",
-            machine_id.as_deref().unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID)
+            machine_id
+                .as_deref()
+                .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID)
         ),
         kind: page_action_kind(body),
         subject,
@@ -398,7 +397,10 @@ fn run_command(command: PendingActionCommand, cx: &mut App) {
         PendingActionCommand::Dismiss(id) => {
             let removed = {
                 let queue = cx.global_mut::<PendingActions>();
-                let pos = queue.queued.iter().position(|queued| queued.action.id == id);
+                let pos = queue
+                    .queued
+                    .iter()
+                    .position(|queued| queued.action.id == id);
                 pos.map(|idx| queue.queued.remove(idx).action)
             };
             forget(id, cx);

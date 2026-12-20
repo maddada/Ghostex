@@ -526,7 +526,10 @@ pub(crate) fn pending_question_fill(
 pub(crate) struct OptimisticSidebarPings {
     by_session: std::collections::HashMap<
         String,
-        Vec<(gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>, u64)>,
+        Vec<(
+            gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+            u64,
+        )>,
     >,
 }
 

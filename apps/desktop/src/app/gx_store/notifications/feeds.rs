@@ -554,8 +554,7 @@ impl GhostexGpuiApp {
         host.optimistically_seen
             .retain(|machine, _| listed(machine));
         host.pending_ops.retain(|machine, _| listed(machine));
-        host.last_applied_epoch
-            .retain(|machine, _| listed(machine));
+        host.last_applied_epoch.retain(|machine, _| listed(machine));
         host.remote_machines = machines
             .iter()
             .filter(|(machine, ..)| !machine.is_local())

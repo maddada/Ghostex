@@ -189,10 +189,10 @@ impl GhostexGpuiApp {
                     } else {
                         PendingFeedOpKind::ClearAll(ids)
                     };
-                    let Some((op_id, _)) =
-                        self.gx_store
-                            .notifications
-                            .begin_op(&machine, op_kind, seen_items)
+                    let Some((op_id, _)) = self
+                        .gx_store
+                        .notifications
+                        .begin_op(&machine, op_kind, seen_items)
                     else {
                         continue;
                     };

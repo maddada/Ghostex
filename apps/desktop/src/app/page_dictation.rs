@@ -106,8 +106,7 @@ impl PageDictation {
                                 .as_str()
                                 .and_then(crate::app::window::visual_page_modal::page_id)
                                 .is_some_and(|id| id == expected_id);
-                            if let Some(body) =
-                                message["body"].as_str().filter(|_| from_this_page)
+                            if let Some(body) = message["body"].as_str().filter(|_| from_this_page)
                             {
                                 let subject = message["title"]
                                     .as_str()
