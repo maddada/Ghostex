@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## 13.10.0 - 2026-12-21
+
+**Ghostex 13.10.0 is out.** Attach a secret without typing it into a message, start chats on linked computers, and see your latest Claude limits across devices.
+
+### 💬 Chat
+
+- **Attach a secret from the chat box.** On your computer or phone, a private file appears beside your message. Its contents stay out of the draft and chat export.
+- **New chats show the model that actually started.** If Ghostex is still checking, the picker waits to show a model name.
+- **Answered requests take up less space.** Approvals turn into short rows like other reports, and extra gaps around thoughts are gone.
+- **Expanding the chat box keeps older messages above it.** You won’t see or accidentally click a message through the box.
+- **Skip permissions now covers Codex tool requests.** You won’t have to approve those calls again when this mode is on.
+- **Find Codex startup warnings in Settings > Connectors.** If an MCP server fails to start, you can check it there without a warning interrupting your chat.
+- **Screenshot approvals can cover one project folder.** Allow new PNG files there when an agent checks a Live page. Replacing an existing file still needs separate permission.
+
+### 📥 Inbox
+
+- **Long text and code wrap in cards by default.** Your chat wrap setting stays the same.
+- **Replies and Live page answers show up right away.** The bell and unread counts update with them. If sending fails, you can recover your draft.
+
+### 🖥️ Linked computers
+
+- **Choose a linked computer in New Session.** Linked computers also appear in the sidebar, and sending a message to a busy computer gives it more time to answer.
+- **Set Agent access for each computer.** Open its menu in Devices. If you choose Off, Ghostex remembers it.
+- **Claude Swap shows the latest limits from your connected computers.** Check them on your computer or phone without moving your sign-in.
+- **Remote screen accepts your answer on the sharing computer.** Requests from an earlier round of sharing expire, thanks to @suatkocar.
+- **One window guides you through Mac screen permissions.** Approved viewers can reconnect when the permissions are ready.
+
+### 🎨 Settings and appearance
+
+- **The Experience preview stays beside the controls** and shrinks to fit smaller windows.
+- **Settings search puts available options first.** Matches from extensions you don’t have are grouped below them.
+- **New Session tips use the same background as the chat box.**
+
+### 📱 On the phone
+
+- **Recent Projects opens with up to 30 entries.** Open the full list to load older projects without slowing down the initial connection.
+- **iPhone keeps the connection open longer** while chat finishes reconnecting. We also fixed a crash when the chat layout kept resizing.
+- **Open screen points you to the right settings** on your phone or computer and gives you a shortcut back to Connection, thanks to @suatkocar.
+
+### 🛠️ Desktop fixes
+
+- **Mac page previews pause while you’re idle** so the display can sleep.
+- **Windows fixes a crash while typing** when Ghostex puts a hidden page to sleep.
+- **Antigravity usage works on Linux computers without a desktop.** Switching accounts also clears readings that can’t be matched to the current account.
+- **Codex Swap checks that Linux terminals are restored**, thanks to @Yuanpeng-Li.
+- **Rovo Dev finds shared skills again.** Agents Hub also lists skills from the older Rovo Dev CLI, thanks to @sraizada42.
+
 ## 13.9.0 - 2026-12-20
 
 **Ghostex 13.9.0 is out.** Ghostex tools work again in Native Codex chats on Linux. You can also set how loud notifications sound on your computer.
