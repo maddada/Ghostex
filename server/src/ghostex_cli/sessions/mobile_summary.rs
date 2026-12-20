@@ -919,7 +919,11 @@ fn to_mobile_session_summary(session: &Value) -> Value {
      * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
      * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
      */
-    insert_js(&mut map, "queuedPromptCount", &[s("queuedPromptCount")]);
+    insert_js(
+        &mut map,
+        "queuedPromptCount",
+        &[s("queuedUserPromptCount"), s("queuedPromptCount")],
+    );
     insert_js(
         &mut map,
         "queuedPromptFailedCount",
