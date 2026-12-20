@@ -382,8 +382,8 @@ impl NativeChatView {
                 .pb(px(10.0 * s))
                 .rounded(px(16.0 * s))
                 // CDXC:Onboarding 2026-12-20 DECISION: Match the chat box (Q2071).
-                // Flatten its tint so artwork cannot show through the tip text.
-                .bg(p.composer_background_opaque())
+                // Keep the same transparency over artwork. Flattening the tint made the tip darker.
+                .bg(p.composer_background)
                 .border_1()
                 .border_color(p.composer_border)
                 .flex()
