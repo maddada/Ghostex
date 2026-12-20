@@ -183,6 +183,9 @@ async fn run(op: Operation) -> Result<String, String> {
             let reply = end
                 .request(json!({"action":"removeBackup","id":id}))
                 .await?;
+            if reply.get("peerNotified").is_none() {
+                return Ok("Backup stopped on this computer. Only the direct link remains.".into());
+            }
             if reply["peerNotified"] == false || reply["hubNotified"] == false {
                 return Ok("Backup removed here. Reconnect any offline computer to remove its backup entry too.".into());
             }
@@ -194,6 +197,9 @@ async fn run(op: Operation) -> Result<String, String> {
                     .request(json!({"action":"remove","id":id,"enabled":Value::Null}))
                     .await
                     .map_err(|error| format!("{error} Check Approved pairs on both computers."))?;
+                if reply.get("peerNotified").is_none() {
+                    return Ok("Pair removed on this backup computer. Also remove the pair on any offline endpoint.".into());
+                }
                 if reply["peerNotified"] == false || reply["hubNotified"] == false {
                     return Ok("Pair removed here. An offline computer couldn't be reached; remove the pair there too if needed.".into());
                 }
@@ -289,6 +295,11 @@ impl GhostexGpuiApp {
             let Ok(listed) = call(None, json!({"action":"list"})).await else {
                 return;
             };
+            let local_server = listed["serverId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or(local_server);
             let rows = listed["pairs"].as_array().cloned().unwrap_or_default();
             for row in rows {
                 let id = &row["id"];
@@ -396,7 +407,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.pairs;
                 panel.refreshing = false;
-                if let Ok(_) = listed {
+                if listed.is_ok() {
                     panel.loaded = true;
                     panel.rows = parsed_rows;
                     if local_sid.is_some() {
