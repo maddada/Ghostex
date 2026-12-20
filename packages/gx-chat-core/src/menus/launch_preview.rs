@@ -80,11 +80,23 @@ mod tests {
                 })),
                 ChatContext::default(),
             );
+            // The staged host supplies both events synchronously before drawing.
+            core.handle(
+                Event::ComposerBootRead(Box::new(crate::ComposerBootRead {
+                    session_key: "staged".into(),
+                    client_id: "staged".into(),
+                    ..Default::default()
+                })),
+                ChatContext::default(),
+            );
             let options = super::super::options::compute_native_chat_options(
                 core.state(),
                 &ChatContext::default(),
             );
             assert!(options.can_pick_model);
+            let document = serde_json::to_value(core.document()).unwrap();
+            let pill = &document["modelMenu"]["pill"];
+            assert!(pill["label"].as_str().unwrap().starts_with(label), "{pill}");
             assert!(options
                 .option_labels
                 .model_display
