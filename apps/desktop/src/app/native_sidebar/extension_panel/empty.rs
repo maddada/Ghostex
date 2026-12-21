@@ -28,6 +28,17 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let button = action.map(|action| {
+            if action.coordinator_submit().is_some() {
+                return self.render_panel_review(
+                    format!("ext-review-{}-{}", place.ui_key(), block.id),
+                    place,
+                    &block.id,
+                    None,
+                    action,
+                    appearance,
+                    cx,
+                );
+            }
             let action = action.clone();
             let click_place = place.clone();
             let click_block = block.id.clone();
@@ -57,6 +68,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }))
+                .into_any_element()
         });
         v_flex()
             .w_full()

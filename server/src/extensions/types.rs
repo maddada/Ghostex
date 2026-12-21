@@ -244,6 +244,9 @@ pub enum ExtensionPermission {
     /// (`/api/ext/v1/sessionMessage`).
     #[serde(rename = "sessions.message")]
     SessionsMessage,
+    /// One explicit click on a displayed coordinator message, scoped to the named project.
+    #[serde(rename = "coordinators.message")]
+    CoordinatorsMessage,
     /// Its manifest's `agentNote` joins the note ordinary agent sessions get at start and resume.
     ///
     /// CDXC:Extensions 2026-11-16 DECISION:
@@ -283,6 +286,7 @@ impl ExtensionPermission {
             Self::AgentsStart => "agents.start",
             Self::AgentsMessage => "agents.message",
             Self::SessionsMessage => "sessions.message",
+            Self::CoordinatorsMessage => "coordinators.message",
             Self::AgentsNote => "agents.note",
             Self::ViewsOpen => "views.open",
             Self::ComposerRead => "composer.read",

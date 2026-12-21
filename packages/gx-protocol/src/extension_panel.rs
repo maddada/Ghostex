@@ -294,7 +294,7 @@ pub enum PanelAction {
     /// A session ref (`<projectId>:<sessionId>`).
     FocusSession(String),
     NewAgent(NewAgentAction),
-    /// Opens the project's main coordinator with text added to its chat box, not sent. A client
+    /// Opens a draft by default. With explicit send permission a click can submit it. A client
     /// older than this action cannot read it and leaves the panel out (see [`ExtensionPanels`]).
     MessageCoordinator(MessageCoordinatorAction),
     /// An `https://` (or loopback `http://`) address, opened in the browser.
@@ -305,9 +305,20 @@ pub enum PanelAction {
 }
 
 impl PanelAction {
+    /// Direct sends get a Ghostex-owned preview and button, even if placed in a menu.
+    pub fn coordinator_submit(&self) -> Option<&MessageCoordinatorAction> {
+        match self {
+            Self::MessageCoordinator(message) if message.submit == Some(true) => Some(message),
+            _ => None,
+        }
+    }
+
     /// The scoped permission a client checks before it runs this action.
     pub fn required_permission(&self) -> Option<&'static str> {
         match self {
+            Self::MessageCoordinator(message) if message.submit == Some(true) => {
+                Some("coordinators.message")
+            }
             Self::OpenProject(_) | Self::FocusSession(_) | Self::MessageCoordinator(_) => {
                 Some("sessions.open")
             }
@@ -329,15 +340,17 @@ pub struct NewAgentAction {
     pub agent: Option<String>,
 }
 
-/// CDXC:Extensions 2026-12-18 DECISION:
-/// Issue #1812: a sidebar extension hands a task to the coordinator already running in a project: the tap opens that project's main coordinator and adds `draft` after what its chat box holds, unsent, so the user reviews and sends it. A project with no coordinator refuses the tap with a notice. It needs "Open projects and sessions" (`sessions.open`) because nothing is sent without the user.
+/// CDXC:Extensions 2026-12-21 DECISION:
+/// #2009, user on “One click to send a review”: show the destination and message, ask for permission at install, then send on the click without a confirmation or changing the user's draft. #1812 stays the default: sessions.open alone opens a draft. Older clients ignore submit and still need sessions.open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageCoordinatorAction {
     /// A project path or id.
     pub project: String,
-    /// Text added to the coordinator's chat box, not sent.
+    /// Text appended to a draft, or the entire message for a direct send.
     pub draft: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

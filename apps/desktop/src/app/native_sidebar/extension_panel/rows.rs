@@ -67,6 +67,35 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let mut reviews =
+            super::coordinator::reviews(row.action.as_ref(), row.menu.as_deref()).peekable();
+        if reviews.peek().is_some() {
+            let mut base = row.clone();
+            super::coordinator::without_reviews(&mut base.action, &mut base.menu);
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .child(self.render_native_panel_row(
+                    &base,
+                    element_id.clone(),
+                    place,
+                    block_id,
+                    appearance,
+                    cx,
+                ))
+                .children(reviews.enumerate().map(|(i, action)| {
+                    self.render_panel_review(
+                        format!("{element_id}-review-{i}"),
+                        place,
+                        block_id,
+                        row.id.as_deref(),
+                        action,
+                        appearance,
+                        cx,
+                    )
+                }))
+                .into_any_element();
+        }
         if row.project.is_some() || row.session.is_some() {
             return self
                 .render_native_panel_ref_row(row, element_id, place, block_id, appearance, cx);

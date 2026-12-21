@@ -31,6 +31,17 @@ impl GhostexGpuiApp {
             .px(px(6.0 * scale))
             .gap(px(6.0 * scale))
             .children(items.iter().enumerate().map(|(index, button)| {
+                if button.action.coordinator_submit().is_some() {
+                    return self.render_panel_review(
+                        format!("ext-review-{}-{}-{index}", place.ui_key(), block.id),
+                        place,
+                        &block.id,
+                        button.id.as_deref(),
+                        &button.action,
+                        appearance,
+                        cx,
+                    );
+                }
                 let primary = button.style.as_deref() == Some("primary");
                 let allowed = panel_action_allowed(&button.action, &place.granted_permissions);
                 let click_place = place.clone();

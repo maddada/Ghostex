@@ -799,6 +799,7 @@ pub(crate) fn permission_label(permission: &str) -> String {
         "agents.start" => "Start agents",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
+        "coordinators.message" => "Send to a coordinator on click",
         "agents.note" => "Tell new agent sessions about it",
         "views.open" => "Open its view in the side panel",
         other => other,
@@ -819,6 +820,9 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "sessions.open" => "Open a project or session when you click it in its panel.",
         "agents.start" => "Start a new agent when you click it in its panel.",
         "agents.message" => "An agent can send it updates about its own thread.",
+        "coordinators.message" => {
+            "When you tap Send in its panel, the message shown goes to the named project's main coordinator."
+        }
         "sessions.message" => {
             "When you tap a button in a thread's panel, it can send that thread one short message."
         }

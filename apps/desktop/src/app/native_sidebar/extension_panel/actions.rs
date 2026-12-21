@@ -69,6 +69,7 @@ fn permission_label(permission: &str) -> &'static str {
         "sessions.read" => "See your sessions",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
+        "coordinators.message" => "Send to a coordinator on click",
         "agents.note" => "Tell new agent sessions about it",
         "views.open" => "Open its view in the side panel",
         _ => "this permission",
@@ -133,6 +134,11 @@ impl GhostexGpuiApp {
                     new_agent.draft.as_deref(),
                     cx,
                 );
+            }
+            PanelAction::MessageCoordinator(message)
+                if message.submit == Some(true) && place.can_submit() =>
+            {
+                self.submit_panel_review(place, block_id, item_id, message, cx);
             }
             PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
                 place,
@@ -356,15 +362,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The web build draws no extension panels (CDXC:Extensions 2026-11-14), so no tap gets here.
     #[cfg(ghostex_web)]
     fn add_to_native_panel_coordinator_draft(
         &mut self,
-        _project_id: &str,
-        _session_id: &str,
-        _draft: &str,
-        _cx: &mut gpui::Context<Self>,
+        project_id: &str,
+        session_id: &str,
+        draft: &str,
+        cx: &mut gpui::Context<Self>,
     ) {
+        let session = SessionKey::local(project_id, session_id);
+        self.ensure_native_chat(&session, cx)
+            .update(cx, |view, cx| view.append_prompt(draft, cx));
     }
 
     /// A tap in the sidebar's extension mode, or in the panel below Projects while a mode is
