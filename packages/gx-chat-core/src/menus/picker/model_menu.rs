@@ -531,6 +531,44 @@ pub fn model_menu_rows(
     model_menu_rows_with_side_list(entries, tab, query, favorites, current, legacy_open, None)
 }
 
+/// CDXC:AgentProviders 2026-12-21 WHY: An ACP agent can offer a free and a paid
+/// model with the same name. Make the difference visible before a click or tap,
+/// even in search and favorites. Keep the catalog label and selection key intact.
+fn acp_row_labels(entries: &ModelMenuEntries) -> impl Fn(&ModelMenuEntry) -> String + '_ {
+    use crate::menus::catalog::chat_model_label;
+    use std::collections::HashMap;
+
+    let mut names = HashMap::new();
+    let mut details = HashMap::new();
+    for provider in [
+        ModelPickerProvider::Acp,
+        ModelPickerProvider::Kiro,
+        ModelPickerProvider::Fx,
+    ] {
+        for entry in entries_of(entries, provider.as_str()) {
+            let name = (provider, chat_model_label(&entry.label));
+            *names.entry(name).or_insert(0) += 1;
+            if let Some(text) = entry.description.as_deref() {
+                *details.entry((name, text)).or_insert(0) += 1;
+            }
+        }
+    }
+    move |entry| {
+        let name = (entry.provider, chat_model_label(&entry.label));
+        if names.get(&name).copied().unwrap_or(0) < 2 {
+            return entry.label.clone();
+        }
+        let detail = entry
+            .description
+            .as_deref()
+            .filter(|text| details.get(&(name, *text)) == Some(&1))
+            .unwrap_or(&entry.value);
+        // The picker row is one line. Its info button still has the complete original text.
+        let detail = detail.replace(['\r', '\n'], " ");
+        format!("{} · {detail}", entry.label)
+    }
+}
+
 /// [`model_menu_rows`] with the backend whose models are listed under its row.
 pub fn model_menu_rows_with_side_list(
     entries: &ModelMenuEntries,
@@ -627,6 +665,7 @@ pub fn model_menu_rows_with_side_list(
             current.provider == entry.provider && current.value == entry.value
         })
     };
+    let row_label = acp_row_labels(entries);
     let model_row = |entry: &ModelMenuEntry, favorite: bool, folded: bool| ModelMenuRow {
         key: model_menu_favorite_key(entry.provider.as_str(), &entry.value),
         favorite,
@@ -638,6 +677,7 @@ pub fn model_menu_rows_with_side_list(
         degraded: false,
         side_list: None,
         entry: ModelMenuEntry {
+            label: row_label(entry),
             // Only the rows inside the Legacy models list say so, so a client can find where
             // that list starts (the phone puts its toggle before the first of them).
             legacy: folded,
@@ -672,7 +712,7 @@ pub fn model_menu_rows_with_side_list(
                     .iter()
                     .map(|entry| ModelMenuSideListChoice {
                         value: entry.value.clone(),
-                        label: entry.label.clone(),
+                        label: row_label(entry),
                         selected: is_selected(entry),
                     })
                     .collect(),

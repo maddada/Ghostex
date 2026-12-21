@@ -44,6 +44,29 @@ impl CachedSessionChatScreenState {
     }
 }
 
+/// CDXC:AgentProviders 2026-12-21 WHY: An SSH phone drops an unchanged read.
+/// A config_option_update can change only a description, without touching the
+/// transcript. Hash the cached lineup (including its selected ID), never the
+/// detection timestamp or a fresh probe on the long-poll loop.
+pub(crate) fn hash_cached_acp_models(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    hasher: &mut impl std::hash::Hasher,
+) {
+    use std::hash::Hash;
+    let Ok(cache) = state.session_chat_option_cache.lock() else {
+        return;
+    };
+    if let Some(catalog) = cache
+        .get(&session_observer_key(project_id, session_id))
+        .and_then(|entry| entry.value.options.as_ref())
+        .and_then(|options| options.selection.model_catalog.as_ref())
+    {
+        catalog.hash(hasher);
+    }
+}
+
 pub(crate) fn cached_session_chat_screen_state(
     state: &AppState,
     project_id: &str,

@@ -234,15 +234,12 @@ pub(crate) fn config_state(family: &str, config_options: &Value) -> ConfigState 
     let available_models = parsed
         .available_models
         .into_iter()
-        .filter_map(|entry| {
-            let id = entry.get("modelId").and_then(Value::as_str)?.to_string();
-            let name = entry
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_string();
-            let full = prefix(&id);
-            Some(json!({ "modelId": full, "id": full, "name": name, "group": backend }))
+        .filter_map(|mut entry| {
+            let full = prefix(entry.get("modelId")?.as_str()?);
+            entry["modelId"] = json!(full);
+            entry["id"] = json!(full);
+            entry["group"] = json!(backend);
+            Some(entry)
         })
         .collect();
     ConfigState {
@@ -423,6 +420,11 @@ pub(crate) fn model_catalog_json(
                 "label": label,
                 "efforts": efforts,
             });
+            if let Some(description) = super::omp_elicitation::model_description(entry)
+                .filter(|text| *text != label.trim())
+            {
+                row["description"] = json!(description);
+            }
             if let Some(group) = entry
                 .get("group")
                 .and_then(Value::as_str)
@@ -486,31 +488,9 @@ fn select_entries(config_options: &Value, id: &str) -> Vec<(String, String)> {
     let Some(options) = find_select(config_options, id).and_then(|item| item.get("options")) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut push = |entry: &Value| {
-        if let Some(value) = entry
-            .get("value")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let label = entry
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(value);
-            out.push((value.to_string(), label.to_string()));
-        }
-    };
-    for item in options.as_array().into_iter().flatten() {
-        if let Some(nested) = item.get("options").and_then(Value::as_array) {
-            nested.iter().for_each(&mut push);
-        } else {
-            push(item);
-        }
-    }
-    out
+    super::omp_elicitation::config_option_entries(options)
+        .map(|(value, label, _)| (value.to_owned(), label.to_owned()))
+        .collect()
 }
 
 fn select_values(config_options: &Value, id: &str) -> Option<Vec<String>> {
