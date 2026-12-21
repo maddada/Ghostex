@@ -112,6 +112,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             state.session.resource_index.view().projection_digest()
         },
         answered_page_ids: state.extras.panels.answered_page_ids.clone(),
+        page_forms_revision: state.extras.panels.page_forms_revision,
         line_breaks: presentation::line_breaks(state),
         live_side_question: crate::transcript::side_question::live_side_question(state),
         approval_wait: crate::transcript::approval_wait::approval_wait(state),

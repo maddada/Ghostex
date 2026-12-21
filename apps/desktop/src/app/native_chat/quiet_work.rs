@@ -276,6 +276,38 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.quiet_line_with(
+            key,
+            spoken,
+            icons,
+            label,
+            expanded,
+            expandable,
+            open_inner,
+            actions,
+            Vec::new(),
+            p,
+            cx,
+        )
+    }
+
+    /// [`Self::quiet_line`] with buttons of its own right after it (an answers line's open-page
+    /// button), outside the line's own press.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn quiet_line_with(
+        &self,
+        key: String,
+        spoken: String,
+        icons: Vec<AnyElement>,
+        label: StyledText,
+        expanded: bool,
+        expandable: bool,
+        open_inner: Option<String>,
+        actions: Vec<Value>,
+        trailing: Vec<AnyElement>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let s = p.scale;
         // Shown while open or still turning shut.
         let turn = self.fold_turn(&key, expanded, cx);
@@ -322,9 +354,12 @@ impl NativeChatView {
             });
         div()
             .flex()
+            .items_center()
+            .gap(px(2.0 * s))
             .w_full()
             .min_w_0()
             .child(line)
+            .children(trailing)
             .into_any_element()
     }
 

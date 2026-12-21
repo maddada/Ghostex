@@ -467,14 +467,29 @@ fn project_message_quoting(
         // An in-chat form's answers show its choices' labels (`project_page_answers`).
         let forms = forms.get_or_init(|| question_forms(messages));
         let form = forms.iter().find(|form| form.id == answers.page_id);
-        let mut card = project_page_answers(answers, form);
+        // A Live page's own questions, once its gxserver said (`page_labels`).
+        let page_form = form
+            .is_none()
+            .then(|| {
+                scope.and_then(|scope| {
+                    crate::transcript::page_labels::page_form(scope, &answers.page_id)
+                })
+            })
+            .flatten();
+        let mut card = project_page_answers(answers, form.or(page_form));
         card["withText"] = Value::Bool(with_text);
-        // A page's folded card opens the page again (`answered_page_link`).
+        // A page's card opens the page again (`answered_page_link`), else from the chat's
+        // Resources index for a page a worker published straight to its coordinator.
         if form.is_none() {
             if let Some(link) = crate::transcript::page_answers::answered_page_link(
                 crate::state::messages_of(messages),
                 &answers.page_id,
-            ) {
+            )
+            .or_else(|| {
+                scope.and_then(|scope| {
+                    crate::transcript::page_labels::index_link(scope, &answers.page_id)
+                })
+            }) {
                 card["page"] = link;
             }
         }
@@ -989,6 +1004,14 @@ pub struct ProjectionScope<'a> {
     pub screen_mask: Option<u64>,
     /// This session's index, absent in the separate subagent viewer.
     pub resource_index: Option<&'a crate::questions::resource_index::IndexView>,
+    /// Each answered page's questions as its gxserver said (`transcript::page_labels`), absent in
+    /// the separate subagent viewer.
+    pub page_forms: Option<
+        &'a std::collections::BTreeMap<
+            String,
+            std::sync::Arc<crate::transcript::question_forms::QuestionForm>,
+        >,
+    >,
 }
 
 /// Fast membership check for the rows after the newest turn opener.
@@ -1143,6 +1166,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
+        page_forms: Some(&state.extras.panels.page_forms),
     }
 }
 
@@ -1325,7 +1349,9 @@ fn project_entry(
     if scope.screen_mask.is_some() {
         crate::transcript::screen_mask::mask_model(&mut model);
     }
+    let page_facts = crate::transcript::page_labels::facts_of(scope, &model);
     ProjectedMessage {
+        page_facts,
         arrived: arrived_row,
         unanswered: crate::transcript::tool_card::has_unanswered_call(&message.blocks),
         edits_run: is_edits_run,
@@ -1355,6 +1381,7 @@ fn fresh(entry: &ProjectedMessage, message: &ChatRow, scope: &ProjectionScope<'_
             .quote_key
             .is_none_or(|key| key == (scope.messages.len(), scope.expanded_quotes.len()))
         && entry.screen_mask == scope.screen_mask
+        && entry.page_facts.iter().all(|fact| fact.holds(scope))
 }
 
 /// Whether an edit of the row `id` that has no result yet draws as running: the row is in the

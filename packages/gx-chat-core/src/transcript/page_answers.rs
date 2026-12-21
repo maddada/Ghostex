@@ -26,8 +26,11 @@ const CLOSE: &str = "</ghostex-page-answers>";
 /// Rows the card lists before it summarises the rest.
 const MAX_ROWS: usize = 40;
 const MAX_VALUE_CHARS: usize = 600;
-/// The longest page answer still drawn as a pick's pill; a longer one reads as text.
+/// The longest page answer still drawn as a pick when the page's questions are not known; a
+/// longer one reads as typed words.
 const MAX_PICK_CHARS: usize = 48;
+/// Answered questions an opened receipt shows before "Show N more" (`foldAfter`).
+const FOLD_AFTER: usize = 4;
 /// How the question kit (server/src/visual_pages/kit.rs) names a question's note.
 const NOTE_SUFFIX: &str = " (note)";
 /// Between a question's key and a choice in the note a page keeps under that choice's mockup.
@@ -423,7 +426,25 @@ fn shown_pick(text: &str, asked: Option<&FormQuestion>) -> String {
     asked
         .and_then(|asked| asked.choices.iter().find(|choice| choice.value == text))
         .map(|choice| choice.label.clone())
-        .unwrap_or_else(|| sentence_case(text))
+        .unwrap_or_else(|| sentence_case(&slug_words(text)))
+}
+
+/// A value a page made from its choice's words (`open-new-version-button`, `tiny_card`) read as
+/// words again, for a page whose questions the chat could not read; anything else as written.
+fn slug_words(text: &str) -> String {
+    let slug = text.contains(['-', '_'])
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && text.chars().any(|c| c.is_ascii_lowercase());
+    if slug {
+        text.split(['-', '_'])
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        text.to_string()
+    }
 }
 
 /// The choices a choice answer picked, as the card shows them one pill each, and whether
@@ -432,11 +453,8 @@ fn shown_pick(text: &str, asked: Option<&FormQuestion>) -> String {
 /// answer that is too long or more than a line to read as a pick (a page's question carries no
 /// choices here).
 ///
-/// CDXC:SessionChat 2026-11-17 DECISION:
-/// User picked Q3764 B from ~/.local/share/agent-work/Ghostex/answers-card/page.html: each answer on
-/// the answers card is a quiet pill under its question, so the card needs the picks one by one
-/// (`picks`, `other` on the row) rather than the comma-joined `value`, which stays for older apps
-/// and Quiet View's count.
+/// CDXC:SessionChat 2026-12-21 DECISION:
+/// User picked Q2219 B "Checklist" from ~/.local/share/agent-work/Ghostex/answer-receipts-w791/page.html: each pick is a line of its own after a check under its question, so the card needs the picks one by one (`picks`, `other` on the row) rather than the comma-joined `value`, which stays for older apps and Quiet View's count. Supersedes the 2026-11-17 quiet pills (Q3764 B).
 fn answer_picks(value: &Value, asked: Option<&FormQuestion>) -> Option<(Vec<String>, bool)> {
     if asked.is_some_and(|asked| asked.text || asked.choices.is_empty()) {
         return None;
@@ -632,6 +650,7 @@ pub fn project_page_answers(answers: &PageAnswers, form: Option<&QuestionForm>) 
         "summary": summary,
         "rows": rows,
         "more": more,
+        "foldAfter": FOLD_AFTER,
     });
     if let Some(by) = &answers.by {
         out["by"] = json!(by);

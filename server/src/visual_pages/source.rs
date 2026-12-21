@@ -68,7 +68,9 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 /// it, null for none (added 2026-11-13 for the page window's Snooze); `starred` whether the page
 /// or a version of its file is starred in that session's chat, null without one (added 2026-11-16);
 /// `createdAtMs` when it was published, in milliseconds since the epoch, null when its record has no
-/// time (added 2026-11-25 for the page window's ⋯ menu).
+/// time (added 2026-11-25 for the page window's ⋯ menu). With `"questions": true` in the request it
+/// also answers `questions`, the page's questions as the chat's answers receipt shows them
+/// (`page_questions_json`; added 2026-12-21, so an older gxserver leaves it out).
 pub(crate) fn handle_read_http(
     state: &AppState,
     endpoint_path: String,
@@ -131,27 +133,63 @@ pub(crate) fn handle_read_http(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
+    let mut answer = json!({
+        "pageId": id,
+        "refreshable": source.is_some(),
+        "changed": changed,
+        "questionsLeft": questions_left,
+        // Answered anywhere: a hidden page's pill goes (desktop `note_answered`, the
+        // phone's hiddenPages.ts).
+        "answered": answered,
+        "questionsAnswered": counts.map(|(answered, _)| answered),
+        "questionsTotal": counts.map(|(_, total)| total),
+        "projectId": project_id,
+        "sessionId": session_id,
+        "starred": starred,
+        "createdAtMs": created_at_ms,
+    });
+    let wants_questions = read_domain_rpc_params(body)
+        .ok()
+        .and_then(|params| params.get("questions").and_then(Value::as_bool))
+        == Some(true);
+    if wants_questions {
+        answer["questions"] = page_questions_json(questions.as_deref().map(Vec::as_slice));
+    }
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
-        rpc_success(
-            request_id,
-            json!({
-                "pageId": id,
-                "refreshable": source.is_some(),
-                "changed": changed,
-                "questionsLeft": questions_left,
-                // Answered anywhere: a hidden page's pill goes (desktop `note_answered`, the
-                // phone's hiddenPages.ts).
-                "answered": answered,
-                "questionsAnswered": counts.map(|(answered, _)| answered),
-                "questionsTotal": counts.map(|(_, total)| total),
-                "projectId": project_id,
-                "sessionId": session_id,
-                "starred": starred,
-                "createdAtMs": created_at_ms,
-            }),
-        ),
+        rpc_success(request_id, answer),
+    )
+}
+
+/// A page's questions for the chat's answers receipt: what each answer is keyed by, its tag and
+/// title, whether it takes several picks or typed words, and each choice's label with the value
+/// the page sends for it. `null` for a page that is gone.
+///
+/// CDXC:SessionChat 2026-12-21 WHY:
+/// The answers message a page sends carries only the keys and values the agent reads (`change-box`, `open-new-version-button`), so the chat drew those as the receipt's words. Only gxserver has the page's HTML, so the chat asks for the questions here (packages/gx-chat-core/src/transcript/page_labels.rs) rather than the message carrying them, which would change what every agent reads.
+fn page_questions_json(questions: Option<&[super::questions::PageQuestion]>) -> Value {
+    let Some(questions) = questions else {
+        return Value::Null;
+    };
+    Value::Array(
+        questions
+            .iter()
+            .map(|question| {
+                json!({
+                    "key": question.key,
+                    "tag": question.tag,
+                    "title": question.title,
+                    "multiple": question.multiple,
+                    "text": question.text,
+                    "choices": question
+                        .choices
+                        .iter()
+                        .map(|choice| json!({"label": choice.label, "value": choice.value}))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
     )
 }
 
