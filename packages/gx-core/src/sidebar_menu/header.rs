@@ -469,7 +469,7 @@ pub const NEW_ORCHESTRATOR_BENEFITS: &str = "Recommended
 • The main way Ghostex itself is built
 • You talk to one agent and the work gets done
 • It keeps improving as it saves memories about your project
-• Needs a very good model, e.g. Opus 5.5 at high or xhigh";
+• Needs a very good model, e.g. Opus 5.6 at high or xhigh";
 
 /// `providerFor`: only Claude and Codex have an account switcher.
 pub(crate) fn account_provider(agent_id: &str, icon: Option<&str>) -> Option<&'static str> {

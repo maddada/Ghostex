@@ -571,7 +571,7 @@ pub fn catalog_model(agent: &str, value: &str) -> Option<Value> {
 }
 
 /// Concrete default `(value, label, effort)` for `family` from the live model catalog:
-/// Claude Code -> newest Opus (today Opus 5.5), Codex -> newest Sol (today GPT 6.2 Sol),
+/// Claude Code -> newest Opus (today Opus 5.6), Codex -> newest Sol (today GPT 6.2 Sol),
 /// Antigravity -> newest Neon (today Gemini 4 Neon), other agents -> default/first concrete row.
 /// Falls back to a hard-coded current model only when no catalog list exists.
 pub fn preferred_default_model(family: &str) -> Option<(String, String, Option<String>)> {
@@ -1157,6 +1157,54 @@ pub fn adopt_cached_copy(paths: &GxserverPaths) {
     }
     rebuild_effective(&mut state);
     state.published = true;
+}
+
+/// Keeps a long-running process (a chat's `ghostex acp-host`) on the lineup gxserver serves:
+/// re-reads gxserver's cached catalog and lineups whenever either file changes.
+///
+/// CDXC:AgentModelCatalog 2026-12-22 WHY: a chat's host read the cache once when it started, so a
+/// host started before Opus 5.6 reached the cache never learned the model, and after
+/// `/model claude-opus-5-6` the chat box kept naming the old model. gxserver writes both files, so
+/// the host follows their changes instead of fetching anything itself.
+pub fn follow_cached_copy(paths: &GxserverPaths) {
+    let files = [cache_path(paths), lineups_path(paths)];
+    let paths = paths.clone();
+    let stamp = move || {
+        files
+            .iter()
+            .map(|file| fs::metadata(file).and_then(|meta| meta.modified()).ok())
+            .collect::<Vec<_>>()
+    };
+    let _ = std::thread::Builder::new()
+        .name("agent-model-catalog-follow".to_string())
+        .spawn(move || {
+            let mut seen = stamp();
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let now = stamp();
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                let cached = fs::read_to_string(cache_path(&paths))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .filter(is_valid_catalog);
+                let lineups = read_cached_lineups(&paths);
+                let Ok(mut state) = state().write() else {
+                    return;
+                };
+                if let Some(cached) = cached {
+                    if updated_at(&cached) >= updated_at(&state.catalog) {
+                        state.catalog = Arc::new(cached);
+                    }
+                }
+                if !lineups.is_empty() {
+                    state.lineups = lineups;
+                }
+                rebuild_effective(&mut state);
+            }
+        });
 }
 
 enum Fetched {

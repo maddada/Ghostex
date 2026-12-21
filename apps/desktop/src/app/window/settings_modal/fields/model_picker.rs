@@ -15,6 +15,7 @@ use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
+use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_place,
 };
@@ -47,6 +48,8 @@ const TRAIT_ROW_HEIGHT: f32 = 30.0;
 const HINTS_HEIGHT: f32 = 26.0;
 pub(crate) const MODEL_PICKER_BUTTON_WIDTH: f32 = 240.0;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Reading an agent's list from its CLI opens its own picker in a hidden terminal.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A row the card shows above the agent tabs, with no model of its own.
 pub(crate) struct ExtraRow {
@@ -91,6 +94,8 @@ struct OpenPicker {
     scroll: ScrollHandle,
     /// Where the side list was last drawn, outside the card's own bounds.
     flyout_frame: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The agent whose list Fetch latest models is reading again.
+    refreshing: Option<String>,
     _search_subscription: Subscription,
 }
 
@@ -265,6 +270,7 @@ impl ModelPickerField {
             focus,
             scroll: ScrollHandle::new(),
             flyout_frame: Rc::new(Cell::new(None)),
+            refreshing: None,
             _search_subscription: subscription,
         });
         self.refresh(cx);
@@ -344,6 +350,39 @@ impl ModelPickerField {
                             cx.emit(ModelPickerEvent::Failed(error));
                         }
                     }
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Fetch latest models: reads `agent`'s list from its CLI again (`/api/refreshAgentModelLineup`,
+    /// the chat picker's `modelMenuRefresh`), then asks for the menu again; the open tab, the search
+    /// text and the highlighted row stay as they are.
+    fn fetch_latest(&mut self, agent: String, cx: &mut Context<Self>) {
+        let Some(picker) = self.open.as_mut() else {
+            return;
+        };
+        if picker.refreshing.is_some() {
+            return;
+        }
+        picker.refreshing = Some(agent.clone());
+        cx.notify();
+        let this = cx.weak_entity();
+        store_machine_gxserver_rpc(
+            &self.store.clone(),
+            self.machine.as_deref(),
+            "/api/refreshAgentModelLineup",
+            json!({ "agent": agent }),
+            FETCH_TIMEOUT,
+            move |_, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    let Some(picker) = page.open.as_mut() else {
+                        return;
+                    };
+                    picker.refreshing = None;
+                    page.refresh(cx);
                     cx.notify();
                 });
             },
@@ -462,6 +501,86 @@ impl ModelPickerField {
         cx.notify();
     }
 
+    /// Fetch latest models at the right end of the search row, as in the chat's picker
+    /// (native_chat/option_menu/model_menu/render.rs `render_model_refresh`): the core's `refresh`
+    /// says whether the open tab's agent can be read again and the tooltip.
+    ///
+    /// CDXC:AgentProviders 2026-12-22 DECISION:
+    /// User, about Settings > Agents > Claude > Default model: "i don't see the refresh button here and i dont see opus 5.6 here after it came out pls fix". Every Settings model picker shows the chat picker's Fetch latest models button, in the same place and look, and it really re-reads the list.
+    fn render_refresh(
+        &self,
+        menu: &Value,
+        tones: &Tones,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let refresh = menu["refresh"].as_object()?;
+        let agent = menu["tab"].as_str()?.to_string();
+        let available = refresh.get("available") == Some(&Value::Bool(true));
+        let busy = self
+            .open
+            .as_ref()
+            .is_some_and(|picker| picker.refreshing.is_some());
+        let tooltip: SharedString = if busy {
+            ghostex_gx_chat_core::menus::picker::refresh::REFRESH_BUSY_TOOLTIP.into()
+        } else {
+            refresh
+                .get("tooltip")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+                .into()
+        };
+        let icon = svg().size(px(14.0)).text_color(if available {
+            tones.muted
+        } else {
+            tones.muted.opacity(0.4)
+        });
+        let icon = if busy {
+            icon.path("titlebar/loader2.svg")
+                .with_throttled_animation(
+                    SharedString::from(format!("{}-refresh-spinner", self.config.id)),
+                    Duration::from_millis(900),
+                    |svg, delta| {
+                        svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                            delta * std::f32::consts::TAU,
+                        )))
+                    },
+                )
+                .into_any_element()
+        } else {
+            icon.path("titlebar/refresh.svg").into_any_element()
+        };
+        let hover = tones.ink(0.08);
+        Some(
+            div()
+                .id(SharedString::from(format!("{}-refresh", self.config.id)))
+                .role(gpui::Role::Button)
+                .aria_label(tooltip.clone())
+                .flex_shrink_0()
+                .h(px(SEARCH_HEIGHT - 8.0))
+                .w(px(SEARCH_HEIGHT - 8.0))
+                .mr(px(-4.0))
+                .rounded(px(ITEM_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(available && !busy, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            cx.stop_propagation();
+                            page.fetch_latest(agent.clone(), cx);
+                        }))
+                })
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
+                })
+                .child(icon)
+                .into_any_element(),
+        )
+    }
+
     fn render_picker(
         &mut self,
         p: &SettingsPalette,
@@ -546,7 +665,8 @@ impl ModelPickerField {
                                         .text_size(px(13.0))
                                         .text_color(tones.text),
                                 ),
-                            ),
+                            )
+                            .children(self.render_refresh(&menu, &tones, cx)),
                     )
                 })
                 .child(self.render_rows(&menu, &tones, light, cx))
