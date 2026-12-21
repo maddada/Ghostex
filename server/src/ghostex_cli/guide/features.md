@@ -6021,13 +6021,15 @@ version of the Projects features in Cursor and Claude Code.
   once and may answer a routine question itself. If the question still holds the
   thread up a minute later, it shows in that coordinator's Inbox under Pings, one
   ping per question, with the question's choices as buttons (pick several where it
-  allows that) and Reply for your own words. Your answer goes to the thread's own
-  question, and the thread's chat shows it came from the coordinator; a card with
-  several questions gets your answers once all of them are answered. The ping
-  stays until the thread gets an answer and goes by itself when the question is
-  answered another way or ends; a question the thread or the coordinator already
-  sent you as a ping or a Live page is not sent twice. Worker rows keep only their
-  yellow working dot. `workerNotifications` decides only whether worker news also
+  allows that) and Reply for your own words where the question takes them. Your
+  answer goes to the thread's own question, and the thread's chat shows it came
+  from the coordinator; a card with several questions gets your answers once all
+  of them are answered. The ping stays until the thread gets an answer and goes
+  by itself when the question is answered another way or ends. Dismissing one
+  ping takes the card's other pings with it and leaves the question to the
+  coordinator, without asking you again. A question the thread or the
+  coordinator already sent you as a ping or a Live page is not sent twice. Worker
+  rows keep only their yellow working dot. `workerNotifications` decides only whether worker news also
   reaches the bell.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has

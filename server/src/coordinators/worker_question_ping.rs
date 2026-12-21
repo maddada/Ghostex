@@ -347,31 +347,53 @@ fn selection_for(question: &SessionChatQuestion, answered: &str) -> Value {
         return json!({ "indices": [index] });
     }
     if question.multi_select {
-        // The ask stores the picks joined with ", " in the order it offers them.
-        let mut rest = given;
+        // The ask stores the picks joined with ", " in the order it offers them. Every way of
+        // reading the words is tried, so a label that itself holds ", " is not cut in two.
         let mut indices = Vec::new();
-        for (label, index) in &labels {
-            if rest.len() >= label.len()
-                && rest.is_char_boundary(label.len())
-                && rest[..label.len()].eq_ignore_ascii_case(label)
-            {
-                let after = &rest[label.len()..];
-                if after.is_empty() {
-                    rest = after;
-                    indices.push(*index);
-                    break;
-                }
-                if let Some(next) = after.strip_prefix(',') {
-                    rest = next.trim_start();
-                    indices.push(*index);
-                }
-            }
-        }
-        if rest.is_empty() && !indices.is_empty() {
+        if split_picks(given, &labels, 0, &mut indices) && !indices.is_empty() {
             return json!({ "indices": indices });
         }
     }
     json!({ "indices": [], "other": given })
+}
+
+/// Reads `rest` as labels from `labels[from..]`, in order, joined with ", ".
+fn split_picks(
+    rest: &str,
+    labels: &[(String, usize)],
+    from: usize,
+    indices: &mut Vec<usize>,
+) -> bool {
+    if rest.is_empty() {
+        return true;
+    }
+    for (place, (label, index)) in labels.iter().enumerate().skip(from) {
+        if label.is_empty()
+            || rest.len() < label.len()
+            || !rest.is_char_boundary(label.len())
+            || !rest[..label.len()].eq_ignore_ascii_case(label)
+        {
+            continue;
+        }
+        let after = &rest[label.len()..];
+        let next = if after.is_empty() {
+            Some(after)
+        } else {
+            after.strip_prefix(',').map(str::trim_start)
+        };
+        let Some(next) = next else {
+            continue;
+        };
+        if !after.is_empty() && next.is_empty() {
+            continue;
+        }
+        indices.push(*index);
+        if split_picks(next, labels, place + 1, indices) {
+            return true;
+        }
+        indices.pop();
+    }
+    false
 }
 
 /// Whether the card takes these words for the question: a question that offers no typed answer
@@ -733,7 +755,7 @@ pub(crate) fn sweep(
         changed = true;
     }
     let mut deliveries = Vec::new();
-    let mut items_of: HashMap<SessionKey, Vec<super::WorkItem>> = HashMap::new();
+    let mut items_of: HashMap<SessionKey, Option<Vec<super::WorkItem>>> = HashMap::new();
     let ids: Vec<String> = store.waits.keys().cloned().collect();
     for id in ids {
         let Some(question) = blocking.get(&id) else {
@@ -746,10 +768,13 @@ pub(crate) fn sweep(
             continue;
         }
         if !items_of.contains_key(&wait.coordinator) {
-            let items = super::list_work_items(db, &wait.coordinator).unwrap_or_default();
+            let items = super::list_work_items(db, &wait.coordinator).ok();
             items_of.insert(wait.coordinator.clone(), items);
         }
-        let items = &items_of[&wait.coordinator];
+        // Work items that could not be read leave the Pings and answers as they are this tick.
+        let Some(items) = items_of[&wait.coordinator].as_ref() else {
+            continue;
+        };
         if wait.pinged_at_ms.is_some() {
             changed |= read_answers(db, wait, items);
             if let Some(delivery) = delivery_of(wait) {
@@ -776,6 +801,16 @@ pub(crate) fn sweep(
             continue;
         };
         if thread.is_resolved() || thread.coordinator_key() != wait.coordinator {
+            continue;
+        }
+        // The card as it is now, not as the tick read it: a hook may have answered or replaced it.
+        let still_waits = repository
+            .get_session(&wait.thread.0, &wait.thread.1)
+            .ok()
+            .flatten()
+            .and_then(|session| stored_question(&session))
+            .is_some_and(|current| current.key == wait.prompt_key);
+        if !still_waits {
             continue;
         }
         changed = true;
@@ -925,7 +960,6 @@ pub(crate) fn take_worker_question_answer(
     ping_of(&guard, ask)?;
     let id = thread_id(ask.thread());
     let wait = guard.waits.get_mut(&id)?;
-    let items = super::list_work_items(db, &wait.coordinator).unwrap_or_default();
     if op_of(params) == "cancel" {
         if !wait.dismissed {
             wait.dismissed = true;
@@ -950,6 +984,11 @@ pub(crate) fn take_worker_question_answer(
         save(&state.paths, &guard);
         return Some(false);
     }
+    // Work items that could not be read now: the board recorded the answer, and the next sweep
+    // reads it and sends it.
+    let Ok(items) = super::list_work_items(db, &wait.coordinator) else {
+        return Some(true);
+    };
     read_answers(db, wait, &items);
     let answered = wait
         .asks
@@ -990,18 +1029,24 @@ pub(crate) async fn deliver_worker_question_answer(
     let checking = state.clone();
     let thread = delivery.thread.clone();
     let prompt_key = delivery.prompt_key.clone();
-    let current = tokio::task::spawn_blocking(move || {
+    let read = tokio::task::spawn_blocking(move || {
         let db = crate::storage::open_gxserver_database(&checking.paths).ok()?;
         let repository = DomainRepository::new(&db, checking.metadata.server_id.as_str());
-        let session = repository
-            .get_session(&thread.0, &thread.1)
-            .ok()
-            .flatten()?;
-        stored_question(&session).filter(|question| question.key == prompt_key)
+        let session = repository.get_session(&thread.0, &thread.1).ok()?;
+        Some(
+            session
+                .and_then(|session| stored_question(&session))
+                .filter(|question| question.key == prompt_key),
+        )
     })
     .await
     .ok()
     .flatten();
+    // The card could not be read: nothing is decided, and the next sweep sends it again.
+    let Some(current) = read else {
+        release_delivery(&delivery.thread);
+        return;
+    };
     let applied = match &current {
         Some(question) => {
             let selections: Vec<Value> = question
@@ -1046,6 +1091,14 @@ pub(crate) async fn deliver_worker_question_answer(
     .await;
 }
 
+/// Hands a card whose answer could not be settled back to the sweep.
+fn release_delivery(thread: &SessionKey) {
+    let mut guard = store().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(wait) = guard.waits.get_mut(&thread_id(thread)) {
+        wait.delivering = false;
+    }
+}
+
 fn finish_delivery(
     state: &AppState,
     delivery: &QuestionAnswerDelivery,
@@ -1053,6 +1106,9 @@ fn finish_delivery(
     applied: bool,
 ) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        // Nothing recorded: a card that still waits is sent again by the next sweep, and one that
+        // ended is cleared by it.
+        release_delivery(&delivery.thread);
         return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
