@@ -11,7 +11,10 @@
 //! - Q3243: an approval still reaches the user (row, banner, sound, push), and opens the
 //!   coordinator, where the card is relayed (`openSessionId` on the row and the push).
 //! - Q3244: a question card goes to the coordinator first (it already gets a "waiting for an
-//!   answer" report); the user sees the pink dot only.
+//!   answer" report). Since 2026-12-21 (GitHub #1999, Q2184 and Q2185) the worker's row shows no
+//!   pink dot (only its yellow working dot and its wait time), a question still blocking the worker
+//!   after a minute becomes a Ping in that coordinator's Inbox (coordinators/worker_question_ping.rs),
+//!   and Off adds no bell alert for it; this replaces "the user sees the pink dot only".
 //! - Q3245: not moving, an error Ghostex could not get past, and a memory-guard stop are the
 //!   coordinator's to handle; the user sees the red dot only. Every account out of usage and a
 //!   sign-in that stopped working still alert: only the user can fix those.
@@ -38,8 +41,9 @@ pub(crate) const WORKER_NOTIFICATIONS_SETTING: &str = "workerNotifications";
 /// Settings > Notifications > Workers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WorkerAlerts {
-    /// The default: workers report to their coordinator; the user sees their dots only (and
-    /// approvals and account blocks, which always reach the user).
+    /// The default: workers report to their coordinator, with no bell rows; the user sees their
+    /// yellow working dot, the coordinator's Inbox Ping for a question still blocking one after a
+    /// minute, and approvals and account blocks, which always reach the user.
     #[default]
     Off,
     /// Their events are rows in the bell, unread, without sound or system notification.

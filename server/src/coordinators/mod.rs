@@ -88,6 +88,7 @@ mod version_upgrades;
 mod versions;
 mod work;
 mod work_requests;
+mod worker_question_ping;
 
 pub use active_pipeline::*;
 pub use ask_guard::*;
@@ -190,3 +191,4 @@ pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
 pub use work_requests::*;
+pub(crate) use worker_question_ping::*;

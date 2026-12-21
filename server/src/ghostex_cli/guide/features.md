@@ -6016,6 +6016,19 @@ version of the Projects features in Cursor and Claude Code.
   (when that computer runs an older Ghostex, answer it in the thread); an agent
   that exited is restarted by the coordinator. An older
   phone app or Ghostex shows only the approval cards there until it is updated.
+- **Answer a thread's question in the coordinator's Inbox**: when a thread asks
+  with its agent's own question tool, the coordinator that started it hears at
+  once and may answer a routine question itself. If the question still holds the
+  thread up a minute later, it shows in that coordinator's Inbox under Pings, one
+  ping per question, with the question's choices as buttons (pick several where it
+  allows that) and Reply for your own words. Your answer goes to the thread's own
+  question, and the thread's chat shows it came from the coordinator; a card with
+  several questions gets your answers once all of them are answered. The ping
+  stays until the thread gets an answer and goes by itself when the question is
+  answered another way or ends; a question the thread or the coordinator already
+  sent you as a ping or a Live page is not sent twice. Worker rows keep only their
+  yellow working dot. `workerNotifications` decides only whether worker news also
+  reaches the bell.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
