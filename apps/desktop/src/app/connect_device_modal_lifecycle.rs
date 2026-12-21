@@ -306,6 +306,7 @@ impl GhostexGpuiApp {
                         )
                     })
             });
+        crate::app::owner_security::ask_again_after_lapse(&Transport::Local);
         let config = ConnectDeviceConfig {
             palette: self.gpui_native_dialog_palette(),
             kind: ConnectDeviceKind::from_open_message(message),

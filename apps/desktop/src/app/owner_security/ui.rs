@@ -3,16 +3,31 @@
 //! Approve runs the system prompt and signs it for that computer's gxserver. The notice goes when
 //! the request is decided anywhere (here, on the phone) or expires.
 
-use ghostex_gx_protocol::approval::ApprovalRequest;
+use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
-/// Every request this app was told of or listed as waiting (any computer): the renewal shows only
-/// the others (`owner_security_show_missed_requests`).
-static SEEN_REQUESTS: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
-    std::sync::Mutex::new(None);
+// CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
+// owner session is ready. A notice pointing elsewhere isn't an Approve card. Retry on
+// renewal without repeating that notice or reviving a request that ended during the check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    NoticeOnly { asked: bool },
+    Shown,
+    Ended,
+}
+
+static SEEN_REQUESTS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Delivery>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn deliveries() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Delivery>> {
+    SEEN_REQUESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn card_id(machine_id: Option<&str>, request_id: &str) -> String {
     format!(
@@ -44,7 +59,6 @@ const UNLOCKED: bool = true;
 
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
-    use ghostex_gx_protocol::approval::SensitiveAction;
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }
@@ -71,14 +85,15 @@ impl GhostexGpuiApp {
             return;
         };
         let id = card_id(machine_id.as_deref(), &request.id);
-        if change == "requested" {
-            SEEN_REQUESTS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get_or_insert_with(Default::default)
-                .insert(request.id.clone());
+        let remote_owner_ask =
+            machine_id.is_some() && request.action == SensitiveAction::AddApproverKey;
+        if !remote_owner_ask && change == "requested" {
+            deliveries().insert(request.id.clone(), Delivery::Shown);
         }
         if change != "requested" {
+            if remote_owner_ask {
+                deliveries().insert(request.id.clone(), Delivery::Ended);
+            }
             // That computer let this app act as the owner there: open the owner session now.
             if change == "approved" && super::asks_for_this_app(&request) {
                 // This computer's own owner let this app in here (m7-arch's app on m7-arch).
@@ -168,12 +183,15 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let missed: Vec<ApprovalRequest> = {
-            let seen = SEEN_REQUESTS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let seen = deliveries();
             requests
                 .into_iter()
-                .filter(|request| seen.as_ref().is_none_or(|seen| !seen.contains(&request.id)))
+                .filter(|request| {
+                    matches!(
+                        seen.get(&request.id),
+                        None | Some(Delivery::NoticeOnly { .. })
+                    )
+                })
                 .collect()
         };
         for request in missed {
@@ -376,6 +394,29 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let (chosen, answerer) = checked.await;
             let _ = this.update(cx, |this, cx| {
+                if request.action == SensitiveAction::AddApproverKey {
+                    if super::asked_by_this_app(&request) || super::asks_for_this_app(&request) {
+                        return;
+                    }
+                    let mut seen = deliveries();
+                    let next = match &answerer {
+                        super::Answerer::ThisApp => Delivery::Shown,
+                        super::Answerer::Elsewhere { asked, .. } => {
+                            Delivery::NoticeOnly { asked: *asked }
+                        }
+                    };
+                    match (seen.get(&request.id), next) {
+                        (Some(Delivery::Ended), _) => return,
+                        // Update the notice after Ask to manage. Otherwise only upgrade to a card.
+                        (
+                            Some(Delivery::NoticeOnly { asked: false }),
+                            Delivery::NoticeOnly { asked: true },
+                        ) => {}
+                        (Some(_), Delivery::NoticeOnly { .. }) => return,
+                        _ => {}
+                    }
+                    seen.insert(request.id.clone(), next);
+                }
                 for sibling in &siblings {
                     if *sibling != chosen {
                         this.remove_gpui_app_toast(&card_id(Some(sibling), &request.id), cx);

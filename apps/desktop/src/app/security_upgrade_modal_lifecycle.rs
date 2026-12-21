@@ -195,6 +195,9 @@ impl GhostexGpuiApp {
         match command {
             // An Easy Connect phone's page: the poll asks for the live code while it is open.
             SecurityUpgradeModalCommand::ShowCode => {
+                crate::app::owner_security::ask_again_after_lapse(
+                    &crate::app::owner_security::Transport::Local,
+                );
                 self.security_notice_code_shown = true;
                 return;
             }

@@ -23,6 +23,7 @@
 
 mod executor_install;
 pub(crate) mod handover;
+mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
 pub(crate) mod server_link_back;
@@ -40,6 +41,8 @@ use ghostex_gx_protocol::approval::{
     owner_key_approval_signing_payload, owner_session_signing_payload,
 };
 use serde_json::{Value, json};
+
+use places::{approver_places, owner_refusal};
 
 use crate::app::helpers::{
     gpui_gxserver_rpc_result_with_code, gpui_remote_gxserver_post_typed_operation,
@@ -84,6 +87,9 @@ struct OwnerSession {
     /// `gave_up` because the request lapsed unanswered, not a Deny: the user's own click that
     /// needs it (show a pairing code, Approve) asks once more ([`ask_again_after_lapse`]).
     lapsed: bool,
+    /// The user reopened the local code while a previous request was still on file.
+    /// Its next read may discover it expired while the window was closed.
+    retry_waiting: bool,
     /// That gxserver takes plain approvals: no owner session is opened there (`plain.rs`).
     plain: bool,
     /// `token` was opened for door calls only ([`door_call`]): every other call keeps the token
@@ -308,7 +314,9 @@ fn door_token_for(
         || path == "/api/approvedComputerPair"
         || path == "/api/remotePairingCode"
         || path == crate::app::link_computers::OWNER_CONNECT_BACK;
-    if own_click {
+    // CDXC:Security 2026-12-21 WHY: #2006. The local QR window polls every second.
+    // Only opening it is a retry, otherwise expiry silently starts a new PIN request.
+    if own_click && !(path == "/api/remotePairingCode" && matches!(transport, Transport::Local)) {
         ask_again_after_lapse(transport);
     }
     // A pairing code, an Approve, removing a device or connecting a computer: the user's own
@@ -344,8 +352,12 @@ Live, 17 Nov: m7-arch's app asked m7-arch to let it show m7-arch's own pairing c
 */
 /// The user's own click on `transport` after this app's ask there lapsed unanswered: ask once
 /// more there (one new request; while it waits, later clicks read it instead).
-fn ask_again_after_lapse(transport: &Transport) {
+pub(crate) fn ask_again_after_lapse(transport: &Transport) {
     with_session(&transport.key(), |session| {
+        if matches!(transport, Transport::Local) && session.waiting_approval.is_some() {
+            session.retry_waiting = true;
+            session.last_attempt = None;
+        }
         if session.gave_up && session.lapsed {
             session.gave_up = false;
             clear_quiet_refusal(session);
@@ -353,240 +365,6 @@ fn ask_again_after_lapse(transport: &Transport) {
             session.last_attempt = None;
         }
     });
-}
-
-/// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
-/// for an Approve there, or that Approve was denied or lapsed. `None` when neither.
-fn owner_refusal(transport: &Transport) -> Option<String> {
-    let (open, waiting, gave_up, words, is_pin, flooded, offered) =
-        with_session(&transport.key(), |session| {
-            (
-                session.token.is_some(),
-                session.waiting_approval.is_some(),
-                session.gave_up,
-                session.key_words.clone().unwrap_or_default(),
-                session.key_is_pin,
-                session.flooded.clone(),
-                session.old_key_offer.is_some(),
-            )
-        });
-    let check_phrase = if is_pin {
-        format!("PIN {words}")
-    } else {
-        format!("the words {words}")
-    };
-    let me = this_computer_name();
-    let local = matches!(transport, Transport::Local);
-    // The card's own question names the computer plainly (the approval cards page, 2026-11-17).
-    let there = match transport {
-        Transport::Local => me.clone(),
-        Transport::Remote(_) => machine_and_host(transport).0,
-    };
-    // Only the cases that name where to approve look the owners up (one `securityStatus` call).
-    let place = || owner_place(transport);
-    match (open, waiting, gave_up) {
-        (true, ..) => None,
-        // The old owner key may let this app in there: only on the user's Approve of its card.
-        (false, true, _) if offered => {
-            let (computer, _) = machine_and_host(transport);
-            let title = offered_unlock_title(transport);
-            Some(format!(
-                "First approve \"{title}\" on this Mac. Then you can show {computer}'s pairing code and approve its devices from here."
-            ))
-        }
-        (false, false, _) if flooded.is_some() => flooded,
-        (false, true, _) if local => Some(format!(
-            "{} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then Ghostex here can show the code and approve devices.",
-            capitalized(&place())
-        )),
-        (false, true, _) => Some(format!(
-            "{} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then you can show {there}'s pairing code and approve its devices from here.",
-            capitalized(&place())
-        )),
-        (false, false, true) if local => Some(format!(
-            "\"Let {me} manage {there}?\" was turned down, so Ghostex here can't show the code or approve devices. Approve them {} instead, or restart Ghostex here to ask again.",
-            place()
-        )),
-        (false, false, true) => Some(format!(
-            "{there} said no to letting {me} manage it, so approve its devices {} instead. Restart Ghostex here to ask again.",
-            place()
-        )),
-        _ => None,
-    }
-}
-
-/// Where to approve this app's ask on `transport`'s gxserver: the apps and phones that own that
-/// computer, named when its `securityStatus` lists them (a computer's own app by that computer's
-/// name, a phone as "your phone"), otherwise "in Ghostex on the computer or phone that owns ...".
-/// Never says "your phone" unless a phone is an owner there. Blocks (never on the main thread).
-fn owner_place(transport: &Transport) -> String {
-    let own_owner = owner_key_for(transport)
-        .ok()
-        .and_then(|key| key_id_of(&key.public_key_b64()));
-    let status = status_for_places(transport);
-    // Named by that gxserver itself where it says (CDXC:Security 2026-11-17 at `approvers_here`
-    // in server/src/server/security_http.rs): owner apps on any computer, paired phones and
-    // computers.
-    if let Some(names) = approves_here_names(&status, transport) {
-        return owner_place_text(&names, matches!(transport, Transport::Local));
-    }
-    let mut names: Vec<String> = Vec::new();
-    for key in status
-        .get("ownerKeys")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|key| own_owner.is_none() || text(key, "keyId") != own_owner)
-    {
-        let name = if matches!(text(key, "platform").as_deref(), Some("ios" | "android")) {
-            "your phone".to_string()
-        } else if let Some(label) = text(key, "label") {
-            let label = label.trim_end_matches("(Ghostex app)").trim().to_string();
-            if label.is_empty() {
-                continue;
-            }
-            label
-        } else {
-            continue;
-        };
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    owner_place_text(&names, matches!(transport, Transport::Local))
-}
-
-/// `transport`'s `/api/securityStatus` for naming where to approve: this app is the one asking,
-/// so that computer leaves it out (`exceptKeyIds`, `exceptName`; CDXC:Security 2026-11-20 at
-/// `approvers_here` in server/src/server/security_http.rs). Blocks.
-fn status_for_places(transport: &Transport) -> Value {
-    let params = match transport {
-        Transport::Local => json!({ "exceptName": this_computer_name() }),
-        Transport::Remote(target) => {
-            let server_id =
-                crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(
-                    &target.machine_id,
-                );
-            // Its keys' ids only to a computer this app signed for before (review finding 5).
-            if re_added::is_pinned(&target.machine_id) {
-                json!({
-                    "exceptKeyIds": re_added::own_key_ids(&target.machine_id, server_id.as_deref()),
-                    "exceptName": this_computer_name(),
-                })
-            } else {
-                json!({ "exceptName": this_computer_name() })
-            }
-        }
-    };
-    in_security_flow(|| rpc(transport, "/api/securityStatus", params)).unwrap_or_default()
-}
-
-/// A computer's name as its letters and digits, lower-case ("M7-DESKTOP" is "M7-Desktop", and
-/// "Mohamads-MacBook-Pro-2" is "Mohamad's MacBook Pro (2)").
-fn same_computer_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// The names in a gxserver's `approvesHere` (`None` from one that doesn't say, or says nobody): a
-/// phone as "your phone (<name>)", that computer's own app by the name this app gives it, one name
-/// per computer, and never this computer, which is the one asking (its name, and the labels of
-/// this app's keys there: a gxserver from before 11.12.0 lists them all, CDXC:Security 2026-11-20
-/// at `approvers_here` in server/src/server/security_http.rs).
-fn approves_here_names(status: &Value, transport: &Transport) -> Option<Vec<String>> {
-    let mut entries: Vec<&Value> = status.get("approvesHere")?.as_array()?.iter().collect();
-    // That computer's own app last: a headless computer's screen is the one nobody looks at.
-    entries.sort_by_key(|entry| text(entry, "kind").as_deref() == Some("thisApp"));
-    let mut asking = vec![same_computer_name(&this_computer_name())];
-    if let Transport::Remote(target) = transport {
-        let own = re_added::own_key_ids(&target.machine_id, text(status, "serverId").as_deref());
-        asking.extend(
-            status
-                .get("ownerKeys")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|key| text(key, "keyId").is_some_and(|id| own.contains(&id)))
-                .filter_map(|key| text(key, "label"))
-                .map(|label| {
-                    let label = label.trim_end_matches("(Ghostex app)").trim_end();
-                    same_computer_name(label.strip_suffix(TEST_COPY_LABEL).unwrap_or(label))
-                }),
-        );
-    }
-    let there = match transport {
-        Transport::Remote(_) => Some(machine_and_host(transport).0),
-        Transport::Local => None,
-    };
-    let mut seen: Vec<String> = Vec::new();
-    let names: Vec<String> = entries
-        .into_iter()
-        .filter_map(|entry| {
-            let mut name = text(entry, "name")?;
-            let same = same_computer_name(&name);
-            if same.is_empty() || asking.contains(&same) || seen.contains(&same) {
-                return None;
-            }
-            seen.push(same.clone());
-            Some(match text(entry, "kind").as_deref() {
-                Some("phone") => format!("your phone ({name})"),
-                Some("thisApp") => {
-                    // As this app calls that computer everywhere else ("M7-Desktop", not the
-                    // "M7-DESKTOP" its key was labelled with).
-                    if let Some(there) = there
-                        .as_ref()
-                        .filter(|there| same_computer_name(there) == same)
-                    {
-                        name = there.clone();
-                    }
-                    name
-                }
-                _ => name,
-            })
-        })
-        .collect();
-    (!names.is_empty()).then_some(names)
-}
-
-/// The places `transport`'s asks are approved, for a notice's "Approve it on …": `approvesHere`
-/// where that gxserver says, else nothing (the notice then names no one).
-fn approver_places(transport: &Transport) -> Vec<String> {
-    approves_here_names(&status_for_places(transport), transport).unwrap_or_default()
-}
-
-/// [`owner_place`]'s words for the owners' `names` ("your phone …" is a phone).
-fn owner_place_text(names: &[String], local: bool) -> String {
-    if names.is_empty() {
-        return if local {
-            "in Ghostex on the computer or phone that owns this computer".to_string()
-        } else {
-            "in Ghostex on the computer or phone that owns that computer".to_string()
-        };
-    }
-    names
-        .iter()
-        .map(|name| {
-            if name == "your phone" {
-                "on your phone".to_string()
-            } else if name.starts_with("your phone (") {
-                format!("on {name}")
-            } else {
-                format!("in Ghostex on {name}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" or ")
-}
-
-/// `text` with its first letter in capitals, for a place that starts a sentence.
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
 }
 
 /// The one-time value this app handed gxserver as it started it, for its first owner key there
@@ -1917,8 +1695,10 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
     const WAITING: &str = OWNER_WAITING_ERROR;
     const STOPPED: &str = "This app wasn't approved as an owner on that computer; it uses that computer's token file until Ghostex restarts.";
     let key = transport.key();
-    let (waiting, gave_up) = with_session(&key, |session| {
-        (session.waiting_approval.clone(), session.gave_up)
+    let (waiting, gave_up, retry_waiting) = with_session(&key, |session| {
+        let retry = params.get("askOwner") != Some(&Value::Bool(false))
+            && std::mem::take(&mut session.retry_waiting);
+        (session.waiting_approval.clone(), session.gave_up, retry)
     });
     if gave_up {
         return Err(STOPPED.to_string());
@@ -1943,21 +1723,25 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
             // it was approved (CDXC:Security 2026-11-10 in server/src/security/approvals.rs): ask
             // once more without making a request, and stop only if it isn't there.
             state @ (RequestState::Declined | RequestState::Lapsed) => {
-                with_session(&key, |session| session.waiting_approval = None);
                 let mut quiet = params.clone();
                 quiet["askOwner"] = json!(false);
                 let (status, body) = raw_rpc(transport, "/api/enrollOwnerKey", &quiet)?;
+                with_session(&key, |session| {
+                    session.waiting_approval = None;
+                    session.retry_waiting = false;
+                });
                 let envelope: Value = serde_json::from_str(&body).unwrap_or_default();
                 if (200..300).contains(&status)
                     && envelope.get("ok").and_then(Value::as_bool) == Some(true)
                 {
                     return Ok(envelope.get("result").cloned().unwrap_or(Value::Null));
                 }
-                // Lapsed where this app's old key could still let it in: ask again below, so
-                // its unlock card comes back (CDXC:Security 2026-11-17 at `old_key_unlock_offer`).
+                // Retry an expiry discovered on reopen, or bring back a remote unlock
+                // card when the old key can still let this app in. Never retry a denial.
                 let ask_again = matches!(state, RequestState::Lapsed)
-                    && matches!(transport, Transport::Remote(_))
-                    && lists_old_shared_key(transport);
+                    && (retry_waiting
+                        || (matches!(transport, Transport::Remote(_))
+                            && lists_old_shared_key(transport)));
                 if !ask_again {
                     with_session(&key, |session| {
                         session.gave_up = true;
@@ -1968,7 +1752,10 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
             }
             RequestState::Gone => {}
         }
-        with_session(&key, |session| session.waiting_approval = None);
+        with_session(&key, |session| {
+            session.waiting_approval = None;
+            session.retry_waiting = false;
+        });
     }
     // CDXC:Security 2026-12-17 DECISION (W593, Q1836 "Trusted manager auto-links"):
     // For a remote computer this app already reaches, try headless trusted-manager enrollment
@@ -2282,10 +2069,11 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
     if open || plain::server_approvals(transport).is_none_or(|answer| answer.may_approve_devices) {
         return Answerer::ThisApp;
     }
-    let (asked, words, flooded, offered) = with_session(&transport.key(), |session| {
+    let (asked, words, is_pin, flooded, offered) = with_session(&transport.key(), |session| {
         (
             session.waiting_approval.is_some(),
             session.key_words.clone(),
+            session.key_is_pin,
             session.flooded.clone(),
             session.old_key_offer.is_some(),
         )
@@ -2308,9 +2096,8 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
         can_ask: !asked && flooded.is_none(),
         note: flooded.or_else(|| {
             words.filter(|_| asked).map(|words| {
-                format!(
-                    "Approve that ask only if it shows the key words {words} and names {there}."
-                )
+                let kind = if is_pin { "PIN" } else { "the key words" };
+                format!("Approve that ask only if it shows {kind} {words} and names {there}.")
             })
         }),
     }

@@ -192,9 +192,30 @@ pub struct ActorRecord {
 }
 
 impl Action {
-    /// The action an approval covered, in the words gxserver wrote for its card.
+    /// CDXC:Security 2026-12-21 WHY: #2006. Older clients need the match text in
+    /// the owner request's summary. Only the screens comparing it should get it.
+    pub(crate) fn approval_summary<'a>(
+        action: &ghostex_gx_protocol::approval::SensitiveAction,
+        summary: &'a str,
+    ) -> &'a str {
+        if *action != ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey {
+            return summary;
+        }
+        match summary.rsplit_once(" (") {
+            Some((question, check))
+                if check.starts_with("PIN: ") || check.starts_with("key words: ") =>
+            {
+                question
+            }
+            _ => summary,
+        }
+    }
+
     pub fn from_approval(approval: &ghostex_gx_protocol::approval::ApprovalRequest) -> Self {
-        let action = Self::new(approval.action.as_str(), approval.summary.clone());
+        let action = Self::new(
+            approval.action.as_str(),
+            Self::approval_summary(&approval.action, &approval.summary),
+        );
         match &approval.target {
             Some(target) => action.target(target.clone()),
             None => action,

@@ -83,7 +83,10 @@ pub(crate) fn presence_outcome(
         other => other.kind().to_string(),
     };
     let now = security::now_ms();
-    let refused_action = crate::audit::Action::new(action.action.as_str(), action.summary.clone());
+    let refused_action = crate::audit::Action::new(
+        action.action.as_str(),
+        crate::audit::Action::approval_summary(&action.action, &action.summary),
+    );
     let outcome = state
         .security
         .require_owner_presence(caller, &label, action, presented, now);
@@ -994,11 +997,8 @@ fn handle(
                 note_terminal_handover(state, &request, enrolled, now);
             }
             // The request's outcome against its id, by the device that approved it.
-            let mut logged =
-                crate::audit::Action::new("approval.approved", request.summary.clone());
-            if let Some(target) = &request.target {
-                logged = logged.target(target.clone());
-            }
+            let mut logged = crate::audit::Action::from_approval(&request);
+            logged.kind = "approval.approved".to_string();
             crate::audit::record(
                 logged,
                 crate::audit::Actor::from(caller),
@@ -1235,11 +1235,8 @@ fn handle(
             // It signs nothing here again, unless this computer's own app enrolled it
             // (CDXC:Security 2026-11-17 at `retire_owner_key`).
             let retired = security.retire_owner_key(&signer);
-            let mut logged =
-                crate::audit::Action::new("approval.approved", request.summary.clone());
-            if let Some(target) = &request.target {
-                logged = logged.target(target.clone());
-            }
+            let mut logged = crate::audit::Action::from_approval(&request);
+            logged.kind = "approval.approved".to_string();
             crate::audit::record(
                 logged,
                 crate::audit::Actor::from(&by),
@@ -1412,13 +1409,15 @@ fn approvers_here(state: &AppState, caller: &Principal, params: &Map<String, Val
             .map(|(name, _)| (name.clone(), "phone")),
     );
     let mut out: Vec<Value> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
+    // The asking computer and a paired phone can have the same display name.
+    // Only computer names are aliases for the asking desktop.
+    let mut seen = std::collections::HashSet::new();
     for (name, kind) in entries {
         let same = same_computer_name(&name);
-        if same.is_empty() || asking.contains(&same) || seen.contains(&same) {
+        let phone = kind == "phone";
+        if same.is_empty() || (!phone && asking.contains(&same)) || !seen.insert((phone, same)) {
             continue;
         }
-        seen.push(same);
         out.push(json!({ "name": name, "kind": kind }));
     }
     out
@@ -1678,10 +1677,8 @@ fn record_request_outcome(
     kind: &str,
     outcome: crate::audit::Outcome,
 ) {
-    let mut action = crate::audit::Action::new(kind, request.summary.clone());
-    if let Some(target) = &request.target {
-        action = action.target(target.clone());
-    }
+    let mut action = crate::audit::Action::from_approval(request);
+    action.kind = kind.to_string();
     crate::audit::record(
         action,
         crate::audit::Actor::Ghostex,
