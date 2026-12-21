@@ -319,7 +319,7 @@ pub fn handle_with_ids(
             crate::extras::needs_you_command::handle_stop(state, action, next_request_id())
         }
         // A dock row's "Show in chat": scrolls to the reply of the turn that asked or changed it,
-        // only because the reader pressed it (work_cards.rs `show_in_chat`).
+        // only because the reader pressed it (work_cards/questions.rs `show_in_chat`).
         ActionKind::ShowInChat => {
             if crate::questions::open_questions::jump_to_row(
                 state,
@@ -355,7 +355,7 @@ pub fn handle_with_ids(
         // Seen on a page, Not needed on a to-do, and Clear Inbox for all of them at once: each
         // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
         // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
-        // for an Undo toast (`MarkAllReadUndo`, work_cards.rs `undoToast`); one row's Seen or Not
+        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or Not
         // needed shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
         //
         // CDXC:Coordinators 2026-12-08 DECISION:
@@ -812,7 +812,7 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 }
 
 /// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
-/// for the time that is left (work_cards.rs `undoToast`).
+/// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and

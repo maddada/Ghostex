@@ -159,7 +159,7 @@ pub struct BoardRow {
     /// it up ("iPhone push · Holds it up", work_panel.rs); "" elsewhere.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lead: String,
-    /// A work item ask's item pills (work_cards.rs `item_pills`): the opened card leads its answers
+    /// A work item ask's item pills (work_cards/actions.rs `item_pills`): the opened card leads its answers
     /// with them; `null` for anything else.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub item_pills: Value,
@@ -180,7 +180,7 @@ pub struct BoardRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub replied: String,
     /// How much a Ghostex page still asks, drawn after its title in the quieter colour
-    /// ("0/14", "10/16" answered; work_cards.rs `page_count`); ""
+    /// ("0/14", "10/16" answered; work_cards/questions.rs `page_count`); ""
     /// for anything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,
@@ -967,18 +967,17 @@ pub fn settle_change(
         match pending {
             crate::state::PendingBoardChange::SnoozeWorkAsk { key, .. }
             | crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, .. } => {
-                let updated_owner = if let Some(entry) =
-                    state.extras.panels.work_snoozed.get_mut(&key)
-                {
-                    if entry.op_id == request_id {
-                        entry.in_flight = false;
-                        true
+                let updated_owner =
+                    if let Some(entry) = state.extras.panels.work_snoozed.get_mut(&key) {
+                        if entry.op_id == request_id {
+                            entry.in_flight = false;
+                            true
+                        } else {
+                            false
+                        }
                     } else {
                         false
-                    }
-                } else {
-                    false
-                };
+                    };
                 if !updated_owner {
                     // Superseded by a newer overlapping Snooze/Unsnooze on the same key: mark the
                     // captured `previous` entry completed so if the newer op fails and rolls back
@@ -1070,10 +1069,8 @@ pub fn settle_change(
                 }
             }
             state.core.request_publish();
-            let toast_msg = crate::session::error_card::failure_toast_message(
-                "Reply not sent",
-                &err_msg,
-            );
+            let toast_msg =
+                crate::session::error_card::failure_toast_message("Reply not sent", &err_msg);
             effects.push(crate::effect::Effect::Toast {
                 level: "error".to_string(),
                 message: toast_msg.clone(),
@@ -1254,7 +1251,7 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                 let questions = asker.tags.len().max(1);
                 let title = crate::questions::form_links::plain_words(&asker.title);
                 // Copy reference and Reference in chat name a page itself, or a form's questions
-                // still waiting, as the dock's row does (work_cards.rs `question_rows`).
+                // still waiting, as the dock's row does (work_cards/questions.rs `question_rows`).
                 let shown = if title.is_empty() { "Questions for you" } else { title.as_str() };
                 let (reference, copied_reference) = if matches!(
                     asker.kind,
@@ -2046,7 +2043,7 @@ pub type KeptBoard = (BoardInputs, i64, Option<i64>, crate::document::SharedValu
 /// CDXC:SessionChat 2026-11-11 WHY:
 /// It was the next whole minute since ANY item's time. A coordinator with 231 items has one of
 /// those about every quarter of a second, so the kept board never stood and every event of the
-/// chat built the whole panel again (`work_cards.rs` `turns`). An age reads in minutes for an
+/// chat built the whole panel again (`work_cards/turns.rs` `turns`). An age reads in minutes for an
 /// hour, then in hours, then in days, so most rows change hourly or daily.
 fn ages_change_at(state: &ChatState, now_ms: i64) -> Option<i64> {
     let next = |at: i64| crate::transcript::message_time::age_label_changes_at(now_ms, at);
@@ -2599,7 +2596,9 @@ pub fn answer(
     if version.is_empty() {
         panels.board_answer_versions.remove(key);
     } else {
-        panels.board_answer_versions.insert(key.to_string(), version);
+        panels
+            .board_answer_versions
+            .insert(key.to_string(), version);
     }
     panels
         .board_answer_delivery_ids

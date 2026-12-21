@@ -84,7 +84,7 @@ pub fn working_card(state: &ChatState, strip: &WorkingStrip, pills: &[ChatPill])
         (Some("Working".to_string()), "word")
     } else {
         // A finished turn says only how long it worked ("Worked for 26s"), never what it changed
-        // (CDXC:Coordinators 2026-11-26 in extras/work_cards.rs `merged_turn`).
+        // (CDXC:Coordinators 2026-11-26 in extras/work_cards/cards.rs `merged_turn`).
         (worked.clone(), "worked")
     };
     // One line: the renderers cut it with an ellipsis and show the whole text on hover.

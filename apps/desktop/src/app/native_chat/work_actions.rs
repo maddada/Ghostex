@@ -64,7 +64,7 @@ fn answer_menu_rows(answers: &[Value]) -> Vec<Value> {
 }
 
 /// Whether an ask's answers are ticked together in one Choices menu (`item ask --multiple`, gx-chat-core
-/// extras/work_cards.rs `ask_buttons`) rather than each sending itself.
+/// extras/work_cards/actions.rs `ask_buttons`) rather than each sending itself.
 pub(super) fn answers_multiple(answers: &[Value]) -> bool {
     answers.iter().any(|answer| answer["multiple"] == true)
 }

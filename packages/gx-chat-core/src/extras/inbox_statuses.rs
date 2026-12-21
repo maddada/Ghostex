@@ -28,7 +28,7 @@
 //! "Check on hover"): "Remove right click and swipe no need". Every status row carries its Seen
 //! (`seen`): the computer shows a check in place of the row's time under the pointer, tooltip
 //! "Seen"; the phone a small check at the row's end. Status rows have no right-click menu and no
-//! swipe; asks keep theirs (Q4917, work_cards.rs).
+//! swipe; asks keep theirs (Q4917, work_cards/questions.rs).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_statuses.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
 //! server/src/session_chat_open_questions.rs (statuses leave the pink dot and never notify).

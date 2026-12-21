@@ -2171,7 +2171,7 @@ fn ask_value(ask: &WorkAsk) -> Value {
         out["settledAt"] = json!(at);
     }
     // The thread whose to-do it is: its row's Jump to context opens that thread's chat
-    // (gx-chat-core extras/work_cards.rs `context_of`).
+    // (gx-chat-core extras/work_cards/questions.rs `context_of`).
     if let Some(thread) = &ask.from_thread {
         out["fromThread"] = json!(thread);
     }
@@ -6249,7 +6249,7 @@ pub fn add_work_tag_looks(work: &mut Value, custom_tags: &Value) {
 
 /// Every question tag the coordinator's work items ask, open or settled, uppercased: a form or
 /// one-click question in its chat with only these tags is that ask, counted once as its card
-/// (server/src/session_chat_open_questions.rs, gx-chat-core extras/work_cards.rs `card_tags`).
+/// (server/src/session_chat_open_questions.rs, gx-chat-core extras/work_cards/cache.rs `card_tags`).
 /// The ask that holds `tag` as a question of its own card, named for a refusal ("W7's question
 /// “Post the reply?”"), when a Live page in the chat may not take that tag. An ask that is the
 /// chat's own question on the board (`item ask --tag`) holds nothing: the page asks it again.

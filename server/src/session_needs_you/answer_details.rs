@@ -9,7 +9,7 @@
 //! the ask as label → text and sent as an optional field (`answerDetails` on a to-do, `detail` on a
 //! work ask's choice), so older clients ignore it and older gxservers drop the flag.
 //! SEE-ALSO: server/src/coordinators/work.rs (`WorkAsk::answer_details`, `ask_value`),
-//! packages/gx-chat-core/src/extras/needs_you.rs and extras/work_cards.rs (`description` on the
+//! packages/gx-chat-core/src/extras/needs_you.rs and extras/work_cards/actions.rs (`description` on the
 //! answer buttons), apps/desktop/src/app/native_chat/work_actions.rs (`answer_info_icon`),
 //! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (the phone's "i").
 
