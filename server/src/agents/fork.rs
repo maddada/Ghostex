@@ -926,7 +926,6 @@ pub(crate) fn create_agent_fork_session_params(
             "accountColor",
             crate::accounts::hub::launch::RUNTIME_KEY,
             "markedHandovers",
-            crate::acp::claude_chrome::CLAUDE_CHROME_KEY,
         ] {
             if let Some(value) = source_runtime.get(key).filter(|v| !v.is_null()) {
                 runtime.insert(key.to_string(), value.clone());

@@ -193,6 +193,27 @@ pub fn api_write_turns_on_status_line_command(key: &str, value: &serde_json::Val
     key == CHAT_STATUS_LINE_COMMAND_RUN_SETTING && value != &serde_json::Value::Bool(false)
 }
 
+/// Claude in Chrome for every Claude Code chat (server/src/acp/claude_chrome.rs), on by default.
+///
+/// CDXC:Security 2026-12-22 WHY: it hands Claude the user's signed-in Chrome, and the Mode menu switch it replaces let only the user's own clients turn Chrome on. So once the user turns it off in Settings, only the user turns it back on, in Ghostex's Settings window; gxserver's API (`ghostex settings set`, `updateSettingsPatch`, a paired phone) may turn it off but never on (`api_write_turns_on_claude_in_chrome`).
+pub const CLAUDE_IN_CHROME_SETTING: &str = "claudeInChrome";
+
+/// What a write through gxserver's API that would turn Claude in Chrome on is told.
+pub const CLAUDE_IN_CHROME_TURN_ON_REFUSAL: &str = "\"Claude in Chrome\" turns on only in Ghostex's Settings window, in Settings > Agents > Claude Code. It can be turned off from anywhere.";
+
+/// Whether writing `value` to `key` through gxserver's API would turn Claude in Chrome back on
+/// after the user turned it off (`current`, the saved settings). Writing it on while it is on (a
+/// whole settings file carrying the default) passes.
+pub fn api_write_turns_on_claude_in_chrome(
+    key: &str,
+    value: &serde_json::Value,
+    current: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    key == CLAUDE_IN_CHROME_SETTING
+        && value != &serde_json::Value::Bool(false)
+        && current.get(key) == Some(&serde_json::Value::Bool(false))
+}
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING

@@ -778,8 +778,6 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshAgentModelLineup"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
-        // CDXC:SessionChat 2026-11-28 WHY: remote-allowed like restartSessionInMode: the Mode menu's "Claude in Chrome" switch restarts Claude on the machine that runs it; it carries only ids and on or off (session_chat_chrome_switch.rs).
-        | "/api/setSessionClaudeChrome"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
         | "/api/reloadSessionConnectors"
         | "/api/readSessionChatSkills"

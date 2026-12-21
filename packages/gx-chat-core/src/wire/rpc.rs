@@ -132,7 +132,8 @@ pub enum ChatRpcMethod {
     ReloadSessionConnectors,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
     RestartSessionInMode,
-    /// The Mode menu's "Claude in Chrome" switch (server/src/session_chat_chrome_switch.rs).
+    /// The Mode menu's retired "Claude in Chrome" switch, answered only by a gxserver older than
+    /// the Claude in Chrome setting (menus/chrome_switch.rs).
     SetSessionClaudeChrome,
     /// Hold a message on THIS computer's gxserver for a session whose computer is offline
     /// (`session/computer.rs`). The host sends these three to its own gxserver, never the

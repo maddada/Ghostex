@@ -1285,10 +1285,10 @@ fn claude_launch(
         argv.push(effort.to_string());
     }
     let v2_coordinator = crate::coordinators::launched_as_v2_coordinator();
-    if (!v2_coordinator || parsed.profile.claude_chrome)
-        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog)
+    if let Some(flag) =
+        super::claude_chrome::native_chrome_flag(&parsed.profile, &prog, v2_coordinator)
     {
-        argv.push("--chrome".to_string());
+        argv.push(flag.to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
     let prompt_suggestions =

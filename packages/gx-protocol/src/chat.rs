@@ -301,7 +301,8 @@ pub struct UnavailableMode {
 }
 
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
-/// (server/src/session_chat_chrome_switch.rs).
+/// (retired: a current gxserver always sends it not offered;
+/// server/src/acp/claude_chrome.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeChromeSwitch {

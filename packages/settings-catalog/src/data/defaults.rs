@@ -727,6 +727,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("claudeOneHourPromptCache", J::Bool(false)),
     // CDXC:SessionChat 2026-12-03 SEE-ALSO: Claude Code's Suggested prompts in Native chats, forced on or off whatever the account's own setting says (server/src/agents/claude_prompt_suggestions.rs, where the user's decision is). On by default.
     ("claudePromptSuggestions", J::Bool(true)),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: Claude in Chrome for every Claude Code chat, on by default and turned off only here (server/src/acp/claude_chrome.rs, where the user's decision is).
+    ("claudeInChrome", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-30 SEE-ALSO: idle compaction for the agents that have a compact command but do not compact an idle chat themselves; Ghostex sends the command (server/src/agents/idle_compaction.rs, where the user's decision is). On by default, like Claude's.
     ("antigravityIdleCompaction", J::Bool(true)),
     ("opencodeIdleCompaction", J::Bool(true)),

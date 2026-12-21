@@ -25,6 +25,9 @@ const COMPACT_WORKERS: &str = "compactWorkersBeforeReturn";
 /// server/src/agents/claude_prompt_suggestions.rs: on by default, and Ghostex's value wins over
 /// Claude Code's own setting (Q5936).
 const PROMPT_SUGGESTIONS: &str = "claudePromptSuggestions";
+/// The Chat group's Claude in Chrome switch, a Power User Flag on by default and the only place to
+/// turn it off (CDXC:AgentProviders 2026-12-22 DECISION in server/src/acp/claude_chrome.rs).
+const CLAUDE_IN_CHROME: &str = "claudeInChrome";
 /// The Chat group's status line command (PR #1108, GitHub #1047). A Power User Flag that stays in
 /// Claude Code's panel and shows only while Experience > Advanced is on (or a flag is changed) and
 /// the Chat Status Line extension is on (`official_extensions.rs`).
@@ -47,6 +50,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
             PROMPT_SUGGESTIONS,
+            CLAUDE_IN_CHROME,
             STATUS_LINE_COMMAND_RUN,
             STATUS_LINE_COMMAND,
         ]
@@ -65,7 +69,7 @@ impl AgentsTab {
             .contains(&key)
     }
 
-    /// The Chat group's rows: Suggested prompts, and (with Power User Flags and Chat Status Line
+    /// The Chat group's rows: Suggested prompts, Claude in Chrome, and (with Power User Flags and Chat Status Line
     /// on) Run a status line command with its Status line command while it is on.
     pub(super) fn claude_chat_rows(
         &mut self,
@@ -100,6 +104,18 @@ impl AgentsTab {
             values.bool(PROMPT_SUGGESTIONS),
             cx,
         ));
+        }
+        if !self.panel_flag_hidden(CLAUDE_IN_CHROME, cx) {
+            rows.push(toggle_field(
+                self,
+                p,
+                CLAUDE_IN_CHROME,
+                RowSpec::new("Claude in Chrome")
+                    .description("Claude Code chats this computer starts get the Chrome browser tools, Native and Terminal-based, on every account, whatever Claude Code's own setting says. They work while Chrome runs with the Claude in Chrome extension; without it, chats start and work as usual. Once turned off, only you can turn it back on, here in Settings. Applies to Claude sessions started or resumed after you change it.")
+                    .keyed(&values, CLAUDE_IN_CHROME),
+                values.bool(CLAUDE_IN_CHROME),
+                cx,
+            ));
         }
         if !status_command_hidden {
             let run = values.bool(STATUS_LINE_COMMAND_RUN);

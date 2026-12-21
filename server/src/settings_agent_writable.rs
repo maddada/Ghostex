@@ -61,7 +61,8 @@ const OWNER_DEVICE_ONLY_API_KEYS: &[&str] = &[
 
 /// The keys of `patch` the API may not change, in the patch's order. "Trust project folders
 /// automatically" may be turned off here but never on (packages/settings-catalog/src/folder_trust.rs),
-/// and so may "Run a status line command" (`CHAT_STATUS_LINE_COMMAND_RUN_SETTING`).
+/// and so may "Run a status line command" (`CHAT_STATUS_LINE_COMMAND_RUN_SETTING`) and "Claude in
+/// Chrome" (`CLAUDE_IN_CHROME_SETTING`).
 pub(crate) fn refused_keys(patch: &Map<String, Value>) -> Vec<String> {
     refused_keys_for_caller(patch, false, false)
 }
@@ -132,6 +133,11 @@ pub(crate) fn refused_keys_for_caller(
                 || ghostex_settings_catalog::help::api_write_turns_on_status_line_command(
                     key, value,
                 )
+                || ghostex_settings_catalog::help::api_write_turns_on_claude_in_chrome(
+                    key,
+                    value,
+                    current(),
+                )
         })
         .map(|(key, _)| key.clone())
         .collect()
@@ -200,6 +206,12 @@ fn refused_words(keys: &[String]) -> String {
         .any(|key| key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_RUN_SETTING)
     {
         return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
+    }
+    if keys
+        .iter()
+        .any(|key| key == ghostex_settings_catalog::help::CLAUDE_IN_CHROME_SETTING)
+    {
+        return ghostex_settings_catalog::help::CLAUDE_IN_CHROME_TURN_ON_REFUSAL.to_string();
     }
     use ghostex_settings_catalog::never_stop::{
         NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING, TURN_ON_REFUSAL as NEVER_STOP_REFUSAL,

@@ -325,6 +325,7 @@ pub const PAGES: &[PageFlags] = &[
             "homeSecretFolders",
             "gbotsChiefAddsOnItsOwn",
             "claudePromptSuggestions",
+            "claudeInChrome",
         ],
     },
     PageFlags {

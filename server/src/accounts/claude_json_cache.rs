@@ -1,7 +1,7 @@
 //! Shared `(path, mtime, len)` cache for small fields extracted from Claude Code's `.claude.json`.
 //!
 //! `~/.claude.json` frequently grows past 1 MB because Claude Code stores per-project history and
-//! settings inside it, while multiple Ghostex background loops (`claude_resets`, `claude_chrome`,
+//! settings inside it, while multiple Ghostex background loops (`claude_resets`,
 //! `session_identity`, `claude_connectors`) repeatedly query a few tiny fields from it. Caching
 //! only the extracted summary by `(PathBuf, mtime, len)` drops the full JSON DOM immediately after
 //! parse so unchanged files cost one `stat()` instead of a multi-megabyte read + parse.
@@ -21,7 +21,6 @@ type FileStamp = (Option<SystemTime>, u64);
 pub(crate) struct ClaudeJsonSummary {
     pub(crate) email_address: Option<String>,
     pub(crate) organization_uuid: Option<String>,
-    pub(crate) claude_in_chrome_default_enabled: bool,
     pub(crate) claude_ai_mcp_ever_connected: Option<Vec<String>>,
 }
 
@@ -99,17 +98,12 @@ fn parse_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary> {
         .and_then(|account| account.get("organizationUuid"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let claude_in_chrome_default_enabled = data
-        .get("claudeInChromeDefaultEnabled")
-        .and_then(Value::as_bool)
-        == Some(true);
     let claude_ai_mcp_ever_connected = data
         .get("claudeAiMcpEverConnected")
         .and_then(extract_connector_names);
     Some(ClaudeJsonSummary {
         email_address,
         organization_uuid,
-        claude_in_chrome_default_enabled,
         claude_ai_mcp_ever_connected,
     })
 }
