@@ -340,7 +340,8 @@ fn ghostex_update_icon_face(
 ) -> impl IntoElement {
     gpui_component::h_flex()
         .items_center()
-        .gap(px(3.0))
+        // The dot overhangs the icon by 3px; this keeps the count clear of it.
+        .gap(px(5.0))
         .child(
             div()
                 .relative()

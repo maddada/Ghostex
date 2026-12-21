@@ -364,7 +364,10 @@ pub(crate) const UPDATE_BUTTON_GROUP: &str = "ghostex-titlebar-update-button";
 
 /// The count beside the Update button's icon: grey at rest, full colour on hover.
 pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
+    // Text colour is fixed when the text is laid out, so the group hover reaches it only through
+    // the hover state GPUI keeps for an element with an id.
     div()
+        .id("titlebar-update-button-count")
         .text_size(px(11.0))
         .line_height(px(14.0))
         .font_weight(FontWeight::MEDIUM)
