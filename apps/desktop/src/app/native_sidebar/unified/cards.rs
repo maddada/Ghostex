@@ -476,6 +476,11 @@ impl GhostexGpuiApp {
             .row
             .work
             .as_ref()
+            .filter(|_| {
+                crate::app::native_sidebar::link_chips::session_links_visible(
+                    card.row.is_coordinator,
+                )
+            })
             .and_then(|work| work.pull_request.as_ref());
         let pull_request_badge = || {
             pull_request.map(|pull_request| {

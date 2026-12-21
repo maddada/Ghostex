@@ -220,6 +220,29 @@ impl GhostexGpuiApp {
         self.finish_project_view_restore(cx);
         self.leave_work_view_if_unavailable(work_view_was_available, cx);
         self.work_view_sync_current_session(cx);
+        // The setting can change while the popover is open (including via the CLI).
+        if self
+            .native_sidebar
+            .links_card_session
+            .as_deref()
+            .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+            .is_some_and(|key| self.session_links_hidden(&key))
+        {
+            self.close_session_links_card(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if self
+            .native_sidebar
+            .links_list_session
+            .as_ref()
+            .is_some_and(|key| self.session_links_hidden(key))
+        {
+            self.clear_gpui_titlebar_popup_from_window(
+                crate::app::window::GpuiTitlebarPopupKind::SessionLinks,
+                cx,
+            );
+            self.native_sidebar.links_list_session = None;
+        }
         cx.notify();
     }
 }

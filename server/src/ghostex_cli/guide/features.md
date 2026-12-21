@@ -1048,7 +1048,7 @@ instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
-`sidebarSettingsPreset`, `sidebarSessionLinks`,
+`sidebarSettingsPreset`, `sidebarSessionLinks`, `showCoordinatorLinks`,
 `sessionsBoldCoordinatorTitle`.
 
 The Unified sidebar has its own hover strip (`unifiedSessionCardHoverButtons`):
@@ -10339,7 +10339,7 @@ uncommitted changes is kept) or Keep, once per PR; `ghostex issues cleanup
 PR badge shows a merge icon and the PR number: click it (tap it on the phone) for
 Clean up and Keep, or right-click the session (long-press on the phone) for Clean
 Up Worktree and Keep Worktree.
-A coordinator's merged threads appear instead in a collapsible "Merged worktrees"
+With **Show links on coordinator sessions** on, a coordinator's merged threads appear instead in a collapsible "Merged worktrees"
 section in the coordinator's Links pop-out (hover the coordinator in the sidebar; open
 its Links sheet on the phone), with Clean up and Keep in the section header to answer
 them all at once (`ghostex issues cleanup-threads <coordinator> clean-up|keep`), plus
@@ -10497,7 +10497,15 @@ same way, and pinning, removing and restoring act on that machine. On the phone,
 has the same Links pill: tap it for the whole list (touch and hold a link for Copy link, Pin or Unpin and Remove, which asks
 Remove? first; Link adds a suggestion). The
 phone's session list follows the computer's Session links in the sidebar, and a
-session's long-press menu has a Links row that opens the same list. Open links
+session's long-press menu has a Links row that opens the same list.
+
+Coordinators hide their badges, Links list, chat pill and Link to menu by default.
+To show them on the computer and phone, choose Advanced in Settings > Experience
+and turn on **Settings > Sidebar > Power User Flags > Show links on coordinator sessions**
+(`ghostex settings set showCoordinatorLinks true`). Hiding them keeps the links
+and PR watches intact. Worker threads and other sessions keep their own links.
+
+Open links
 are checked again every few minutes while their session is in use and every half hour
 once it has been idle for a day; opening a session's links list (or running
 `ghostex link refresh`) checks its links at once. Merged or closed ones stop being

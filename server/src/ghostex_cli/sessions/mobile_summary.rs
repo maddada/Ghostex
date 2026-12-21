@@ -150,6 +150,14 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarSessionLinks".to_string(), json!(display));
     }
+    // Like sidebarSessionLinks, this is the computer's choice. Older phones ignore it.
+    if settings
+        .get("showCoordinatorLinks")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        map.insert("showCoordinatorLinks".to_string(), json!(true));
+    }
     // CDXC:Changes 2026-11-07 SEE-ALSO: the Changes toolbar's Hide test files (apps/desktop/src/app/native_changes/render.rs); the phone's Changes screen starts with test files hidden by the computer's `changesHideTestFiles` (apps/mobile/app/src/screens/ChangesScreen.tsx). Sent only when on (the default is off).
     if settings
         .get("changesHideTestFiles")

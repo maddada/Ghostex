@@ -674,6 +674,9 @@ pub enum SessionLinksDisplay {
 
 impl SessionLinksDisplay {
     pub const SETTING_KEY: &'static str = "sidebarSessionLinks";
+    // CDXC:SessionLinks 2026-12-22 DECISION: Hide Links on coordinators by default, with
+    // a Sidebar Power User Flag to restore them. Their workers keep the usual controls.
+    pub const COORDINATOR_KEY: &'static str = "showCoordinatorLinks";
 
     /// The setting's saved value; anything unknown is the default.
     pub fn from_setting(value: Option<&str>) -> Self {

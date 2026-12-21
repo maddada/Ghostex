@@ -91,6 +91,9 @@ pub(crate) fn offer_in_banner(session: &NativeSidebarSession) -> bool {
 /// The offer the row answers itself: gxserver offers to clean up its merged PR and no banner of
 /// its coordinator answers for it.
 pub(crate) fn row_merged_offer(session: &NativeSidebarSession) -> Option<MergedOffer> {
+    if !super::link_chips::session_links_visible(super::threads::is_coordinator(session)) {
+        return None;
+    }
     let work = session
         .work
         .as_ref()

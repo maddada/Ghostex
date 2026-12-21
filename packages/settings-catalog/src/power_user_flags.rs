@@ -160,6 +160,7 @@ pub const PAGES: &[PageFlags] = &[
             "dimSleepingSessions",
             "dimInactiveProjects",
             "sessionsBoldCoordinatorTitle",
+            "showCoordinatorLinks",
             "unifiedWorkingSection",
             "groupWorkingSessions",
             "sidebarShowNewSessionButton",

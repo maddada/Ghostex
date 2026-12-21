@@ -276,7 +276,28 @@ fn offer_on_row(session: &NativeSidebarSession) -> bool {
         .is_some_and(|work| work.offer_cleanup && !super::work_chips::offer_in_banner(session))
 }
 
+/// Read the live flag even for cached rows and delayed hover callbacks. Keep the links
+/// themselves in the store for PR watches and cleanup, and for turning the flag back on.
+pub(crate) fn session_links_visible(is_coordinator: bool) -> bool {
+    !is_coordinator
+        || crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(SessionLinksDisplay::COORDINATOR_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
 impl GhostexGpuiApp {
+    pub(crate) fn session_links_hidden(&self, key: &ghostex_gx_core::SessionKey) -> bool {
+        self.gx_store
+            .core
+            .presentation()
+            .session(key)
+            .is_some_and(|session| {
+                !session_links_visible(session.coordinator_role.as_deref() == Some("coordinator"))
+            })
+    }
+
     /// A session's links as gxserver last published them.
     pub(crate) fn session_links_of(
         &self,
@@ -305,6 +326,9 @@ impl GhostexGpuiApp {
     /// Whether hovering `session` opens the floating Links card: it has links to show, or it is a
     /// coordinator with merged worktrees waiting in the pop-out.
     pub(crate) fn session_opens_links_card(&self, session: &NativeSidebarSession) -> bool {
+        if !session_links_visible(super::threads::is_coordinator(session)) {
+            return false;
+        }
         self.native_session_links_row(session).hover_card
             || session
                 .details
@@ -352,23 +376,14 @@ impl GhostexGpuiApp {
         let coordinator = super::threads::is_coordinator(session);
         let show_suggested_badge =
             !coordinator && !session.is_chief && !super::threads::is_coordinator_thread(session);
-        let mut row = links.row_for(
+        if !session_links_visible(coordinator) {
+            return SessionLinksRow::default();
+        }
+        links.row_for(
             self.native_session_links_display(),
             selected,
             show_suggested_badge,
-        );
-        // CDXC:SessionLinks 2026-12-01 DECISION: User, pointing at "#975" on a coordinator row:
-        // "pls don't show the linked linear or github etc issue here for coordinators", then
-        // Q5597 "hide-all": a coordinator row never shows its links in the sidebar. No badge
-        // (any tracker, "+N" too) and no links line under the title (Always, Selected session,
-        // Open work only, pinned links included); its computer icon, workers count and status
-        // dot stay, hovering it still opens the links card, and its threads and ordinary
-        // sessions keep their badge and line.
-        if coordinator {
-            row.badge = None;
-            row.line.clear();
-        }
-        row
+        )
     }
 
     /// How many lines the row draws under its title line: its worktree's branch

@@ -495,6 +495,7 @@ pub struct SidebarSettings {
     /// Session menus offer Move to New Group and Move to Group (`allowSubprojectSessionGroups`,
     /// a Power User Flag, off by default; sidebar_menu/session.rs `move_to_group_item`).
     pub subproject_session_groups: bool,
+    pub show_coordinator_links: bool,
     /// The Bots extension (`botsHidden` false) is on, so the sidebar offers its Bots mode.
     pub bots_enabled: bool,
     /// The Bot automations extension is on (`botAutomationsHidden` is false). It needs Bots too.
@@ -583,6 +584,7 @@ impl Default for SidebarSettings {
             expand_collapsed_projects_on_jump: true,
             group_working_sessions: false,
             subproject_session_groups: false,
+            show_coordinator_links: false,
             bots_enabled: false,
             bot_automations_enabled: false,
             gbots_enabled: false,
@@ -735,6 +737,10 @@ impl SidebarSettings {
             worktree_sessions_in_project: boolean(
                 WORKTREE_SESSIONS_IN_PROJECT_SETTING_KEY,
                 defaults.worktree_sessions_in_project,
+            ),
+            show_coordinator_links: boolean(
+                super::links::SessionLinksDisplay::COORDINATOR_KEY,
+                false,
             ),
             subproject_session_groups: boolean(SUBPROJECT_SESSION_GROUPS_SETTING_KEY, false),
             pinned_session_order: PinnedSessionOrder::from_setting(
