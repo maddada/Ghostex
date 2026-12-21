@@ -206,20 +206,18 @@ pub(crate) fn create_agent_session_params_for_project(
     } else {
         None
     };
-    let claude_chrome = crate::acp::claude_chrome::claude_chrome_requested(params)
-        || crate::acp::claude_chrome::is_claude_chrome_session(Some(&runtime_settings));
-    if claude_chrome {
+    // `--chrome` is still accepted (Settings > Agents > Claude Code > Claude in Chrome decides,
+    // acp/claude_chrome.rs) and still refused where Chrome cannot be reached.
+    if crate::acp::claude_chrome::claude_chrome_requested(params) {
         let family =
             resume_agent_family_id(Some(agent_id.clone()), &agent_config, &launch_settings);
         crate::acp::claude_chrome::check_claude_chrome_family(
             family.as_deref(),
             agentbox_provider.is_some(),
         )?;
-        runtime_settings.insert(
-            crate::acp::claude_chrome::CLAUDE_CHROME_KEY.to_string(),
-            json!(true),
-        );
     }
+    // An old saved choice from the retired Mode menu switch no longer decides.
+    runtime_settings.remove("claudeChrome");
     // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs), and
     // `ghostex lead start` / `agents create --lead --worktree|--computer` marks a lead worker via
     // the top-level param so worktree and remote creates start lean on turn 1. Only those top-level
@@ -1005,7 +1003,10 @@ pub(crate) fn create_agent_session_params_for_project(
                                 &runtime_settings,
                             )) == Some(false),
                             lean_worker: super::is_lean_worker(Some(&runtime_settings)),
-                            claude_chrome: fam == "claude" && claude_chrome,
+                            claude_chrome: fam == "claude"
+                                && crate::acp::claude_chrome::is_claude_chrome_session(Some(
+                                    &runtime_settings,
+                                )),
                             claude_chrome_off: fam == "claude"
                                 && crate::acp::claude_chrome::is_claude_chrome_off(Some(
                                     &runtime_settings,

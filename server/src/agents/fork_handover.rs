@@ -269,7 +269,6 @@ fn build_handover_fork_create_params(
             crate::accounts::hub::launch::RUNTIME_KEY,
             "markedHandovers",
             crate::coordinators::READ_ONLY_THREAD_KEY,
-            crate::acp::claude_chrome::CLAUDE_CHROME_KEY,
         ] {
             if let Some(value) = source_rt.get(key).filter(|value| !value.is_null()) {
                 runtime.insert(key.to_string(), value.clone());

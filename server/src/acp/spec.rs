@@ -319,8 +319,9 @@ pub struct AcpLaunchProfile {
     pub gbot_api_chat: bool,
     pub gbot_computer_use_off: bool,
     pub lean_worker: bool,
+    /// Settings > Agents > Claude Code > Claude in Chrome is on (`--chrome`, claude_chrome.rs).
     pub claude_chrome: bool,
-    /// The chat turned Chrome off (`--no-chrome`), whatever its account's default (claude_chrome.rs).
+    /// That setting is off (`--no-chrome`), whatever the account's own default.
     pub claude_chrome_off: bool,
     pub hermes_profile: Option<String>,
     /// The Kiro agent a Native Kiro session runs (`--agent <name>` in the owner's Kiro command).

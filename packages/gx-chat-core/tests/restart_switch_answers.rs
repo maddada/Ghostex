@@ -1,5 +1,5 @@
 //! The Mode menu's restart-when-idle switches settle on gxserver's answer
-//! (CDXC:SessionChat 2026-12-11 in server/src/session_chat_chrome_switch.rs `answer`): the row
+//! (CDXC:SessionChat 2026-12-11 in server/src/session_chat_mode_restart.rs `answer`): the row
 //! never says "Waiting for Claude to be idle" while gxserver holds nothing waiting.
 
 use ghostex_gx_chat_core::menus::{chrome_switch, mode_restart, settle::settle};
@@ -65,9 +65,13 @@ fn a_sleeping_chat_settles_on_the_answer_instead_of_waiting() {
         on: true,
         ..Default::default()
     };
-    answer(&mut core, request_id, RpcOutcome::Ok {
-                result: json!({ "pending": false, "on": true, "claudeChrome": held }),
-            });
+    answer(
+        &mut core,
+        request_id,
+        RpcOutcome::Ok {
+            result: json!({ "pending": false, "on": true, "claudeChrome": held }),
+        },
+    );
     assert_eq!(core.session.claude_chrome, held);
 }
 
@@ -75,9 +79,13 @@ fn a_sleeping_chat_settles_on_the_answer_instead_of_waiting() {
 fn an_older_gxserver_answer_without_the_switch_still_ends_the_wait() {
     let mut core = chrome_off_chat();
     let request_id = turn_chrome_on(&mut core);
-    answer(&mut core, request_id, RpcOutcome::Ok {
-                result: json!({ "pending": false, "on": true }),
-            });
+    answer(
+        &mut core,
+        request_id,
+        RpcOutcome::Ok {
+            result: json!({ "pending": false, "on": true }),
+        },
+    );
     let switch = &core.session.claude_chrome;
     assert!(switch.on && !switch.pending);
 }
@@ -86,9 +94,13 @@ fn an_older_gxserver_answer_without_the_switch_still_ends_the_wait() {
 fn a_waiting_answer_keeps_the_wait() {
     let mut core = chrome_off_chat();
     let request_id = turn_chrome_on(&mut core);
-    answer(&mut core, request_id, RpcOutcome::Ok {
-                result: json!({ "pending": true, "on": true }),
-            });
+    answer(
+        &mut core,
+        request_id,
+        RpcOutcome::Ok {
+            result: json!({ "pending": true, "on": true }),
+        },
+    );
     assert!(core.session.claude_chrome.pending);
 }
 
@@ -96,11 +108,15 @@ fn a_waiting_answer_keeps_the_wait() {
 fn a_refusal_puts_the_switch_back_and_says_why() {
     let mut core = chrome_off_chat();
     let request_id = turn_chrome_on(&mut core);
-    answer(&mut core, request_id, RpcOutcome::Err {
-                code: Some("badRequest".into()),
-                message: "Only you can connect Chrome to a chat, from its Mode menu.".into(),
-                endpoint: Some("/api/setSessionClaudeChrome".into()),
-            });
+    answer(
+        &mut core,
+        request_id,
+        RpcOutcome::Err {
+            code: Some("badRequest".into()),
+            message: "Only you can connect Chrome to a chat, from its Mode menu.".into(),
+            endpoint: Some("/api/setSessionClaudeChrome".into()),
+        },
+    );
     let switch = &core.session.claude_chrome;
     assert!(!switch.on && !switch.pending);
     assert_eq!(
@@ -119,7 +135,9 @@ fn the_full_permissions_switch_settles_on_its_answer_too() {
         restart: Some(ModeRestart::default()),
     }];
     let mut action = UserAction::new(ActionKind::RestartInMode);
-    action.params.insert("mode".into(), json!("bypassPermissions"));
+    action
+        .params
+        .insert("mode".into(), json!("bypassPermissions"));
     action.params.insert("enabled".into(), json!(true));
     let request_id = mode_restart::toggle(&mut core, &action)
         .into_iter()
@@ -130,9 +148,13 @@ fn the_full_permissions_switch_settles_on_its_answer_too() {
             _ => None,
         })
         .expect("the switch calls gxserver");
-    answer(&mut core, request_id, RpcOutcome::Ok {
-                result: json!({ "pending": false, "restart": { "pending": false } }),
-            });
+    answer(
+        &mut core,
+        request_id,
+        RpcOutcome::Ok {
+            result: json!({ "pending": false, "restart": { "pending": false } }),
+        },
+    );
     assert_eq!(
         core.session.unavailable_modes[0].restart,
         Some(ModeRestart::default())

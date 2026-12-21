@@ -919,7 +919,7 @@ fn light_seed_settled(
     // CDXC:SessionChat 2026-12-11 WHY: a chat with no live stream (a sleeping Native chat has no
     // follower, so its subscribe sends no snapshot) is never told what its Mode menu's restart
     // switches became, and its saved copy kept "Chrome on when idle" across every reload while
-    // gxserver held nothing waiting (server/src/session_chat_chrome_switch.rs `answer`). Until a
+    // gxserver held nothing waiting (server/src/session_chat_mode_restart.rs `answer`). Until a
     // snapshot arrives, the read's switches are the newest word on them.
     let mut switches_moved = false;
     if !state.messages.position.frame_arrived {

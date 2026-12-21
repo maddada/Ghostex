@@ -3032,21 +3032,10 @@ from then on. While it waits, the Mode button says "Full permissions when idle";
 turn the switch off to cancel. Only that chat changes, and only you can turn it
 on (agents can't). From the CLI:
 `ghostex select-session-chat-model <session> --mode bypass|auto|manual|accept-edits|plan --defer`.
-At the bottom of a Claude Code chat's Mode menu, on the desktop, in the browser
-and on the phone, the Claude in Chrome switch ("Browser tools for this chat")
-connects or drops Claude in Chrome for that one chat. It starts on when the chat
-was created with `--chrome` or when its account's Claude Code has Claude in
-Chrome "Enabled by default". Claude Code only loads Chrome when it starts, so
-moving the switch restarts Claude on the same conversation: at once when it is
-idle, else once its reply ends (the menu line says "Waiting for Claude to be
-idle" and the Mode button "Chrome on when idle" or "Chrome off when idle"; move
-the switch back to cancel). The choice stays with that chat across reloads,
-forks and Native/Terminal switches (`--chrome` or `--no-chrome`). Only you can
-turn Chrome on; a chat in a box has no switch.
-Both switches also work on a coordinator: its threads run on their own, so it
+The switch also works on a coordinator: its threads run on their own, so it
 restarts between turns. When Claude is idle but its own background tasks
-(shells or monitors) hold the restart, the Mode button says how many ("Chrome on
-when idle · 2 background tasks running") and a Restart now row under the switch
+(shells or monitors) hold the restart, the Mode button says how many ("Full
+permissions when idle · 2 background tasks running") and a Restart now row under the switch
 restarts at once, ending those tasks. A restart that can't happen says why in the
 switch's line ("Didn't restart: …").
 Codex chats have a Mode button too, for what Codex is allowed to do: Ask for
@@ -5364,7 +5353,7 @@ read-only and a card says so; the Mode button changes it. The same happens when 
 permission profile of your own has a writable folder that Ghostex cannot keep in place
 (one named through a link, or not there yet), or when the chat's folder is reached
 through a link kept where that profile lets commands write.
-Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
+Claude in Chrome is on for every Claude Code chat: Native and Terminal-based, new, resumed and forked chats, coordinator threads, GBots and helpers, on every account, whatever that account's own Claude Code setting says. Ghostex starts Claude with `--chrome`, so Claude gets the Chrome browser tools while Chrome runs with the Claude in Chrome extension; without the extension, or with Chrome closed, chats start and work as usual. To turn it off for every chat, turn off Claude in Chrome in Settings > Agents > Claude Code (a Power User Flag; Experience > Advanced shows it); Claude then starts with `--no-chrome`. Only you can turn it back on, there. It applies to chats started or resumed after you change it. Chats in a box, a coordinator itself, and Claude CLIs too old to know `--chrome` start without it. Setting key `claudeInChrome`. `ghostex agents create --chrome` and `coordinator start-thread --chrome` are still accepted and change nothing.
 Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
 reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
 and its model and reasoning effort are picked in the chat. Ask and Auto-edits let Muse Code ask
@@ -5643,8 +5632,8 @@ Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
 configured agent IDs; `agents create <agent-id> --task "<task>"` starts one in
 the caller's project (`--project-id` selects another; `--model` and `--effort`
-pick its model and effort as `create-agent` does; `--chrome` starts a Claude Code
-session with `--chrome` so its Claude in Chrome browser tools are connected; `--role "<line>"` registers a
+pick its model and effort as `create-agent` does; `--chrome` is accepted and
+changes nothing, since Claude in Chrome is on for every Claude chat unless turned off in Settings; `--role "<line>"` registers a
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
@@ -6670,7 +6659,7 @@ file in place. From a terminal or another agent: `ghostex coordinator create --t
 promote <session> [--goal <text>] [--computer <name>]` (make an existing session a coordinator; in versions after 10.49.0 this works on a connected computer's session too, and so does the sidebar's More > Make Coordinator on its rows: that computer keeps the coordinator), `ghostex coordinator status`,
 `ghostex coordinator options` (the agents, models and efforts a coordinator can use),
 `ghostex coordinator start-thread --title <title> --task <brief> [--worktree]
-[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` starts a Claude Code thread with `--chrome` for Claude in Chrome browser tools; `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, never one at or over the weekly cap you set with `ghostex coordinator setup weekly-cap <percent>` (or `--max-weekly <percent>` for one thread), and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
+[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` is accepted and changes nothing (Claude in Chrome is on for every Claude thread unless turned off in Settings > Agents > Claude Code); `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, never one at or over the weekly cap you set with `ghostex coordinator setup weekly-cap <percent>` (or `--max-weekly <percent>` for one thread), and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
 <thread> [--keep-open] [--force]` (mark done and close its session; after 13.0.0, when the thread is itself a coordinator with threads still running, it refuses and names them, since closing a coordinator stops its threads, and `--force` closes it anyway and says which threads it stopped), `ghostex coordinator
 reopen <thread>` (resume a closed thread), `ghostex coordinator unlink <thread>` (take a
 thread out of the coordinator's tree: it stays running as an ordinary session of its

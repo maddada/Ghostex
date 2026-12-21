@@ -176,8 +176,8 @@ impl SessionChatCompactingPublisher {
     /// user cancelled meanwhile) stays gone. Same return as `publish_marker`.
     ///
     /// CDXC:SessionChat 2026-12-07 WHY:
-    /// The Mode menu's restart-when-idle switches (session_chat_chrome_switch.rs,
-    /// session_chat_mode_restart.rs) kept their state through `publish_marker`, which writes a
+    /// The Mode menu's restart-when-idle switches (session_chat_mode_restart.rs, and the retired
+    /// Claude in Chrome switch) kept their state through `publish_marker`, which writes a
     /// non-compacting key only while it is absent. Their failure write over `{"pending":true}` was
     /// dropped, so a coordinator's refused Chrome restart left "Chrome on when idle" on the pill for
     /// good (S90:P5umy:G21ms). Every state that changes in place is written here: those switches,

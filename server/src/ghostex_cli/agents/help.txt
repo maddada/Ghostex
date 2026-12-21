@@ -64,10 +64,9 @@ CHOOSE AND CREATE
   changes it). Copy globalRef from the result for follow-ups. Created does
   not mean the task has completed.
 
-  --chrome starts a Claude Code session with `--chrome` so its Claude in Chrome
-  browser tools are connected (useful when the work needs the browser and
-  Chrome is not on by default in Claude Code). Refused for non-Claude agents
-  and sandboxed boxes.
+  --chrome is accepted and changes nothing: every Claude Code session gets
+  Claude in Chrome browser tools unless it is turned off in Settings > Agents >
+  Claude Code. Refused for non-Claude agents and sandboxed boxes.
 
   --role sets a short standing role line (up to 600 characters) that Ghostex
   hands back to the session after /clear or compaction (SessionStart hook on

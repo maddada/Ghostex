@@ -6,11 +6,17 @@
 //! under the approval levels (Q5313 B), labelled "Claude in Chrome" with "Browser tools for this
 //! chat" under it (Q5314 B), restarting Claude when idle (Q5315 A), on the desktop, the browser
 //! build and the phone alike. gxserver owns the restart and says whether the chat has the switch
-//! (`ClaudeChromeSwitch`, server/src/session_chat_chrome_switch.rs), so the renderers only draw the
+//! (`ClaudeChromeSwitch`), so the renderers only draw the
 //! row: the desktop and the browser build draw `toggle` rows as the app's switch
 //! (apps/desktop/src/app/native_chat/option_menu/render.rs), the phone's Mode page as a Switch
 //! (apps/mobile/app/src/chat/native/composer/ModelMenuSheet.tsx).
 //! SEE-ALSO: menus/mode_restart.rs (the Full permissions switch it follows).
+//!
+//! CDXC:AgentProviders 2026-12-22 WHY: the switch is retired (Settings > Agents > Claude Code >
+//! Claude in Chrome decides for every chat, server/src/acp/claude_chrome.rs, where the user's
+//! decision is), and a current gxserver always sends it not offered, so this row draws nothing
+//! there. It stays for a chat on a connected computer whose older gxserver still offers it, where
+//! it is the only way to turn Chrome on.
 
 use ghostex_gx_protocol::ClaudeChromeSwitch;
 use serde_json::{json, Map, Value};
@@ -119,7 +125,7 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
 /// gxserver answered the switch's move: the row takes the switch as gxserver now holds it
 /// (`claudeChrome`), so it never shows "Waiting for Claude to be idle" while nothing waits. An
 /// older gxserver answers only `pending` and `on`; a refusal puts the row back as it was, saying
-/// why (CDXC:SessionChat 2026-12-11 in server/src/session_chat_chrome_switch.rs `answer`).
+/// why (CDXC:SessionChat 2026-12-11 in server/src/session_chat_mode_restart.rs `answer`).
 pub fn settled(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) {
     let Some((asked, before)) = state.menus.chrome_switch_request.take() else {
         return;

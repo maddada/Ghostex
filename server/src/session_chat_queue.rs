@@ -181,7 +181,8 @@ pub struct SessionChatQueueSnapshot {
     pub later_question_until: Value,
     /// The modes this session's agent cannot use (session_chat_mode_availability.rs).
     pub unavailable_modes: Vec<ghostex_gx_protocol::UnavailableMode>,
-    /// The Mode menu's "Claude in Chrome" switch (session_chat_chrome_switch.rs).
+    /// The retired Mode menu "Claude in Chrome" switch, always "not offered" so a chat that saved
+    /// it shown hides it, and older phones never draw it (acp/claude_chrome.rs: Settings decides).
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
     /// A connectors reload waiting for the reply to end (connectors/reload/).
     pub connectors_reload: ghostex_gx_protocol::ConnectorsReload,
@@ -1545,9 +1546,7 @@ fn read_snapshot(
             unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(
                 db, project_id, session_id,
             ),
-            claude_chrome: crate::session_chat_chrome_switch::read_switch(
-                db, project_id, session_id,
-            ),
+            claude_chrome: Default::default(),
             connectors_reload: crate::connectors::read_connectors_reload(
                 db, project_id, session_id,
             ),

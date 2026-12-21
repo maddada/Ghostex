@@ -206,7 +206,12 @@ fn create_agent_session_params_use_project_agent_config_and_settings() {
         Some(&json!("claude --model 'opus[1m]' --effort high"))
     );
     assert_eq!(
-        launch_plan.get("command"),
+        launch_plan
+            .get("command")
+            .and_then(Value::as_str)
+            .map(without_chrome_flag)
+            .map(Value::from)
+            .as_ref(),
         Some(&json!(
             r#"claude --model 'opus[1m]' --effort high --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true,"ultracode":false}'"#
         ))
@@ -261,7 +266,11 @@ fn create_agent_session_params_use_project_agent_config_and_settings() {
         session
             .get("launchSettings")
             .and_then(|value| value.get("agentLaunchPlan"))
-            .and_then(|value| value.get("command")),
+            .and_then(|value| value.get("command"))
+            .and_then(Value::as_str)
+            .map(without_chrome_flag)
+            .map(Value::from)
+            .as_ref(),
         Some(&json!(
             r#"claude --model 'opus[1m]' --effort high --dangerously-skip-permissions --settings '{"skipDangerousModePermissionPrompt":true,"ultracode":false}'"#
         ))
@@ -419,15 +428,34 @@ fn resume_plan_extracts_provider_exact_identity_hints() {
     #[cfg(windows)]
     assert_eq!(claude_plan.get("primaryCommand"), Some(&claude_resume));
     #[cfg(not(windows))]
+    // Claude in Chrome's flag rides every Claude start while the installed CLI lists it
+    // (acp/claude_chrome.rs); the rest of the command is what this checks.
     assert!(claude_plan
         .get("primaryCommand")
         .and_then(Value::as_str)
+        .map(without_chrome_flag)
         .is_some_and(|command| {
             command.starts_with("__ghostex_claude_bg_id=\"$(claude agents --json ")
                 && command.contains("then claude attach \"$__ghostex_claude_bg_id\"; else claude --resume \"9970b270-b39f-4d63-a764-fa8d88083995\"; fi")
         }));
-    assert_eq!(claude_plan.get("displayCommand"), Some(&claude_resume));
-    assert_eq!(claude_plan.get("copyCommand"), Some(&claude_resume));
+    assert_eq!(
+        claude_plan
+            .get("displayCommand")
+            .and_then(Value::as_str)
+            .map(without_chrome_flag)
+            .map(Value::from)
+            .as_ref(),
+        Some(&claude_resume)
+    );
+    assert_eq!(
+        claude_plan
+            .get("copyCommand")
+            .and_then(Value::as_str)
+            .map(without_chrome_flag)
+            .map(Value::from)
+            .as_ref(),
+        Some(&claude_resume)
+    );
     // A conversation id needs no title lookup when its resume fails.
     assert!(claude_plan.get("fallbackCommand").is_none());
 
@@ -661,4 +689,9 @@ fn a_coordinator_offered_low_gets_it_in_every_agents_launch_command() {
         with_agent_model_options("grok -m a", "grok", Some("b"), None).unwrap(),
         "grok --model b"
     );
+}
+
+/// A command without the Claude in Chrome flag the installed `claude` CLI may add.
+fn without_chrome_flag(command: &str) -> String {
+    command.replace(" --no-chrome", "").replace(" --chrome", "")
 }
