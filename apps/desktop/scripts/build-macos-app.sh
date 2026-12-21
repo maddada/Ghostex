@@ -1534,12 +1534,14 @@ else
 fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	stage_on_demand_remote_gxserver_manifest
-	rm -f "$WEB_DIR/released-components.json"
+	rm -f "$WEB_DIR/released-components.json" "$WEB_DIR/released-linux-code-server.json"
 	rm -rf "$WEB_DIR/languages" "$WEB_DIR/code-grammars"
 else
 	rm -f "$WEB_DIR/on-demand-resources.json"
 	stage_remote_gxserver_linux_packages_if_available
 	stage_released_collab_component
+	# Signed Linux editor records from the 13.10.0 Linux release bundles.
+	stage_file_if_changed "$REPO_ROOT/tooling/release-gpui/released-linux-code-server.json" "$WEB_DIR/released-linux-code-server.json" 0644
 	stage_local_language_files
 	stage_local_code_grammars
 fi
