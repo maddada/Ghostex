@@ -391,14 +391,15 @@ impl SnoozePicker {
             .into_any_element()
     }
 
-    /// The four units as one row of choices, the picked one filled.
+    /// The four units as one row of choices, the picked one filled. Beside the number while they
+    /// fit there, on a row of their own where they don't (a narrow sidebar, longer words).
     fn units(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let s = look.scale;
         let mut row = h_flex()
             .id("snooze-picker-units")
             .role(gpui::Role::RadioGroup)
-            .flex_1()
+            .flex_auto()
             .min_w_0()
             .h(px(FIELD * s))
             .gap(px(2.0 * s));
@@ -455,8 +456,10 @@ impl SnoozePicker {
             .child(self.header(ghostex_i18n::tr("Custom").to_string(), false, cx))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .mt(px(8.0 * s))
-                    .gap(px(8.0 * s))
+                    .gap_x(px(8.0 * s))
+                    .gap_y(px(4.0 * s))
                     .child(self.input(&self.amount, 52.0, "Snooze for", window, cx))
                     .child(self.units(cx)),
             )
