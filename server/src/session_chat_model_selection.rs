@@ -256,11 +256,20 @@ pub fn read_pending(
     project: &str,
     session: &str,
 ) -> Option<PendingModelSelection> {
+    read_pending_checked(db, project, session).ok().flatten()
+}
+
+/// A move must distinguish no pick from a pick it couldn't read.
+pub(crate) fn read_pending_checked(
+    db: &Connection,
+    project: &str,
+    session: &str,
+) -> rusqlite::Result<Option<PendingModelSelection>> {
     db.query_row(
         "SELECT selectionId, model, effort, state, errorMessage, retryAt, options, scope FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2",
         params![project, session],
         |row| Ok(PendingModelSelection { id: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, state: row.get(3)?, error_message: row.get(4)?, retry_at: row.get(5)?, options: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?, scope: row.get(7)? }),
-    ).optional().ok().flatten()
+    ).optional()
 }
 
 /// Read the session's pending or failed model selection, if any.
