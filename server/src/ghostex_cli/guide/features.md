@@ -5368,7 +5368,9 @@ For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar (not on Experience >
 Regular, which offers only Switch to Native); choosing it asks
 first and explains that switching is not instant and interrupts any active turn
-before reopening the conversation in Terminal-based mode. On a Terminal-based chat for those
+before reopening the conversation in Terminal-based mode. The chat stays on screen after the
+switch; the chat box's terminal button (or Terminal View in its `•••` menu) shows the agent's
+terminal. On a Terminal-based chat for those
 agents, chat-first users also see a dismissible **Switch to Native** chip in the
 chat pill strip (and a **Switch to Native** item in the chat box's `•••` menu);
 confirming optionally sets Native as the default for new chats with that agent,

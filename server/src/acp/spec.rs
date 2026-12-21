@@ -1,7 +1,7 @@
 //! Per-agent ACP adapter specs. Adding another ACP-capable agent (such as Codex)
 //! only requires registering its spec here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Static capabilities and CLI bridge metadata for one ACP-capable agent family.
 #[derive(Clone, Copy, Debug)]
@@ -1603,6 +1603,25 @@ fn cli_switch_permission_args(
     }
 }
 
+/// Whether the Claude folder this chat runs on holds conversation `id`: a hub's profile of a
+/// separate Ghostex profile lies outside the folders `find_claude_transcript` reads.
+fn claude_folder_holds(config_dir: &Path, id: &str) -> bool {
+    std::fs::read_dir(config_dir.join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|project| project.path().join(format!("{id}.jsonl")).is_file())
+}
+
+/// How interactive Claude opens a Native chat's conversation on a switch to Terminal-based.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// Claude writes a conversation only with its first message, so `--resume` on a new Native chat nobody had written in printed "No conversation found with session ID" and quit: the switch answered that it worked and the chat was left at a shell prompt with no agent. Such a chat starts fresh under the same id, as every wake and account switch already does (CDXC:AgentProviders 2026-10-04 in agents/resume_plan.rs).
+fn claude_conversation_args(id: &str, written: bool) -> [String; 2] {
+    let flag = if written { "--resume" } else { "--session-id" };
+    [flag.to_string(), id.to_string()]
+}
+
 /// Build `(envs, program, args)` to exec in-place inside `zmx`/`wmx` when the user switches an ACP
 /// session to the interactive CLI terminal. Builds the interactive CLI strictly from Ghostex's
 /// structured `AcpLaunchProfile`, preserving `--permission-mode plan` /
@@ -1703,6 +1722,12 @@ pub fn build_cli_switch_argv_with_options(
                 inner_args.push(spec.cli_resume_flag.to_string());
                 inner_args.push(id.to_string());
             }
+        } else if spec.family == "claude" {
+            let written = crate::agent_transcripts::find_claude_transcript(id).is_some()
+                || envs.iter().any(|(key, dir)| {
+                    key == "CLAUDE_CONFIG_DIR" && claude_folder_holds(Path::new(dir), id)
+                });
+            inner_args.extend(claude_conversation_args(id, written));
         } else {
             inner_args.push(spec.cli_resume_flag.to_string());
             inner_args.push(id.to_string());
@@ -2031,4 +2056,54 @@ pub fn build_cli_switch_argv_with_options(
     };
 
     (envs, cli_bin, inner_args)
+}
+
+#[cfg(test)]
+mod claude_conversation_tests {
+    use super::*;
+
+    fn switch_args(id: &str) -> Vec<String> {
+        build_cli_switch_argv_with_options(
+            spec_for_family("claude").expect("claude spec"),
+            None,
+            Some(id),
+            crate::acp::AcpApprovalLevel::Ask,
+            false,
+            &AcpLaunchProfile::default(),
+            None,
+            None,
+            None,
+        )
+        .2
+    }
+
+    #[test]
+    fn a_native_chat_nobody_wrote_in_starts_fresh_under_its_own_id() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let args = switch_args(&id);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--session-id", id.as_str()]));
+        assert!(!args.iter().any(|arg| arg == "--resume"));
+    }
+
+    #[test]
+    fn a_conversation_in_the_chats_own_claude_folder_counts_as_written() {
+        let folder = std::env::temp_dir().join(format!("gx-claude-{}", uuid::Uuid::new_v4()));
+        let project = folder.join("projects").join("-tmp-project");
+        std::fs::create_dir_all(&project).expect("project folder");
+        std::fs::write(project.join("abc.jsonl"), "{}\n").expect("transcript");
+        assert!(claude_folder_holds(&folder, "abc"));
+        assert!(!claude_folder_holds(&folder, "other"));
+        std::fs::remove_dir_all(&folder).expect("remove the test folder");
+    }
+
+    #[test]
+    fn a_written_conversation_is_resumed() {
+        assert_eq!(claude_conversation_args("abc", true), ["--resume", "abc"]);
+        assert_eq!(
+            claude_conversation_args("abc", false),
+            ["--session-id", "abc"]
+        );
+    }
 }

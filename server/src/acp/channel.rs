@@ -1417,7 +1417,7 @@ pub(crate) async fn switch_to_cli(
         .lock_owned()
         .await;
     let _active_switch = ActiveSwitchGuard::enter(state, project_id, session_id).await;
-    let (native_session_id, switched_live, switched_model, switched_effort) = if live(
+    let (native_session_id, switched_live, switched_model, switched_effort, restart) = if live(
         project_id,
         session_id,
         "switch_to_cli",
@@ -1456,7 +1456,7 @@ pub(crate) async fn switch_to_cli(
             .map(str::trim)
             .filter(|e| !e.is_empty())
             .map(str::to_string);
-        (native_id, true, model, effort)
+        (native_id, true, model, effort, false)
     } else {
         // Refuse an offline flip while `acp-host` may still be starting or reconnecting inside the
         // live PTY; only allow flipping `acpMode = false` when the session is already non-ACP or
@@ -1482,7 +1482,7 @@ pub(crate) async fn switch_to_cli(
                     .pointer("/runtimeSettings/agentSessionId")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                return Ok((true, existing_native));
+                return Ok((true, existing_native, false));
             }
             let lifecycle = crate::presentation::effective_lifecycle_state(&session);
             let inactive_state = matches!(lifecycle.as_str(), "stopped" | "sleeping")
@@ -1492,7 +1492,28 @@ pub(crate) async fn switch_to_cli(
                     .pointer("/runtimeSettings/agentSessionId")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                return Ok((false, existing_native));
+                return Ok((false, existing_native, false));
+            }
+            if !inactive_state && native_host_is_gone(&pid, &sid, &session) {
+                if !super::session_acp_family(&session)
+                    .is_some_and(|family| super::family_options::supports_terminal_switch(&family))
+                {
+                    return Err(DomainStateError::bad_request(
+                        "This agent runs only in Chat View.",
+                    ));
+                }
+                let existing_native = session
+                    .pointer("/runtimeSettings/agentSessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    // A Claude that never started has no conversation id. With one, the restart
+                    // builds the usual Terminal-based start (agents/resume_plan.rs), which opens
+                    // an unwritten conversation fresh, with the chat's own flags.
+                    .or_else(|| {
+                        (super::session_acp_family(&session).as_deref() == Some("claude"))
+                            .then(|| uuid::Uuid::new_v4().to_string())
+                    });
+                return Ok((false, existing_native, true));
             }
             Err(DomainStateError {
                 code: "dependencyUnavailable",
@@ -1504,7 +1525,7 @@ pub(crate) async fn switch_to_cli(
             code: "internalError",
             message: format!("Could not inspect Native session state: {error}"),
         })??;
-        let (already_switched, existing_native) = precheck;
+        let (already_switched, existing_native, restart) = precheck;
         if already_switched {
             return Ok(json!({
                 "switched": true,
@@ -1512,7 +1533,7 @@ pub(crate) async fn switch_to_cli(
                 "nativeSessionId": existing_native,
             }));
         }
-        (existing_native, false, None, None)
+        (existing_native, false, None, None, restart)
     };
 
     // Persist `acpMode = false` and carry the Native session's live model/effort over so
@@ -1630,6 +1651,10 @@ pub(crate) async fn switch_to_cli(
         state, project_id, session_id,
     );
 
+    if restart {
+        restart_in_terminal(state, project_id, session_id).await?;
+    }
+
     if let Some(family) = updated_session
         .pointer("/runtimeSettings/acpFamily")
         .and_then(Value::as_str)
@@ -1665,6 +1690,73 @@ pub(crate) async fn switch_to_cli(
         "switchedLive": switched_live,
         "nativeSessionId": native_session_id,
     }))
+}
+
+/// Whether this Native session has no `acp-host` running and none on its way.
+fn native_host_is_gone(project_id: &str, session_id: &str, session: &Value) -> bool {
+    let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
+        return false;
+    };
+    super::startup_error::host_is_gone(
+        super::host_process_running(&zmx_name),
+        super::startup_error::get(project_id, session_id).is_some(),
+        super::startup_error::launched_ago(project_id, session_id),
+    )
+}
+
+/// Starts a session just marked Terminal-based again, now that no Native host is there to hand its
+/// terminal over; marks it Native again when that fails.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// A Native chat whose agent never started or quit has no host to ask, so its switch was refused with "The Native host is starting or reconnecting" however long the user waited, also from the failed start's own Terminal view button. Nothing is running there to interrupt, so the terminal starts again with the agent's own CLI.
+async fn restart_in_terminal(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let Err(failure) =
+        crate::session_chat_queue_runtime::cycle_session_explained(state, project_id, session_id)
+            .await
+    else {
+        return Ok(());
+    };
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (pid, sid) = (project_id.to_string(), session_id.to_string());
+    let restored = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let session = repository.get_session(&pid, &sid).ok().flatten()?;
+        let mut runtime_settings = session.get("runtimeSettings")?.as_object()?.clone();
+        runtime_settings.insert(super::SESSION_NON_CLI_ACTIVE_KEY.to_string(), json!(true));
+        runtime_settings.insert(super::SESSION_ACP_ACTIVE_KEY.to_string(), json!(true));
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(pid));
+        update.insert("sessionId".to_string(), json!(sid));
+        update.insert(
+            "runtimeSettings".to_string(),
+            Value::Object(runtime_settings),
+        );
+        repository.update_session(&update).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    log(
+        LogLevel::Warn,
+        "acp.switchToCliRestartFailed",
+        json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "markedNativeAgain": restored.is_some(),
+            "failure": failure.to_string(),
+        }),
+    );
+    super::pending_switch::broadcast_state(state, project_id, session_id).await;
+    Err(DomainStateError {
+        code: "sessionInputFailed",
+        message: format!("Could not switch to Terminal-based: {failure}"),
+    })
 }
 
 /// What a Native chat is doing as it is switched to Terminal, for `session_mode.switched`'s
