@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::blocks::{blocks, Block};
+
 pub(crate) const SITE: &str = "https://ghostex.dev/docs";
 
 pub(crate) struct DocsSite {
@@ -38,6 +40,8 @@ pub(crate) struct Section {
     /// 2 for `##`, 3 for `###`, 1 for the page's opening text.
     pub level: u8,
     pub text: String,
+    /// The same words in the parts the Docs window draws (steps and callouts kept apart).
+    pub blocks: Vec<Block>,
 }
 
 impl DocsSite {
@@ -153,8 +157,18 @@ pub(crate) fn parse(index: &str, full: &str) -> Option<DocsSite> {
     }
     for page in 0..site.pages.len() {
         if site.pages[page].sections.is_empty() {
+            // The window shows the description above every page already, so it draws nothing
+            // more for a page that has no words of its own.
             let text = site.pages[page].description.clone();
-            add_section(&mut site, page, String::new(), String::new(), 1, text);
+            add_section(
+                &mut site,
+                page,
+                String::new(),
+                String::new(),
+                1,
+                text,
+                Vec::new(),
+            );
         }
     }
     Some(site)
@@ -192,6 +206,7 @@ fn add_section(
     heading: String,
     level: u8,
     text: String,
+    blocks: Vec<Block>,
 ) {
     site.pages[page].sections.push(site.sections.len());
     site.sections.push(Section {
@@ -200,6 +215,7 @@ fn add_section(
         heading,
         level,
         text,
+        blocks,
     });
 }
 
@@ -207,6 +223,8 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
     let mut used: HashMap<String, usize> = HashMap::new();
     let mut heading = (String::new(), String::new(), 1u8);
     let mut text: Vec<String> = Vec::new();
+    // `text` with each callout's `:::` lines kept, for the parts the window draws.
+    let mut raw: Vec<String> = Vec::new();
     let mut fence = false;
     let mut in_tag = false;
     let mut depth = 0usize;
@@ -216,10 +234,12 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
         if trimmed.starts_with("```") {
             fence = !fence;
             text.push(line.to_string());
+            raw.push(line.to_string());
             continue;
         }
         if fence {
             text.push(line.to_string());
+            raw.push(line.to_string());
             continue;
         }
         // JSX: images carry no words a reader looks for; a container's `title` (an FAQ
@@ -247,6 +267,7 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
                 .map(|(title, _)| title)
             {
                 text.push(format!("\n### {title}\n"));
+                raw.push(format!("\n### {title}\n"));
             }
             if trimmed.ends_with('>') && !trimmed.ends_with("/>") {
                 depth += 1;
@@ -277,9 +298,11 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
                 std::mem::replace(&mut heading, (String::new(), String::new(), level));
             let words = tidy(&text);
             if !(id.is_empty() && words.is_empty()) {
-                add_section(site, page, id, title, level_before, words);
+                let parts = blocks(&raw, tidy);
+                add_section(site, page, id, title, level_before, words, parts);
             }
             text.clear();
+            raw.clear();
             let title = line[level as usize + 1..].trim().replace('`', "");
             let mut id = slug(&title);
             let seen = used.entry(id.clone()).or_insert(0);
@@ -298,14 +321,17 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
             {
                 text.push(title.to_string());
             }
+            raw.push(trimmed.trim_end().to_string());
             continue;
         }
         text.push(line.to_string());
+        raw.push(line.to_string());
     }
     let (id, title, level) = heading;
     let words = tidy(&text);
     if !(id.is_empty() && words.is_empty()) || site.pages[page].sections.is_empty() {
-        add_section(site, page, id, title, level, words);
+        let parts = blocks(&raw, tidy);
+        add_section(site, page, id, title, level, words, parts);
     }
 }
 
