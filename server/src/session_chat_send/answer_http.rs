@@ -1,4 +1,5 @@
 use super::*;
+use ghostex_gx_protocol::snooze::SnoozeFor;
 
 /*
 CDXC:SessionChat 2026-08-01:
@@ -796,11 +797,25 @@ async fn answer_session_chat_prompt(
         let remove = kind == "questionRemove";
         let restore = kind == "questionRestore";
         let later = params.get("later").and_then(Value::as_bool).unwrap_or(true);
-        // Snooze: For later for this many hours (session_chat_open_questions.rs `LATER_UNTIL_KEY`).
-        let hours = params
-            .get("hours")
-            .and_then(Value::as_u64)
-            .filter(|hours| (1..=24 * 14).contains(hours));
+        // Snooze: For later with an end (session_chat_open_questions.rs `LATER_UNTIL_KEY`). No
+        // length, or hours out of range, is For later with none.
+        let snooze_end = match SnoozeFor::from_params(&params).filter(|_| later) {
+            None => None,
+            Some(length) => match length.ends_at(chrono::Utc::now().timestamp_millis()) {
+                Ok(end) => Some(end),
+                Err(_) if matches!(length, SnoozeFor::Hours(_)) => None,
+                Err(message) => {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError {
+                            code: "invalidParams",
+                            message: message.to_string(),
+                        },
+                    );
+                }
+            },
+        };
         // The name a Dismiss or Seen records for the agent; on a restore (the Inbox's Undo), the
         // name to forget so an undone removal is never told.
         let dismissed = params
@@ -869,7 +884,7 @@ async fn answer_session_chat_prompt(
                     &session_id,
                     &question_id,
                     later,
-                    hours,
+                    snooze_end,
                 )
             }
         })

@@ -825,6 +825,17 @@ impl GhostexGpuiApp {
             });
             return;
         }
+        let custom = self
+            .native_sidebar
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.panels.get(panel_index)?.items.get(item_index))
+            .filter(|item| item["custom"] == true)
+            .map(|item| item["command"].clone());
+        if let Some(command) = custom {
+            self.open_native_sidebar_snooze_picker(panel_index, command, window, cx);
+            return;
+        }
         let sidebar = self.native_sidebar.bounds;
         let submenu_room = self.native_sidebar_submenu_room(window);
         let arming = self.native_sidebar.next_menu_request + 1;
@@ -951,6 +962,74 @@ impl GhostexGpuiApp {
                 self.close_native_sidebar_menu(window, cx);
             }
             self.handle_native_sidebar_action(&action, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Snooze's Custom…: its picker takes the place of the panel's rows (window/snooze_picker.rs).
+    /// A picked end runs `command` with it; Back puts the rows back.
+    fn open_native_sidebar_snooze_picker(
+        &mut self,
+        panel_index: usize,
+        command: Value,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::app::window::snooze_picker::{SnoozePicker, SnoozePickerLook};
+        use gpui::AppContext as _;
+        let Some(scale) = self.native_sidebar.menu.as_ref().map(|menu| menu.scale) else {
+            return;
+        };
+        let foreground = titlebar_popup_menu_foreground();
+        let look = SnoozePickerLook {
+            foreground,
+            muted: foreground.opacity(0.62),
+            hover: titlebar_popup_menu_hover_color(),
+            border: titlebar_popup_menu_border_color(),
+            light: chrome_uses_light_appearance(),
+            scale,
+        };
+        let app = cx.weak_entity();
+        let answer = std::rc::Rc::new(
+            move |end: Option<i64>, window: &mut Window, cx: &mut gpui::App| {
+                let command = command.clone();
+                let _ = app.update(cx, |app, cx| match end {
+                    Some(end) => {
+                        app.close_native_sidebar_menu(window, cx);
+                        let command = ghostex_gx_protocol::snooze::with_custom_end(&command, end);
+                        app.handle_native_sidebar_action(
+                            &NativeSidebarAction { command },
+                            window,
+                            cx,
+                        );
+                    }
+                    None => {
+                        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+                            return;
+                        };
+                        if let Some(panel) = menu.panels.get_mut(panel_index)
+                            && panel.picker.take().is_some()
+                            && let Some(rows) = panel.pages.pop()
+                        {
+                            panel.replace_items(rows);
+                            panel.selected =
+                                panel.items.iter().position(|item| item["custom"] == true);
+                        }
+                        menu.focus.focus(window, cx);
+                        cx.notify();
+                    }
+                });
+            },
+        );
+        let picker = cx.new(|cx| SnoozePicker::new(look, answer, window, cx));
+        let Some(menu) = self.native_sidebar.menu.as_mut() else {
+            return;
+        };
+        truncate_panels(menu, panel_index + 1);
+        if let Some(panel) = menu.panels.get_mut(panel_index) {
+            panel.pages.push(panel.items.clone());
+            panel.replace_items(vec![Value::Null]);
+            panel.picker = Some(picker);
         }
         cx.notify();
     }
@@ -1177,6 +1256,14 @@ impl GhostexGpuiApp {
         let Some(menu) = app.native_sidebar.menu.as_mut() else {
             return;
         };
+        // The Custom… picker reads its own keys (window/snooze_picker.rs).
+        if menu
+            .panels
+            .last()
+            .is_some_and(|panel| panel.picker.is_some())
+        {
+            return;
+        }
         // A searchable menu types what isn't a movement key, a space included (`SidebarMenuSearch`).
         if let Some(panel) = menu.panels.last_mut()
             && panel.search_key(&event.keystroke)

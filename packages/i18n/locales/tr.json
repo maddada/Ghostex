@@ -6127,5 +6127,21 @@
  "Bots and automation": "Botlar ve otomasyon",
  "Beta": "Beta",
  "Sound volume": "Ses düzeyi",
- "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex'in seslerini ne kadar yüksek çaldığı, yüzde olarak: 0 sessiz, 100 tam ses. Ajan bitti, ajan sizi bekliyor, komut bitti, ilerleme yok ve kopyalama sesleri için geçerlidir."
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex'in seslerini ne kadar yüksek çaldığı, yüzde olarak: 0 sessiz, 100 tam ses. Ajan bitti, ajan sizi bekliyor, komut bitti, ilerleme yok ve kopyalama sesleri için geçerlidir.",
+ "1 Day": "1 Gün",
+ "Indefinite": "Süresiz",
+ "Custom…": "Özel…",
+ "Back {when}": "Dönüş: {when}",
+ "Type a number.": "Bir sayı yazın.",
+ "Type a time like 09:00.": "09:00 gibi bir saat yazın.",
+ "Pick a time in the future.": "Gelecekte bir zaman seçin.",
+ "Pick a time within 10 years.": "10 yıl içinde bir zaman seçin.",
+ "minutes": "dakika",
+ "hours": "saat",
+ "days": "gün",
+ "weeks": "hafta",
+ "Previous month": "Önceki ay",
+ "Next month": "Sonraki ay",
+ "Time": "Saat",
+ "Snooze for": "Ertele"
 }

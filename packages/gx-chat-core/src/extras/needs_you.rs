@@ -130,7 +130,7 @@ pub fn rows_split(
         };
         let is_snoozed = super::work_cards::snoozed(item, &key, state, now_ms);
         let snooze = super::work_cards::snooze_choices(
-            |hours| json!({ "type": "snoozeWorkAsk", "key": key, "item": tag, "ask": "", "hours": hours }),
+            json!({ "type": "snoozeWorkAsk", "key": key, "item": tag, "ask": "" }),
         );
         let command = text(item, "command");
         let runnable = super::needs_you_command::can_run_command(command);

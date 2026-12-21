@@ -6,6 +6,7 @@
 //! an action leaves a request behind and `crate::questions::events` finishes the work when the
 //! answer arrives.
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
@@ -177,11 +178,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .param("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
+            let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
             effects.extend(crate::questions::later::snooze_at(
                 state,
                 id,
-                hours,
+                length,
                 context.now_millis(),
             ));
         }

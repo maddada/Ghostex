@@ -1,4 +1,5 @@
 use super::*;
+use ghostex_gx_protocol::snooze;
 
 /// The chips under an item card: the threads on it, its steps, what it asks of the user, its
 /// links. Never "You" or "Coordinator": the card's status already says whose turn it is.
@@ -533,8 +534,11 @@ pub(crate) fn question_reminded(state: &ChatState, id: &str, now_ms: i64) -> boo
 }
 
 /// When a snoozed ask, to-do, form or page comes back, as its dock row says it: "back in 40m",
-/// "back in 5h", "back in 2d".
+/// "back in 5h", "back in 2d", or "Snoozed indefinitely" for one with no end.
 pub(crate) fn back_in(until: i64, now_ms: i64) -> String {
+    if snooze::is_indefinite(until) {
+        return snooze::INDEFINITE_LABEL.to_string();
+    }
     let minutes = ((until - now_ms).max(0) + 59_999) / 60_000;
     if minutes < 60 {
         format!("back in {}m", minutes.max(1))
@@ -560,19 +564,9 @@ pub(crate) fn snooze_end(ask: &Value, key: &str, state: &ChatState) -> i64 {
         .unwrap_or(0)
 }
 
-/// Snooze for 1 hour, 6 hours, 24 hours or 1 week, as the dock's cards offer it (`command` per hours).
-pub(crate) fn snooze_choices(snooze: impl Fn(u64) -> Value) -> Value {
-    Value::Array(
-        [
-            (1, "1 hour"),
-            (6, "6 hours"),
-            (24, "24 hours"),
-            (168, "1 week"),
-        ]
-        .into_iter()
-        .map(|(hours, label)| json!({ "label": label, "command": snooze(hours) }))
-        .collect(),
-    )
+/// A Snooze's lengths for `command` (gx-protocol snooze.rs, the one list every menu shows).
+pub(crate) fn snooze_choices(command: Value) -> Value {
+    snooze::menu_rows(&command)
 }
 
 /// An ask's card: its question, what waits on it, the work it belongs to, and its buttons while
@@ -610,7 +604,7 @@ pub(super) fn ask_card(
         Vec::new()
     };
     let snooze = snooze_choices(
-        |hours| json!({ "type": "snoozeWorkAsk", "key": key, "item": reference, "ask": tag, "hours": hours }),
+        json!({ "type": "snoozeWorkAsk", "key": key, "item": reference, "ask": tag }),
     );
     // Dismiss, one word for taking it off for good (the user's "Dismiss is the same thing as
     // Cancel"). It sends the coordinator nothing: gxserver tells it with its next message

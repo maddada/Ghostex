@@ -336,7 +336,9 @@ fn live_page_submit_survives_stale_snapshots_queue_drain_and_reconnect() {
     assert!(host
         .dock_row_keys()
         .contains(&"dock-questions:page-alpha".to_string()));
-    assert!(host.dock_row_keys().contains(&"work-ask:W1:Q10".to_string()));
+    assert!(host
+        .dock_row_keys()
+        .contains(&"work-ask:W1:Q10".to_string()));
     assert_eq!(host.ping_count(), 2);
 
     // Click "Send to agent" on the Live page -> optimistic hide in the exact same frame.
@@ -349,7 +351,9 @@ fn live_page_submit_survives_stale_snapshots_queue_drain_and_reconnect() {
     assert!(!host
         .dock_row_keys()
         .contains(&"dock-questions:page-alpha".to_string()));
-    assert!(host.dock_row_keys().contains(&"work-ask:W1:Q10".to_string()));
+    assert!(host
+        .dock_row_keys()
+        .contains(&"work-ask:W1:Q10".to_string()));
     assert_eq!(host.ping_count(), 1);
     assert_eq!(host.work_dock()["catchUpButton"]["count"].as_u64(), Some(1));
 
@@ -705,7 +709,9 @@ fn new_version_of_same_item_shows_immediately_while_done_item_stays_stable() {
     assert!(host.dock_row_keys().contains(&"work-ask:W1:Q1".to_string()));
     assert!(host.dock_row_keys().contains(&"work-done:W3".to_string()));
     assert!(host.dock_row_keys().contains(&"needs-you:T1".to_string()));
-    assert!(host.status_row_keys().contains(&"status-note:S1".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S1".to_string()));
 
     // Settle all four optimistically.
     host.action(json!({
@@ -739,7 +745,9 @@ fn new_version_of_same_item_shows_immediately_while_done_item_stays_stable() {
     assert!(!host.dock_row_keys().contains(&"work-ask:W1:Q1".to_string()));
     assert!(!host.dock_row_keys().contains(&"work-done:W3".to_string()));
     assert!(!host.dock_row_keys().contains(&"needs-you:T1".to_string()));
-    assert!(!host.status_row_keys().contains(&"status-note:S1".to_string()));
+    assert!(!host
+        .status_row_keys()
+        .contains(&"status-note:S1".to_string()));
 
     // Agent asks NEW versions of W1:Q1, T1, and S1 (newer askedAt/sentAt), while W3's `at` ticks.
     host.send_state_frame(json!({
@@ -783,7 +791,9 @@ fn new_version_of_same_item_shows_immediately_while_done_item_stays_stable() {
     // Every genuinely new version appears AT ONCE; W3 (same Done item with ticked `at`) stays hidden!
     assert!(host.dock_row_keys().contains(&"work-ask:W1:Q1".to_string()));
     assert!(host.dock_row_keys().contains(&"needs-you:T1".to_string()));
-    assert!(host.status_row_keys().contains(&"status-note:S1".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S1".to_string()));
     assert!(!host.dock_row_keys().contains(&"work-done:W3".to_string()));
 }
 
@@ -907,8 +917,12 @@ fn suggestion_reply_status_unread_and_questions_reply_rollback() {
         }),
     );
     host.clear_rpcs();
-    assert!(host.status_row_keys().contains(&"status-note:S-sug".to_string()));
-    assert!(!host.status_row_keys().contains(&"status-note:S-seen".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S-sug".to_string()));
+    assert!(!host
+        .status_row_keys()
+        .contains(&"status-note:S-seen".to_string()));
 
     // Suggestion Reply -> leaves Statuses in same frame; double-click dedupes; failure restores row & text!
     let sug_reply = json!({
@@ -919,14 +933,18 @@ fn suggestion_reply_status_unread_and_questions_reply_rollback() {
         "text": "Do phase 1 first",
     });
     host.action(sug_reply.clone());
-    assert!(!host.status_row_keys().contains(&"status-note:S-sug".to_string()));
+    assert!(!host
+        .status_row_keys()
+        .contains(&"status-note:S-sug".to_string()));
     let rpcs_before_dup = host.all_rpcs.len();
     host.action(sug_reply);
     assert_eq!(host.all_rpcs.len(), rpcs_before_dup);
 
     let sug_req = host.pending_rpcs[0].0;
     host.settle_rpc_err(sug_req, Some("error"), "Server refused");
-    assert!(host.status_row_keys().contains(&"status-note:S-sug".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S-sug".to_string()));
     assert!(host.host_actions.iter().any(|(a, p)| {
         a == "workReplyFailed" && p["key"] == "status-note:S-sug" && p["text"] == "Do phase 1 first"
     }));
@@ -936,15 +954,21 @@ fn suggestion_reply_status_unread_and_questions_reply_rollback() {
         "type": "markInboxUnread",
         "statusId": "S-seen",
     }));
-    assert!(host.status_row_keys().contains(&"status-note:S-seen".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S-seen".to_string()));
     host.send_state_frame(json!({
         "inboxVersion": 2,
         "needsYou": needs_you,
     }));
-    assert!(host.status_row_keys().contains(&"status-note:S-seen".to_string()));
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S-seen".to_string()));
     let unseen_req = host.pending_rpcs[0].0;
     host.settle_rpc_err(unseen_req, Some("error"), "Offline");
-    assert!(!host.status_row_keys().contains(&"status-note:S-seen".to_string()));
+    assert!(!host
+        .status_row_keys()
+        .contains(&"status-note:S-seen".to_string()));
 
     // questionsReply -> double-click dedupes; failure restores exact raw typed text via workReplyFailed.
     let q_reply = json!({
@@ -1013,10 +1037,7 @@ fn relayed_approval_secret_card_and_ping_mark_read_optimistic_and_rollback() {
     });
     host.send_snapshot_frame(1, Some("agent-1"), initial.clone());
     host.clear_rpcs();
-    assert_eq!(
-        host.relayed_approvals().as_array().map(Vec::len),
-        Some(1)
-    );
+    assert_eq!(host.relayed_approvals().as_array().map(Vec::len), Some(1));
     assert_eq!(host.secret_requests().as_array().map(Vec::len), Some(1));
     assert_eq!(host.ping_count(), 1);
 
@@ -1278,10 +1299,7 @@ fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
         .iter()
         .find(|g| g["id"] == "moving")
         .and_then(|g| g["rows"].as_array());
-    let done_rows = groups
-        .iter()
-        .find(|g| g["id"] == "done")
-        .unwrap()["rows"]
+    let done_rows = groups.iter().find(|g| g["id"] == "done").unwrap()["rows"]
         .as_array()
         .unwrap();
     assert!(
@@ -1400,7 +1418,9 @@ fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
         "sessionWork": snoozed_d1_work,
     }));
     host.clear_rpcs();
-    assert!(!host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()));
+    assert!(!host
+        .dock_row_keys()
+        .contains(&"work-ask:W13:Q13".to_string()));
 
     host.action(json!({
         "type": "unsnoozeWorkAsk",
@@ -1450,7 +1470,9 @@ fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
         "inboxVersion": 6,
         "sessionWork": snoozed_d1_work,
     }));
-    assert!(!host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()));
+    assert!(!host
+        .dock_row_keys()
+        .contains(&"work-ask:W13:Q13".to_string()));
     host.send_state_frame(json!({
         "inboxVersion": 7,
         "sessionWork": work_payload(vec![work_item_with_ask(
@@ -1462,7 +1484,9 @@ fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
         )]),
     }));
     assert!(
-        !host.dock_row_keys().contains(&"work-ask:W13:Q13".to_string()),
+        !host
+            .dock_row_keys()
+            .contains(&"work-ask:W13:Q13".to_string()),
         "intervening Unsnooze frame must not expose row after newer Snooze D2"
     );
 
@@ -1508,4 +1532,97 @@ fn review_regressions_needs_you_done_id_snooze_ping_and_work_panel() {
         0,
         "superseded earlier pingsRead failure must not roll back newer pingsRead mark"
     );
+}
+
+/// Snooze with no end or a custom end: the row says so, waits as long as it was told (never on a
+/// timer for Indefinite), an end that has passed is refused, and an item snoozed with an older
+/// length keeps its end.
+#[test]
+fn snooze_lengths_indefinite_custom_and_old_ones() {
+    const DAY: i64 = 86_400_000;
+    let key = "work-ask:W1:Q1".to_string();
+    let ask = || work_item_with_ask(1, "Review notes", "Q1", "2026-11-10T10:00:00Z", true);
+    let fresh = || {
+        let mut host = TestHost::new("local");
+        host.send_snapshot_frame(
+            1,
+            Some("agent-1"),
+            json!({ "inboxVersion": 1, "sessionWork": work_payload(vec![ask()]) }),
+        );
+        host.clear_rpcs();
+        host
+    };
+    let command = |length: Value| {
+        let mut command =
+            json!({ "type": "snoozeWorkAsk", "key": "work-ask:W1:Q1", "item": "W1", "ask": "Q1" });
+        for (name, value) in length.as_object().unwrap() {
+            command[name] = value.clone();
+        }
+        command
+    };
+
+    // The lengths the row offers, in order.
+    let host = fresh();
+    let row = &host.work_dock()["rows"][0];
+    let labels: Vec<_> = row["snooze"]
+        .as_array()
+        .expect("snooze lengths")
+        .iter()
+        .map(|choice| choice["label"].as_str().unwrap_or("-").to_string())
+        .collect();
+    assert_eq!(labels, ["1 hour", "1 day", "Indefinite", "-", "Custom…"]);
+
+    // Indefinite: told to gxserver as such, and still there two years on.
+    let mut host = fresh();
+    host.action(command(json!({ "snoozeIndefinite": true })));
+    assert_eq!(host.all_rpcs[0].2["snoozeIndefinite"], json!(true));
+    assert_eq!(
+        host.all_rpcs[0].2["hours"],
+        json!(336),
+        "for an older gxserver"
+    );
+    assert_eq!(host.snoozed_row_keys(), vec![key.clone()]);
+    assert!(
+        host.work_dock()["snoozed"][0]
+            .to_string()
+            .contains("Snoozed indefinitely"),
+        "{}",
+        host.work_dock()["snoozed"][0]
+    );
+    let mut stored = ask();
+    stored["asks"][0]["snoozedUntil"] = json!("2200-01-01T00:00:00.000Z");
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(request, json!({}));
+    host.send_state_frame(json!({ "inboxVersion": 2, "sessionWork": work_payload(vec![stored]) }));
+    host.now_ms += (730 * DAY) as f64;
+    host.drive(Event::Tick);
+    assert_eq!(host.snoozed_row_keys(), vec![key.clone()]);
+    assert_eq!(host.ping_count(), 0);
+    // And brought back by hand.
+    host.action(json!({ "type": "unsnoozeWorkAsk", "key": key, "item": "W1", "ask": "Q1" }));
+    assert_eq!(host.dock_row_keys(), vec![key.clone()]);
+
+    // A custom end goes out as picked; one in the past sends nothing and says why.
+    let mut host = fresh();
+    host.action(command(json!({ "snoozeUntil": T0 + 3 * DAY })));
+    assert_eq!(host.all_rpcs[0].2["snoozeUntil"], json!(T0 + 3 * DAY));
+    assert_eq!(host.snoozed_row_keys(), vec![key.clone()]);
+    let mut host = fresh();
+    host.action(command(json!({ "snoozeUntil": T0 - 60_000 })));
+    assert!(host.all_rpcs.is_empty());
+    assert_eq!(host.dock_row_keys(), vec![key.clone()]);
+    assert!(host.toasts.iter().any(|(level, _)| level == "error"));
+
+    // Snoozed for a week before the update: still out until its own end, then back.
+    let mut host = fresh();
+    let mut week = ask();
+    week["asks"][0]["snoozedUntil"] = json!("2026-11-18T00:00:00Z");
+    let week = work_payload(vec![week]);
+    host.send_state_frame(json!({ "inboxVersion": 2, "sessionWork": week }));
+    host.now_ms += (6 * DAY) as f64;
+    host.drive(Event::Tick);
+    assert_eq!(host.snoozed_row_keys(), vec![key.clone()]);
+    host.now_ms += (2 * DAY) as f64;
+    host.drive(Event::Tick);
+    assert_eq!(host.dock_row_keys(), vec![key]);
 }

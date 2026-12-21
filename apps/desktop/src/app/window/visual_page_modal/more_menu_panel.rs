@@ -7,9 +7,10 @@
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's. D: the rows in sections under 11px headings in the chat box ⋯ menu's style, "This page" (Snooze, Star page) and "Share" (Share link, Export page, Import answers), then a line before Open in browser. G: a header above them with the page's title and "Live page · <age>". Supersedes the sidebar menu's look (34px rows, 8px corners, no sections) this menu had since 2026-11-13.
 
+use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
-    AnyElement, App, BoxShadow, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
+    AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
 };
 use std::rc::Rc;
 
@@ -167,25 +168,20 @@ pub(crate) fn menu_lines(
     lines
 }
 
-/// Snooze's lengths, as the dock offers them (gx-chat-core extras/work_cards/actions.rs `snooze_choices`).
-pub(crate) const SNOOZE_HOURS: [(u64, &str); 4] = [
-    (1, "1 hour"),
-    (6, "6 hours"),
-    (24, "24 hours"),
-    (168, "1 week"),
-];
-
+/// Snooze's lengths, a line and Custom…, the app's one list (gx-protocol snooze.rs).
 pub(crate) fn snooze_lines() -> Vec<MenuLine> {
-    SNOOZE_HOURS
-        .iter()
-        .map(|(_, label)| {
-            MenuLine::Row(MenuRow {
-                label,
-                icon: None,
-                submenu: false,
-                checked: false,
-            })
+    let row = |label| {
+        MenuLine::Row(MenuRow {
+            label,
+            icon: None,
+            submenu: false,
+            checked: false,
         })
+    };
+    SNOOZE_CHOICES
+        .iter()
+        .map(|choice| row(choice.label))
+        .chain([MenuLine::Separator, row(CUSTOM_LABEL)])
         .collect()
 }
 
@@ -231,30 +227,9 @@ pub(crate) fn panel(
 ) -> AnyElement {
     let hover = ink.hover;
     let mut rows = 0;
-    div()
-        .id(id)
+    frame(id, ink)
         .role(gpui::Role::Menu)
         .aria_label("Page actions")
-        .font_family(crate::ui_fonts::UI_FONT)
-        .size_full()
-        .flex()
-        .flex_col()
-        .p(px(MENU_PADDING))
-        .rounded(px(MENU_RADIUS))
-        .border_1()
-        .border_color(ink.border)
-        .bg(ink.fill)
-        .shadow(vec![BoxShadow {
-            color: ink.top_edge,
-            offset: point(px(0.0), px(1.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(0.0),
-            inset: true,
-        }])
-        .text_color(ink.foreground)
-        .font_weight(gpui::FontWeight::NORMAL)
-        .text_size(px(13.0))
-        .line_height(px(16.0))
         .children(lines.into_iter().map(|line| {
             match line {
                 MenuLine::Title { title, detail } => div()
@@ -360,4 +335,30 @@ pub(crate) fn panel(
             }
         }))
         .into_any_element()
+}
+
+/// A panel's glass: its inset, corners, edges and type.
+pub(crate) fn frame(id: &'static str, ink: MenuInk) -> Stateful<Div> {
+    div()
+        .id(id)
+        .font_family(crate::ui_fonts::UI_FONT)
+        .size_full()
+        .flex()
+        .flex_col()
+        .p(px(MENU_PADDING))
+        .rounded(px(MENU_RADIUS))
+        .border_1()
+        .border_color(ink.border)
+        .bg(ink.fill)
+        .shadow(vec![BoxShadow {
+            color: ink.top_edge,
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(0.0),
+            inset: true,
+        }])
+        .text_color(ink.foreground)
+        .font_weight(gpui::FontWeight::NORMAL)
+        .text_size(px(13.0))
+        .line_height(px(16.0))
 }

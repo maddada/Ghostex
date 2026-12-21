@@ -40,6 +40,10 @@ impl ChatOptionMenuPanel {
         {
             return;
         }
+        if row["custom"] == true {
+            self.open_snooze_picker(&row["command"], cx);
+            return;
+        }
         if let Some(children) = row["children"].as_array() {
             if self.child == Some(index) && self.menu.read(cx).windows.len() > self.depth + 1 {
                 // Pressing the parent row of an open submenu shuts that submenu and leaves this
@@ -375,6 +379,10 @@ impl ChatOptionMenuPanel {
     }
 
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Snooze's picker reads its own keys (window/snooze_picker.rs).
+        if self.snooze_picker.is_some() {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if self
             .rows
@@ -573,6 +581,10 @@ impl Render for ChatOptionMenuPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         for (index, row) in self.rows.iter().enumerate() {
+            if row["snoozePicker"].is_object() {
+                body = body.children(self.snooze_picker.clone());
+                continue;
+            }
             if row["context"].is_object() {
                 body = body.child(self.render_context(&row["context"], cx));
                 continue;

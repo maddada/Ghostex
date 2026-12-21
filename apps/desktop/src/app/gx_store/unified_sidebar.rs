@@ -1287,7 +1287,11 @@ impl GhostexGpuiApp {
             .duration_since(web_time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis() as i64)
             .unwrap_or_default();
-        let wait = std::time::Duration::from_millis(deadline.saturating_sub(now).max(250) as u64);
+        // Looked at again every day: a browser's timer fires at once past 24 days, and a Custom…
+        // snooze can end later than that.
+        let wait = std::time::Duration::from_millis(
+            deadline.saturating_sub(now).clamp(250, 24 * 60 * 60 * 1000) as u64,
+        );
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {

@@ -146,6 +146,8 @@ pub(super) struct ChatOptionMenuPanel {
     /// (row_hints.rs).
     pub(super) row_hint: Option<usize>,
     pub(super) row_hint_wait: Option<(usize, gpui::Task<()>)>,
+    /// Snooze's Custom… picker, when the panel is that (snooze.rs).
+    pub(super) snooze_picker: Option<Entity<crate::app::window::snooze_picker::SnoozePicker>>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -1041,6 +1043,11 @@ impl ChatOptionMenu {
                             };
                             let model_menu =
                                 super::model_menu::ModelMenuState::new(&rows, &menu, window, cx);
+                            // Made after the panel took the keyboard, which it hands to its
+                            // number field.
+                            let snooze_picker = ChatOptionMenu::panel_snooze_picker(
+                                &menu, depth, &rows, window, cx,
+                            );
                             ChatOptionMenuPanel {
                                 menu,
                                 depth,
@@ -1060,6 +1067,7 @@ impl ChatOptionMenu {
                                 switch_modes_open: false,
                                 row_hint: None,
                                 row_hint_wait: None,
+                                snooze_picker,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,

@@ -10,4 +10,6 @@ mod context;
 mod model_menu;
 mod pill_menu;
 mod row_hints;
+mod snooze;
+pub(super) use snooze::{snooze_picker, snooze_rows};
 mod switch_modes;

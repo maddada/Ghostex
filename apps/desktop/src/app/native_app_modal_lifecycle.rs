@@ -358,9 +358,6 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::SessionNote => {
                 self.open_gpui_session_note_modal(open_message, cx);
             }
-            GpuiAppModalKind::SnoozeUntil => {
-                self.open_gpui_snooze_until_modal(open_message, cx);
-            }
             GpuiAppModalKind::AgentHooksRequired => {
                 self.open_gpui_agent_hooks_required_modal(open_message, cx);
             }

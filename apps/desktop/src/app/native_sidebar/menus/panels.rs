@@ -159,7 +159,13 @@ impl GhostexGpuiApp {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
             let mut offset = 6.0 + search_height;
-            for (item_index, item) in panel.items.iter().enumerate() {
+            content = content.children(panel.picker.clone());
+            let rows = if panel.picker.is_some() {
+                &[]
+            } else {
+                panel.items.as_slice()
+            };
+            for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
                         div()

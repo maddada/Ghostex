@@ -54,6 +54,8 @@ pub mod session_chat_agents;
 pub mod session_ref;
 pub mod shared;
 pub mod side_state;
+/// The Snooze menu's lengths and how a snooze's end is sent and stored; used module-qualified.
+pub mod snooze;
 pub mod starting;
 pub mod storage_component;
 pub mod tri;

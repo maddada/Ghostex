@@ -507,6 +507,34 @@ fn sweep_clears_spent_snooze_state_at_the_wake_time() {
     );
 }
 
+/// Indefinite and an app from before it: the same field, a date the sweep never reaches.
+#[test]
+fn sweep_never_wakes_an_indefinite_snooze() {
+    let handle = test_db();
+    let repository = repository(&handle);
+    let project_id = create_project(&repository);
+    let (project_id, session_id) = create_session(&repository, &project_id, "idle", &ago(0.1));
+    let never = ghostex_gx_protocol::snooze::INDEFINITE_ISO;
+    snooze_session(&repository, &project_id, &session_id, never, NOW).expect("snooze");
+
+    run_session_lifecycle_sweep(
+        &repository,
+        &sweep_options(Some(3.0)),
+        &ignore_pull_requests,
+    )
+    .expect("sweep");
+    let kept = lifecycle_of(&repository, &project_id, &session_id);
+    assert_eq!(kept.snoozed_until.as_deref(), Some(never));
+    let years_on = now_ms() + 100 * 365 * DAY_MS;
+    assert!(is_snoozed_by_clock(&kept, years_on));
+
+    unsnooze_session(&repository, &project_id, &session_id, NOW).expect("unsnooze");
+    assert_eq!(
+        lifecycle_of(&repository, &project_id, &session_id).snoozed_until,
+        None
+    );
+}
+
 #[test]
 fn sweep_never_clears_a_snooze_because_a_session_wants_attention() {
     let handle = test_db();

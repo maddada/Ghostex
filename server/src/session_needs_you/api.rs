@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
 use serde_json::{json, Map, Value};
 
 use super::store::{self, NeedsYouRecord, NewItem};
@@ -1341,13 +1342,16 @@ pub(crate) fn route_board_answer(
     let mut record = NeedsYouRecord::of(&session);
     match op.as_str() {
         "snooze" => {
-            let hours = params
-                .get("hours")
-                .and_then(Value::as_u64)
-                .unwrap_or(1)
-                .clamp(1, 24 * 14);
-            let until = (chrono::Utc::now() + chrono::Duration::hours(hours as i64))
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let length = match SnoozeFor::from_params(params) {
+                Some(SnoozeFor::Hours(hours)) => SnoozeFor::Hours(hours.clamp(1, MAX_HOURS)),
+                Some(length) => length,
+                None => SnoozeFor::Hours(1),
+            };
+            let until = store::snooze_end_iso(
+                length
+                    .ends_at(chrono::Utc::now().timestamp_millis())
+                    .map_err(bad)?,
+            );
             // A to-do closed meanwhile (answered elsewhere, taken back) has nothing to snooze and
             // is already off the list: done, quietly (CDXC:Coordinators 2026-12-08 in `status_seen`).
             if !record.set_snoozed(&tag, Some(until.clone())) {

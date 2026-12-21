@@ -6146,5 +6146,21 @@
  "AI sites inside Ghostex": "Ghostex 内的 AI 网站",
  "Bots and automation": "机器人与自动化",
  "Sound volume": "提示音音量",
- "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex 播放提示音的音量（百分比）：0 为静音，100 为最大音量。适用于智能体完成、智能体需要你、命令完成、没有进展和复制的提示音。"
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex 播放提示音的音量（百分比）：0 为静音，100 为最大音量。适用于智能体完成、智能体需要你、命令完成、没有进展和复制的提示音。",
+ "1 Day": "1 天",
+ "Indefinite": "无限期",
+ "Custom…": "自定义…",
+ "Back {when}": "{when} 返回",
+ "Type a number.": "请输入数字。",
+ "Type a time like 09:00.": "请输入时间，例如 09:00。",
+ "Pick a time in the future.": "请选择将来的时间。",
+ "Pick a time within 10 years.": "请选择 10 年内的时间。",
+ "minutes": "分钟",
+ "hours": "小时",
+ "days": "天",
+ "weeks": "周",
+ "Previous month": "上个月",
+ "Next month": "下个月",
+ "Time": "时间",
+ "Snooze for": "推迟时长"
 }

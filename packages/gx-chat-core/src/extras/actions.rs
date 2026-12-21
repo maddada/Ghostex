@@ -5,7 +5,8 @@
 //! state: none of them clears a send error, which is why nothing here touches
 //! [`crate::CoreState`].
 
-use serde_json::{json, Value};
+use ghostex_gx_protocol::snooze::SnoozeFor;
+use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
@@ -372,7 +373,7 @@ pub fn handle_with_ids(
         // A work ask snoozed from its card: out of the dock and the counts until its end
         // (server/src/coordinators/work.rs `snooze`).
         ActionKind::SnoozeWorkAsk => {
-            let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
+            let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
             let request_id = next_request_id();
             snooze_work_ask(
                 state,
@@ -380,7 +381,7 @@ pub fn handle_with_ids(
                 text(action, "key"),
                 text(action, "item"),
                 text(action, "ask"),
-                hours,
+                length,
                 request_id,
             )
             .into_iter()
@@ -880,7 +881,7 @@ pub(crate) fn read_terminal_tail(request_id: u64) -> Effect {
     }
 }
 
-/// Snoozes work ask or to-do `key` (`item`, `ask`) for `hours`: out of the dock and the counts
+/// Snoozes work ask or to-do `key` (`item`, `ask`) for `length`: out of the dock and the counts
 /// at once, until gxserver's `snoozedUntil` agrees (server/src/coordinators/work.rs `snooze`).
 /// A card's Snooze and the Pings header's Snooze all both send it (extras/inbox_pings.rs).
 pub(crate) fn snooze_work_ask(
@@ -889,13 +890,17 @@ pub(crate) fn snooze_work_ask(
     key: &str,
     item: &str,
     ask: &str,
-    hours: u64,
+    length: SnoozeFor,
     request_id: u64,
 ) -> Option<Effect> {
     if key.is_empty() {
         return None;
     }
-    let until = context.now_millis() + hours as i64 * 3_600_000;
+    let now_ms = context.now_millis();
+    let until = match length.ends_at(now_ms) {
+        Ok(until) => until,
+        Err(message) => return Some(snooze_refused(message)),
+    };
     if state
         .extras
         .panels
@@ -924,18 +929,27 @@ pub(crate) fn snooze_work_ask(
         },
     );
     state.core.request_publish();
+    let mut params = Map::from_iter([
+        ("projectId".to_string(), json!(state.identity.project_id)),
+        ("sessionId".to_string(), json!(state.identity.session_id)),
+        ("op".to_string(), json!("snooze")),
+        ("item".to_string(), json!(item)),
+        ("ask".to_string(), json!(ask)),
+    ]);
+    length.write(&mut params, now_ms);
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": "snooze",
-            "item": item,
-            "ask": ask,
-            "hours": hours,
-        })),
+        params: Box::new(Value::Object(params)),
     })
+}
+
+/// A Custom… end that passed before it was sent (or is too far off): nothing is snoozed.
+pub(crate) fn snooze_refused(message: &str) -> Effect {
+    Effect::Toast {
+        level: "error".to_string(),
+        message: crate::session::error_card::failure_toast_message("Not snoozed", message),
+    }
 }
 
 /// `command.<name> === true`, which is how every one of these folds is sent.

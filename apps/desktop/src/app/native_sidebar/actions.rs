@@ -143,11 +143,6 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The Snooze submenu's Pick a time… row opens the Snooze until window
-        // (snooze_until_modal_lifecycle.rs, Q5401).
-        if self.gx_store_run_snooze_pick_time(&command, cx) {
-            return;
-        }
         // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
         // own, then the moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {

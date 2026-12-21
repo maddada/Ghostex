@@ -10,7 +10,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::json;
+use ghostex_gx_protocol::snooze::SnoozeFor;
+use serde_json::{json, Map, Value};
 
 use crate::effect::Effect;
 use crate::state::ChatState;
@@ -390,51 +391,49 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
     }]
 }
 
-/// `snoozeQuestion {id, hours}`: puts a form or page off For later for `hours` (1, 6, 24 or 168); gxserver
-/// brings it back by itself at the end (server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`).
-/// A snooze again on one already put off moves its end.
+/// `snoozeQuestion {id, hours | snoozeUntil | snoozeIndefinite}`: puts a form or page off For later
+/// for `length`; gxserver brings it back by itself at the end
+/// (server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`). A snooze again on one already put
+/// off moves its end. The end shows under the Inbox's Snoozed section in the same frame as the click.
 ///
 /// CDXC:SessionChat 2026-11-10 DECISION:
-/// User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or cancel it".
-/// Snooze is For later with an end, not a second kind of putting off; Cancel is the removal
-/// (`remove`) that also tells the agent (`cancel`; since 2026-11-17 only with its next message).
-pub fn snooze(state: &mut ChatState, id: &str, hours: u64) -> Vec<Effect> {
-    snooze_at(state, id, hours, 0)
-}
-
-/// [`snooze`] with the current clock `now_ms`, so the optimistic snooze end time appears under the
-/// Inbox's Snoozed section in the same frame as the click.
-pub fn snooze_at(state: &mut ChatState, id: &str, hours: u64, now_ms: i64) -> Vec<Effect> {
+/// User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or cancel it"
+/// (the lengths since 2026-12-22 are in gx-protocol snooze.rs). Snooze is For later with an end, not
+/// a second kind of putting off; Cancel is the removal (`remove`) that also tells the agent
+/// (`cancel`; since 2026-11-17 only with its next message).
+pub fn snooze_at(state: &mut ChatState, id: &str, length: SnoozeFor, now_ms: i64) -> Vec<Effect> {
     let id = id.trim();
     if id.is_empty() {
         return Vec::new();
     }
-    let clamped_hours = hours.clamp(1, 24 * 14);
+    let until = match length.ends_at(now_ms) {
+        Ok(until) => until,
+        Err(message) => return vec![crate::extras::actions::snooze_refused(message)],
+    };
     let request_id = state.core.allocate_request_id();
     state
         .questions
         .later
         .pending
         .insert(id.to_string(), (true, request_id));
-    if now_ms > 0 {
-        state
-            .questions
-            .later
-            .pending_until
-            .insert(id.to_string(), now_ms + clamped_hours as i64 * 3_600_000);
-    }
+    state
+        .questions
+        .later
+        .pending_until
+        .insert(id.to_string(), until);
     state.core.request_publish();
+    let mut params = Map::from_iter([
+        ("kind".to_string(), json!("questionForLater")),
+        ("questionId".to_string(), json!(id)),
+        ("later".to_string(), json!(true)),
+        ("projectId".to_string(), json!(state.identity.project_id)),
+        ("sessionId".to_string(), json!(state.identity.session_id)),
+    ]);
+    length.write(&mut params, now_ms);
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSessionChatPrompt,
-        params: Box::new(json!({
-            "kind": "questionForLater",
-            "questionId": id,
-            "later": true,
-            "hours": clamped_hours,
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-        })),
+        params: Box::new(Value::Object(params)),
     }]
 }
 
@@ -1015,15 +1014,10 @@ pub fn settle(state: &mut ChatState) {
     // Runs on every event: the state is only borrowed mutably when a mark actually settles, so its
     // stamp (`state::Stamped`) stays put otherwise.
     let later = &state.questions.later;
-    let settle_pending = later
-        .pending
-        .iter()
-        .any(|(id, (is_later, _))| {
-            wire.contains(id) == *is_later
-                && (!*is_later
-                    || !later.pending_until.contains_key(id)
-                    || wire_until.contains_key(id))
-        });
+    let settle_pending = later.pending.iter().any(|(id, (is_later, _))| {
+        wire.contains(id) == *is_later
+            && (!*is_later || !later.pending_until.contains_key(id) || wire_until.contains_key(id))
+    });
     let settle_removing = later.removing.keys().any(|id| removed.contains(id));
     let settle_restoring = later
         .restoring
@@ -1037,9 +1031,7 @@ pub fn settle(state: &mut ChatState) {
     let pending_until = &mut later.pending_until;
     later.pending.retain(|id, (is_later, _)| {
         let done = wire.contains(id) == *is_later
-            && (!*is_later
-                || !pending_until.contains_key(id)
-                || wire_until.contains_key(id));
+            && (!*is_later || !pending_until.contains_key(id) || wire_until.contains_key(id));
         if done {
             cleared_pending.push(id.clone());
         }

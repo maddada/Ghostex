@@ -39,6 +39,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Value};
 
 use crate::effect::Effect;
@@ -542,10 +543,13 @@ pub fn value(
             "snooze": row["snooze"].as_array().filter(|_| !gone).map(|lengths| {
                 lengths
                     .iter()
-                    .map(|length| json!({
-                        "label": length["label"],
-                        "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "snoozed", "command": length["command"] },
-                    }))
+                    .map(|length| {
+                        let mut length = length.clone();
+                        if length["command"].is_object() {
+                            length["command"] = json!({ "type": "inboxCatchUp", "op": "settle", "key": key, "how": "snoozed", "command": length["command"] });
+                        }
+                        length
+                    })
                     .collect::<Vec<_>>()
             }),
             "dismiss": if row["dismiss"].is_object() && !gone {
@@ -963,6 +967,14 @@ pub fn handle(
             }) else {
                 return Vec::new();
             };
+            // A Custom… end that has passed snoozes nothing, so the run stays on this ask.
+            if let Some(Err(message)) = (how == "snoozed")
+                .then(|| SnoozeFor::from_params(&command.params))
+                .flatten()
+                .map(|length| length.ends_at(context.now_millis()))
+            {
+                return vec![super::actions::snooze_refused(message)];
+            }
             let run = &mut state.extras.panels.inbox_catch_up;
             if !key.is_empty() && !run.settled.iter().any(|(settled, _)| *settled == key) {
                 run.settled.push((key, how));
