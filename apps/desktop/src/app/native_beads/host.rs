@@ -30,11 +30,8 @@ fn saved_layout() -> Option<BeadsLayout> {
 /// in the desktop's native settings file (`sidebarWidth` beside it), so it survives a restart.
 #[cfg(not(ghostex_web))]
 fn saved_side_width() -> Option<f32> {
-    crate::app::helpers::read_json_number_field(
-        &crate::app::helpers::native_chrome_settings_path(),
-        BEADS_SIDE_WIDTH_SETTING,
-    )
-    .filter(|width| width.is_finite() && *width > 0.0)
+    crate::app::helpers::native_chrome_width(BEADS_SIDE_WIDTH_SETTING)
+        .filter(|width| width.is_finite() && *width > 0.0)
 }
 
 /// The page keeps no settings file: the width lasts while the page is open.

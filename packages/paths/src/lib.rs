@@ -12,6 +12,7 @@ pub mod codex_workers;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
+pub mod home_layout;
 pub mod loopback_connect;
 pub mod loopback_owner;
 #[cfg(target_os = "macos")]
@@ -350,14 +351,21 @@ impl GhostexPaths {
     /// CDXC:ServerDaemon 2026-10-16 WHY:
     /// GitHub issue #231: one legacy item the user could not move (a folder left owned by root after a `sudo` run, a file with an immutable flag) failed the whole migration, and both the `ghostex` CLI and gxserver refused to start. Each item is now moved on its own; an item that cannot be moved stays where it is and is reported, the rest of the migration goes on, and the caller logs one warning. Skipped items are retried on the next start (once the user fixes the permissions they move), but a warning is only reported again when the list of skipped items changed.
     pub fn migrate_legacy_layout(&self) -> LegacyMigrationReport {
-        if uses_separate_profile() || self.migration_marker().exists() {
+        if uses_separate_profile() {
             return LegacyMigrationReport::default();
         }
 
         let mut skipped = Vec::new();
         #[cfg(target_os = "macos")]
-        self.migrate_legacy_macos_layout(&mut skipped);
-
+        home_layout::mac_aliases(self, &mut skipped);
+        // A v4 marker predates Library storage. Repair missing aliases independently.
+        if self.migration_marker().exists() {
+            if skipped.is_empty() {
+                let _ = fs::remove_file(self.skipped_items_file());
+                return LegacyMigrationReport::default();
+            }
+            return self.finish_migration(skipped);
+        }
         self.migrate_legacy_dot_directory(&mut skipped);
         self.finish_migration(skipped)
     }
@@ -510,61 +518,6 @@ impl GhostexPaths {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn migrate_legacy_macos_layout(&self, skipped: &mut Vec<SkippedLegacyItem>) {
-        let application_support = self
-            .home_dir
-            .join("Library/Application Support")
-            .join("Ghostex");
-        let legacy_cache = self.home_dir.join("Library/Caches/Ghostex");
-        let legacy_logs = self.home_dir.join("Library/Logs/Ghostex");
-        let archive_root = self.data_dir.join("legacy/macos-platform-storage");
-
-        for (name, source, destination) in [
-            (
-                "Config",
-                application_support.join("Config"),
-                self.config_dir.clone(),
-            ),
-            (
-                "Data",
-                application_support.join("Data"),
-                self.data_dir.clone(),
-            ),
-            (
-                "State",
-                application_support.join("State"),
-                self.state_dir.clone(),
-            ),
-            (
-                "Runtime",
-                application_support.join("Runtime"),
-                self.runtime_dir.clone(),
-            ),
-            (
-                "components",
-                application_support.join("components"),
-                self.data_dir.join("components"),
-            ),
-            (
-                "on-demand",
-                application_support.join("on-demand"),
-                self.data_dir.join("on-demand"),
-            ),
-            ("Cache", legacy_cache.clone(), self.cache_dir.clone()),
-            ("Logs", legacy_logs.clone(), self.logs_dir.clone()),
-        ] {
-            migrate_directory_contents(skipped, &source, &destination);
-            move_if_missing(skipped, &source, &archive_root.join(name));
-        }
-
-        remove_empty_directory(&application_support);
-        move_if_missing(
-            skipped,
-            &application_support,
-            &archive_root.join("ApplicationSupport"),
-        );
-    }
     fn unified(home_dir: PathBuf, root: PathBuf) -> Self {
         Self {
             cache_dir: root.join("cache"),
@@ -610,7 +563,7 @@ impl GhostexPaths {
             let runtime_dir = nonempty_env_path("XDG_RUNTIME_DIR")
                 .map(|base| base.join(PRODUCT_DIR_UNIX))
                 .unwrap_or_else(|| state_dir.join("runtime"));
-            Self {
+            let paths = Self {
                 cache_dir: cache_base.join(PRODUCT_DIR_UNIX),
                 config_dir: config_base.join(PRODUCT_DIR_UNIX),
                 data_dir: data_base.join(PRODUCT_DIR_UNIX),
@@ -619,7 +572,10 @@ impl GhostexPaths {
                 logs_dir: state_dir.join("logs"),
                 runtime_dir,
                 state_dir,
-            }
+            };
+            #[cfg(target_os = "macos")]
+            let paths = home_layout::mac_defaults(paths);
+            paths
         }
     }
 
@@ -1021,7 +977,7 @@ fn ensure_legacy_directory_link(
 fn legacy_compatibility_entry(name: &OsStr) -> bool {
     matches!(
         name.to_str(),
-        Some("i" | "f" | "chats" | "icons" | "logs" | "gxserver")
+        Some("drawings" | ".gitignore" | "i" | "f" | "chats" | "icons" | "logs" | "gxserver")
     )
 }
 
@@ -1210,211 +1166,83 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_resolves_the_same_xdg_layout_as_linux() {
-        if nonempty_env_path("GHOSTEX_HOME").is_some() {
+    fn macos_uses_library_and_keeps_legacy_clients_on_the_same_files() {
+        if uses_separate_profile()
+            || [
+                "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_DATA_HOME",
+            ]
+            .iter()
+            .any(|var| nonempty_env_path(var).is_some())
+        {
             return;
         }
-        let home = user_home_dir();
-        let paths = GhostexPaths::resolve();
+        let home = env::temp_dir().join(format!(
+            "gx-layout-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let p = GhostexPaths::platform_defaults(home.clone());
         assert_eq!(
-            paths.config_dir,
-            xdg_base("XDG_CONFIG_HOME", &home, ".config").join("ghostex")
+            p.state_dir,
+            home.join("Library/Application Support/Ghostex/State")
         );
+        assert_eq!(p.logs_dir, home.join("Library/Logs/Ghostex"));
         assert_eq!(
-            paths.data_dir,
-            xdg_base("XDG_DATA_HOME", &home, ".local/share").join("ghostex")
+            home_layout::previous_state_path(&home, &p.state_dir),
+            Some(home.join(".local/state/ghostex"))
         );
-        assert_eq!(
-            paths.state_dir,
-            xdg_base("XDG_STATE_HOME", &home, ".local/state").join("ghostex")
-        );
+        assert!(p.migrate_legacy_layout().skipped.is_empty());
+        fs::write(home.join(".local/share/ghostex/upload"), b"phone").unwrap();
+        assert_eq!(fs::read(p.data_dir.join("upload")).unwrap(), b"phone");
+        assert!(p.migration_marker().exists());
+        let cfg = home.join(".config/ghostex");
+        let data = home.join(".local/share/ghostex");
+        fs::remove_file(&data).unwrap();
+        fs::remove_file(&cfg).unwrap();
+        fs::create_dir(&cfg).unwrap();
+        assert!(p.migrate_legacy_layout().warning().is_some());
+        assert!(data.is_symlink());
+        assert!(p.migrate_legacy_layout().warning().is_none());
+        fs::remove_dir(cfg).unwrap();
+        assert!(p.migrate_legacy_layout().skipped.is_empty());
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn migrates_the_previous_macos_library_layout_without_overwriting() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let test_root = env::temp_dir().join(format!(
-            "ghostex-paths-macos-migration-{}-{unique}",
-            std::process::id()
-        ));
-        let home = test_root.join("home");
-        let config_dir = home.join(".config/ghostex");
-        let data_dir = home.join(".local/share/ghostex");
-        let state_dir = home.join(".local/state/ghostex");
-        let cache_dir = home.join(".cache/ghostex");
-        let legacy_app_support = home.join("Library/Application Support/Ghostex");
-
-        fs::create_dir_all(legacy_app_support.join("Config/gxserver")).expect("old config");
-        fs::create_dir_all(legacy_app_support.join("Data/hooks")).expect("old data");
-        fs::create_dir_all(legacy_app_support.join("State/gxserver")).expect("old state");
-        fs::create_dir_all(legacy_app_support.join("components/cef")).expect("old components");
-        fs::create_dir_all(config_dir.join("gxserver")).expect("new config");
-        fs::write(
-            legacy_app_support.join("Config/gxserver/config.json"),
-            b"old",
-        )
-        .expect("old config file");
-        fs::write(config_dir.join("gxserver/config.json"), b"new").expect("new config file");
-        fs::write(
-            legacy_app_support.join("Config/gxserver/legacy-client.json"),
-            b"legacy client",
-        )
-        .expect("non-conflicting nested config file");
-        fs::write(legacy_app_support.join("Data/hooks/notify"), b"hook").expect("old hook");
-        fs::write(legacy_app_support.join("State/gxserver/state.db"), b"state")
-            .expect("old state file");
-        fs::write(
-            legacy_app_support.join("components/cef/payload"),
-            b"component",
-        )
-        .expect("old component file");
-
-        let paths = GhostexPaths {
-            cache_dir,
-            config_dir: config_dir.clone(),
-            data_dir: data_dir.clone(),
-            home_dir: home.clone(),
-            legacy_dir: home.join(".ghostex"),
-            logs_dir: state_dir.join("logs"),
-            runtime_dir: state_dir.join("runtime"),
-            state_dir: state_dir.clone(),
-        };
-        let mut skipped = Vec::new();
-        paths.migrate_legacy_macos_layout(&mut skipped);
-        assert!(skipped.is_empty(), "migrate old macOS layout: {skipped:?}");
-
-        assert_eq!(
-            fs::read(config_dir.join("gxserver/config.json")).unwrap(),
-            b"new"
-        );
-        assert_eq!(
-            fs::read(config_dir.join("gxserver/legacy-client.json")).unwrap(),
-            b"legacy client"
-        );
-        assert_eq!(fs::read(data_dir.join("hooks/notify")).unwrap(), b"hook");
-        assert_eq!(
-            fs::read(state_dir.join("gxserver/state.db")).unwrap(),
-            b"state"
-        );
-        assert_eq!(
-            fs::read(data_dir.join("components/cef/payload")).unwrap(),
-            b"component"
-        );
-        assert_eq!(
-            fs::read(data_dir.join("legacy/macos-platform-storage/Config/gxserver/config.json"))
-                .unwrap(),
-            b"old"
-        );
-
-        fs::remove_dir_all(&test_root).expect("remove temp tree");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn public_migration_combines_both_legacy_layouts_and_is_idempotent() {
-        if nonempty_env_path("GHOSTEX_HOME").is_some() {
+    fn existing_unix_database_waits_for_offline_migration() {
+        if uses_separate_profile() || nonempty_env_path("XDG_STATE_HOME").is_some() {
             return;
         }
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let test_root = env::temp_dir().join(format!(
-            "ghostex-paths-complete-migration-{}-{unique}",
-            std::process::id()
+        let home = env::temp_dir().join(format!(
+            "gx-old-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
-        let home = test_root.join("home");
-        let config_dir = home.join(".config/ghostex");
-        let data_dir = home.join(".local/share/ghostex");
-        let state_dir = home.join(".local/state/ghostex");
-        let cache_dir = home.join(".cache/ghostex");
-        let legacy_app_support = home.join("Library/Application Support/Ghostex");
-        let legacy_dir = home.join(".ghostex");
-
-        fs::create_dir_all(legacy_app_support.join("Config")).expect("library config");
-        fs::create_dir_all(legacy_app_support.join("Data")).expect("library data");
-        fs::create_dir_all(legacy_app_support.join("Runtime")).expect("library runtime");
-        fs::create_dir_all(home.join("Library/Caches/Ghostex")).expect("library cache");
-        fs::create_dir_all(home.join("Library/Logs/Ghostex")).expect("library logs");
-        fs::create_dir_all(legacy_dir.join("i")).expect("dot images");
-        fs::create_dir_all(legacy_dir.join("clients")).expect("dot clients");
-        fs::create_dir_all(&config_dir).expect("new config");
-        fs::write(legacy_app_support.join("Config/current.json"), b"old").expect("old conflict");
-        fs::write(config_dir.join("current.json"), b"new").expect("new conflict");
-        fs::write(legacy_app_support.join("Data/library-data"), b"library")
-            .expect("library data file");
-        fs::write(legacy_app_support.join("Runtime/socket"), b"runtime").expect("runtime file");
-        fs::write(home.join("Library/Caches/Ghostex/cache"), b"cache").expect("cache file");
-        fs::write(home.join("Library/Logs/Ghostex/log"), b"log").expect("log file");
-        fs::write(legacy_dir.join("i/old.png"), b"image").expect("dot image");
-        fs::write(legacy_dir.join("clients/client.json"), b"client").expect("dot client");
-
-        let paths = GhostexPaths {
-            cache_dir: cache_dir.clone(),
-            config_dir: config_dir.clone(),
-            data_dir: data_dir.clone(),
-            home_dir: home.clone(),
-            legacy_dir: legacy_dir.clone(),
-            logs_dir: state_dir.join("logs"),
-            runtime_dir: state_dir.join("runtime"),
-            state_dir: state_dir.clone(),
-        };
-        let report = paths.migrate_legacy_layout();
-        assert!(
-            report.skipped.is_empty(),
-            "public migration: {:?}",
-            report.skipped
-        );
-
-        assert_eq!(fs::read(config_dir.join("current.json")).unwrap(), b"new");
-        assert_eq!(fs::read(data_dir.join("library-data")).unwrap(), b"library");
-        assert_eq!(fs::read(data_dir.join("i/old.png")).unwrap(), b"image");
-        assert_eq!(
-            fs::read(config_dir.join("clients/client.json")).unwrap(),
-            b"client"
-        );
-        assert_eq!(fs::read(cache_dir.join("cache")).unwrap(), b"cache");
-        assert_eq!(fs::read(state_dir.join("logs/log")).unwrap(), b"log");
-        assert_eq!(
-            fs::read(state_dir.join("runtime/socket")).unwrap(),
-            b"runtime"
-        );
-        assert_eq!(
-            fs::read(data_dir.join("legacy/macos-platform-storage/Config/current.json")).unwrap(),
-            b"old"
-        );
-        assert!(paths.migration_marker().is_file());
-        assert_eq!(
-            fs::read_link(legacy_dir.join("i")).unwrap(),
-            paths.images_dir()
-        );
-        assert_eq!(
-            fs::read_link(legacy_dir.join("gxserver")).unwrap(),
-            paths.gxserver_state_dir()
-        );
-        assert_eq!(
-            fs::read_link(legacy_dir.join("logs")).unwrap(),
-            paths.logs_dir
-        );
-
-        fs::write(legacy_dir.join("after-marker"), b"leave in place")
-            .expect("post-migration legacy file");
-        let report = paths.migrate_legacy_layout();
-        assert!(
-            report.skipped.is_empty(),
-            "idempotent migration: {:?}",
-            report.skipped
-        );
-        assert_eq!(
-            fs::read(legacy_dir.join("after-marker")).unwrap(),
-            b"leave in place"
-        );
-
-        fs::remove_dir_all(&test_root).expect("remove temp tree");
+        let old = home.join(".local/state/ghostex");
+        let new = home.join("Library/Application Support/Ghostex/State");
+        for root in [&old, &new] {
+            fs::create_dir_all(root).unwrap();
+            fs::write(root.join("state.db"), root.to_string_lossy().as_bytes()).unwrap();
+        }
+        let p = GhostexPaths::platform_defaults(home.clone());
+        assert_eq!(p.state_dir, old);
+        for root in [&old, &new] {
+            assert_eq!(
+                fs::read(root.join("state.db")).unwrap(),
+                root.to_string_lossy().as_bytes()
+            );
+        }
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[cfg(unix)]

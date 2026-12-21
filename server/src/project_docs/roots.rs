@@ -57,10 +57,9 @@ pub fn resolve_project_docs_root(project: &Value, project_path: &str) -> Project
     ProjectDocsRoot {
         project_path: PathBuf::from(project_path),
         extra: configured.as_deref().map(resolve_project_docs_extra_root),
-        // No project shows `~/.ghostex/drawings` as its `.ghostex/drawings` (CDXC:Canvas
-        // 2026-11-28 in packages/project-docs/src/project.rs `no_project_drawings_folder`).
         drawings: crate::no_project::is_no_project_project(project).then(|| {
-            crate::resume_lookup::home_dir().join(ghostex_docs::project::DRAWINGS_RELATIVE_PATH)
+            let paths = crate::paths::get_gxserver_paths(None);
+            ghostex_paths::home_layout::drawings(&paths.app_data_dir, &paths.home_dir)
         }),
     }
 }
@@ -100,7 +99,7 @@ pub struct ProjectDocsRoot {
     pub project_path: PathBuf,
     pub extra: Option<ProjectDocsExtraRoot>,
     /// The folder that answers for `.ghostex/drawings` instead of the project's own (No project's
-    /// `~/.ghostex/drawings`).
+    /// drawing folder in app data).
     pub drawings: Option<PathBuf>,
 }
 

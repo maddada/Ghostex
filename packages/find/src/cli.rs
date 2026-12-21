@@ -52,7 +52,7 @@ pub const HELP: &str = concat!(
     "      ^f favorite · ^e view · ^y copy · ^o fork\n",
     "      Esc/^c quit\n",
     "\n",
-    "Favorites are stored in $XDG_CONFIG_HOME/zehn/favorites (or ~/.config/zehn).\n",
+    "Favorites are stored in the Ghostex configuration folder under Find/favorites. Older stars remain readable.\n",
 );
 
 const USAGE_LINE: &str = "usage: zehn [--agent claude|codex|pi|opencode|cursor|grok|empryo|antigravity|hermes|copilot|droid|omp|zcode|muse] [--accept-all|--no-accept-all] [--print|--project|--list]";
@@ -110,7 +110,7 @@ pub fn run_scoped(args: &[String], scope: SessionScope) -> i32 {
                     None => {
                         return usage_error(
                             "--agent needs one of: claude, codex, pi, opencode, cursor, grok",
-                        )
+                        );
                     }
                 }
             }

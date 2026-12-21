@@ -94,20 +94,12 @@ pub fn drawings_inner_path(relative: &str) -> Option<&str> {
         .strip_prefix('/')
 }
 
-/// No project's drawings folder, `<home>/.ghostex/drawings`, when `project_root` is No project's
-/// own folder (`<state_dir>/no-project`); `None` for every other project.
-///
-/// CDXC:Canvas 2026-11-28 DECISION:
-/// User (Q5318, "Show them"): No project's Files, on the computer, the browser build and the phone,
-/// shows `~/.ghostex/drawings` (where Canvas keeps No project's drawings, Q5292) as its
-/// `.ghostex/drawings` folder, the same look as in a project, and nothing else of `~/.ghostex`.
-/// No project's own folder stays an empty folder in Ghostex's state, so Files answers every path
-/// under `.ghostex/drawings` from this folder instead, confined to it; the folder itself can't be
-/// renamed or deleted from Files (an empty inner path is refused like a project's root).
+/// Mount the resolved drawing folder only for No Project. Its virtual path
+/// remains .ghostex/drawings for desktop, web and older phones.
 pub fn no_project_drawings_folder(
     project_root: &Path,
     state_dir: &Path,
-    home: &Path,
+    drawings: &Path,
 ) -> Option<PathBuf> {
     if project_root.file_name() != Some(std::ffi::OsStr::new(NO_PROJECT_FOLDER_NAME)) {
         return None;
@@ -118,7 +110,7 @@ pub fn no_project_drawings_folder(
             .ok()
             .zip(fs::canonicalize(&no_project).ok())
             .is_some_and(|(left, right)| left == right);
-    same.then(|| home.join(DRAWINGS_RELATIVE_PATH))
+    same.then(|| drawings.to_path_buf())
 }
 
 pub struct SearchMatch {

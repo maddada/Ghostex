@@ -338,7 +338,7 @@ pub(crate) fn clamp_sidebar_width(width: f32, max_width: f32) -> f32 {
 }
 
 pub(crate) fn read_sidebar_width_setting() -> Option<f32> {
-    read_json_number_field(&native_chrome_settings_path(), "sidebarWidth")
+    native_chrome_width("sidebarWidth")
 }
 
 pub(crate) fn read_sidebar_default_width_setting() -> Option<f32> {
