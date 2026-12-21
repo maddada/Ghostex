@@ -30,6 +30,8 @@ unsafe extern "C" {
     fn GhostexGpuiCEFPrepareApplication();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
     fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
+    fn GhostexGpuiCEFClipboardEditCommandForNativeEvent(native_event: *mut c_void) -> c_int;
+    fn GhostexGpuiCEFNoteClipboardKeyDeliveredToPage() -> bool;
     fn GhostexGpuiCurrentScrollWheelPhases(
         phase_out: *mut u32,
         momentum_phase_out: *mut u32,
@@ -170,6 +172,26 @@ pub(super) fn system_uses_dark_page_appearance() -> bool {
 /// Fn+D); true when a menu item took it. See GpuiCefAppKitHooks.m for why.
 pub(crate) fn main_menu_takes_current_function_key() -> bool {
     unsafe { GhostexGpuiMainMenuTakesCurrentFunctionKey() }
+}
+
+/// The Cmd+X/C/V edit command a CEF key event's `NSEvent` stands for, read the way AppKit's
+/// clipboard mirror reads it (layout-aware); `None` for any other key or no event.
+pub(super) fn clipboard_edit_command_for_native_event(
+    native_event: *mut u8,
+) -> Option<super::shell::CefEditCommand> {
+    if native_event.is_null() {
+        return None;
+    }
+    super::shell::CefEditCommand::from_raw(unsafe {
+        GhostexGpuiCEFClipboardEditCommandForNativeEvent(native_event.cast())
+    })
+}
+
+/// The page that owns its clipboard keys received the Cmd+X/C/V chord AppKit is dispatching, so the
+/// clipboard mirror after dispatch stays out (CDXC:Clipboard 2026-12-21 in GpuiCefAppKitHooks.m).
+/// False when no AppKit dispatch is running, so no mirror stood aside.
+pub(super) fn note_clipboard_key_delivered_to_page() -> bool {
+    unsafe { GhostexGpuiCEFNoteClipboardKeyDeliveredToPage() }
 }
 
 /// Reads `(NSEvent.phase, NSEvent.momentumPhase)` from the live `scrollWheel:` event AppKit is
