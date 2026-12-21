@@ -1,10 +1,7 @@
-//! Catch up: going through the Inbox one card at a time. First every unread status under Finished
-//! (a Live page that asks nothing, or a to-do style status, `inbox_statuses`), one card each: Read
-//! (a swipe right, →) marks it seen and Later (a swipe left, ←) keeps it in the Inbox, each with
-//! Undo. Then a pause card with what was read and kept and how many pings wait, with Go to the
-//! pings or Stop here. Then each ping (an ask, a to-do, a decision, an approval, a finished line of
-//! work) shows in the card, a page as itself and any other with its floating card's content and
-//! buttons; answering it moves on by itself. The end card counts what was read, answered and kept,
+//! Catch up follows the Inbox: Pings first, then unread statuses under Finished. Answering a
+//! ping moves on by itself. Read (→) marks a status seen, Later (←) keeps it in the Inbox. If the
+//! reader jumps past pings into Finished, the pause card offers to return to the skipped pings.
+//! The end card counts what was read, answered and kept,
 //! lists what was kept, and closes itself two seconds after it shows.
 //!
 //! Where it stands is worked out from the Inbox each time, not stored step by step: the session
@@ -57,7 +54,7 @@ pub const QUEUE_SHOWN: usize = 12;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatchUpState {
     pub open: bool,
-    /// The unread statuses when it started, newest first: `(page id, thread name)`.
+    /// The unread statuses in Inbox order when it started: `(page id, thread name)`.
     pub statuses: Vec<(String, String)>,
     /// The asks when it started (dock row keys), in the Inbox's order.
     pub asks: Vec<String>,
@@ -67,8 +64,8 @@ pub struct CatchUpState {
     pub later: Vec<String>,
     /// Asks kept for later.
     pub kept: Vec<String>,
-    /// Go to the asks was pressed (or there were no statuses to begin with).
-    pub asks_started: bool,
+    /// Start with Pings unless the reader jumps into Finished.
+    pub pings_first: bool,
     /// The last Read or Later, which Undo takes back: `(page id, read, page title)`.
     pub last: Option<(String, bool, String)>,
     /// The rows of everything kept, as they read when kept, for the end card's list.
@@ -76,14 +73,11 @@ pub struct CatchUpState {
     /// The asks that were open when it started and are gone now (answered) are counted from
     /// `asks`; this counts how many asks it opened, so the end says "answered" only for those.
     pub opened_asks: Vec<String>,
-    /// Everything it started with, in that order, for the list beside the card: `(id, kind,
-    /// title, thread, page)`. Kept so a card read or answered keeps its line.
-    pub order: Vec<(String, String, String, String, bool)>,
     /// Asks snoozed or marked Not needed from the card's bar, with which (`snoozed`, `dismissed`).
     pub settled: Vec<(String, String)>,
     /// The list's Done section is open (`showRead`), showing what was gone through.
     pub show_read: bool,
-    /// Every row it started with as it read then (a status's row by page id, an ask's dock row by
+    /// The list in original Inbox order, independent of jumps (a status's row by page id, an ask's dock row by
     /// key), so the card it is on can still be drawn after its agent retires or replaces it.
     pub rows: Vec<(String, Value)>,
 }
@@ -132,11 +126,11 @@ fn note_status_id(id: &str) -> Option<&str> {
 }
 
 /// The statuses Catch up goes through: everything under Finished, its pages and its to-do style
-/// statuses, newest first as the Inbox lists them.
+/// statuses, in the order the Inbox lists them.
 pub fn caught_up_statuses(statuses: &[Value]) -> Vec<Value> {
     statuses
         .iter()
-        .filter(|row| super::inbox_statuses::kind_of(row) == "finished")
+        .filter(|row| super::inbox_statuses::kind_of(row) == super::inbox_statuses::FINISHED.0)
         .filter(|row| !status_id(row).is_empty())
         .cloned()
         .collect()
@@ -172,13 +166,21 @@ fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
     json!({
         "label": "Catch up",
         "count": statuses.len() + asks,
-        "hint": match (statuses.len(), asks) {
-            (0, asks) => plural(asks, "ping", "pings"),
-            (statuses, 0) => plural(statuses, "status", "statuses"),
-            (statuses, asks) => format!("{}, {}", plural(statuses, "status", "statuses"), plural(asks, "ping", "pings")),
-        },
+        "hint": counts(statuses.len(), asks),
         "command": command,
     })
+}
+
+fn counts(statuses: usize, asks: usize) -> String {
+    match (statuses, asks) {
+        (0, asks) => plural(asks, "ping", "pings"),
+        (statuses, 0) => plural(statuses, "status", "statuses"),
+        (statuses, asks) => format!(
+            "{}, {}",
+            plural(statuses, "status", "statuses"),
+            plural(asks, "ping", "pings")
+        ),
+    }
 }
 
 /// Where the run stands, worked out from the Inbox as it is now.
@@ -277,11 +279,11 @@ fn now<'a>(
     }
     // A retired card is kept only while it is the one shown: the first status while statuses are
     // the phase, the first ask once the asks started (`value` shows the pause card before that).
-    if ask_gone && !run.asks_started {
+    if ask_gone && !run.pings_first {
         asks_left.remove(0);
         ask_gone = false;
     }
-    let statuses_first = !run.asks_started || asks_left.is_empty();
+    let statuses_first = !run.pings_first || asks_left.is_empty();
     if status_gone && !statuses_first {
         statuses_left.remove(0);
         status_gone = false;
@@ -380,15 +382,16 @@ pub fn value(
     let close = json!({ "type": "inboxCatchUp", "op": "close" });
     let read = run.read.len();
     let later = run.later.len();
-    // The progress bar: a segment per status, a gap, a segment per ask.
+    // The progress bar: the phone puts a gap between Pings and Finished.
     let status_done = run.statuses.len() - now.statuses_left.len();
     let asks_done = run.asks.len() - now.asks_left.len();
-    let mut progress: Vec<Value> = (0..run.statuses.len())
-        .map(|index| json!({ "kind": "status", "done": index < status_done }))
+    let progress: Vec<Value> = (0..run.asks.len())
+        .map(|index| json!({ "kind": "ask", "done": index < asks_done }))
+        .chain(
+            (0..run.statuses.len())
+                .map(|index| json!({ "kind": "status", "done": index < status_done })),
+        )
         .collect();
-    progress.extend(
-        (0..run.asks.len()).map(|index| json!({ "kind": "ask", "done": index < asks_done })),
-    );
     let undo = run.last.as_ref().map_or(Value::Null, |(_, was_read, name)| {
         json!({
             "label": if *was_read { format!("{name} read") } else { format!("{name} kept for later") },
@@ -400,7 +403,8 @@ pub fn value(
         "close": close,
         "progress": progress,
         "undo": undo,
-        "statusesSplit": run.statuses.len(),
+        "statusesSplit": run.asks.len(),
+        "counts": counts(now.statuses_left.len(), now.asks_left.len()),
     });
     out["queue"] = json!(queue(run, &now, statuses));
     let list = list(run, &now);
@@ -408,9 +412,8 @@ pub fn value(
     out["list"] = json!(list);
     out["queueMore"] =
         json!((now.statuses_left.len() + now.asks_left.len()).saturating_sub(QUEUE_SHOWN));
-    // Statuses first, unless the reader went to the asks (Go to the asks, or a jump to an ask):
-    // then the statuses still unread come back once the asks are through.
-    if !run.asks_started || now.asks_left.is_empty() {
+    // Only a jump into Finished can leave pings waiting after the last status.
+    if !run.pings_first || now.asks_left.is_empty() {
         if let Some((id, thread)) = now.statuses_left.first() {
             let row = statuses
                 .iter()
@@ -431,14 +434,6 @@ pub fn value(
                 .unwrap_or(0)
                 + 1;
             out["phase"] = json!("status");
-            out["counts"] = json!(match (now.statuses_left.len(), now.asks_left.len()) {
-                (statuses, 0) => plural(statuses, "status", "statuses"),
-                (statuses, asks) => format!(
-                    "{}, {}",
-                    plural(statuses, "status", "statuses"),
-                    plural(asks, "ping", "pings")
-                ),
-            });
             let note = note_status_id(id).is_some();
             out["card"] = json!({
                 // A to-do style status (`note`) has no page: it draws its floating card's content
@@ -463,9 +458,8 @@ pub fn value(
             });
             return out;
         }
-        if !run.asks_started && !run.statuses.is_empty() && !now.asks_left.is_empty() {
+        if !run.pings_first && !run.statuses.is_empty() && !now.asks_left.is_empty() {
             out["phase"] = json!("pause");
-            out["counts"] = json!(plural(now.asks_left.len(), "ping", "pings"));
             out["pause"] = json!({
                 "title": "Statuses done",
                 "chips": chips(&[(read, "read"), (later, "for later")]),
@@ -488,7 +482,9 @@ pub fn value(
         // Counted by how many are through, so an ask jumped to reads as the next one.
         let place = asks_done + 1;
         out["phase"] = json!("ask");
-        out["counts"] = json!(format!("Ping {place} of {}", run.asks.len()));
+        if now.statuses_left.is_empty() {
+            out["counts"] = json!(format!("Ping {place} of {}", run.asks.len()));
+        }
         out["ask"] = json!({
             "key": key,
             "title": row["title"],
@@ -602,8 +598,8 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
             "command": { "type": "inboxCatchUp", "op": "jump", "id": key },
         })
     });
-    let statuses_first = !run.asks_started || now.asks_left.is_empty();
-    let pause = !run.asks_started && now.statuses_left.is_empty();
+    let statuses_first = !run.pings_first || now.asks_left.is_empty();
+    let pause = !run.pings_first && now.statuses_left.is_empty();
     let items: Vec<Value> = if statuses_first {
         status_items.chain(ask_items).collect()
     } else {
@@ -623,17 +619,24 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
 /// The list beside the card (Q1008 B): everything the run started with, in that order, each
 /// `current`, `left` (a jump), `read`, `answered`, `later`, `snoozed` or `dismissed`.
 fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
-    let statuses_first = !run.asks_started || now.asks_left.is_empty();
-    let pause = !run.asks_started && now.statuses_left.is_empty() && !now.asks_left.is_empty();
+    let statuses_first = !run.pings_first || now.asks_left.is_empty();
+    let pause = !run.pings_first && now.statuses_left.is_empty() && !now.asks_left.is_empty();
     let current_status = (statuses_first && !pause)
         .then(|| now.statuses_left.first().map(|(id, _)| id.as_str()))
         .flatten();
     let current_ask = (current_status.is_none() && !pause)
         .then(|| now.asks_left.first().map(|row| text(row, "key")))
         .flatten();
-    run.order
+    run.rows
         .iter()
-        .map(|(id, kind, title, thread, page)| {
+        .map(|(id, row)| {
+            let kind = if row["kind"] == "status" {
+                "status"
+            } else if row["needs"] == true {
+                "ask"
+            } else {
+                "ping"
+            };
             let state = if kind == "status" {
                 if current_status == Some(id.as_str()) {
                     "current"
@@ -662,9 +665,10 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
             json!({
                 "id": id,
                 "kind": kind,
-                "title": title,
-                "thread": thread,
-                "page": page,
+                "rowKey": row["key"],
+                "title": row["title"],
+                "thread": row["thread"],
+                "page": if kind == "status" { note_status_id(id).is_none() } else { row["open"]["page"]["url"].is_string() },
                 "state": state,
                 "command": if state == "left" {
                     json!({ "type": "inboxCatchUp", "op": "jump", "id": id })
@@ -676,33 +680,31 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
         .collect()
 }
 
-/// CDXC:Coordinators 2026-12-10 DECISION:
-/// The user found the list crowded (two lines a row, then a capital-letter label over nearly every
-/// card) and disliked that answered items stayed in it. Their final pick (Q1207 A, superseding
-/// Q1179's labelled cards): plain one-line rows "but please show the icon for each one", and "show
-/// ones that are related together with space above and below them while others that aren't related
-/// show with normal spacing". Read items stay hidden behind a toggle (Q1180). So the list is the
-/// items still to go through, grouped by thread in the order a thread first comes (renderers set a
-/// group of two or more apart with space, no label), and a folded Done section with everything
-/// gone through (read, answered, kept for later, snoozed, not needed), faded once opened.
+/// CDXC:Coordinators 2026-12-21 DECISION:
+/// User (W768): "Pings first, then Finished ... the same sort inside each section". Keep the
+/// dock's order for both the first card and the list. This replaces the 2026-12-10 grouping
+/// by thread, which could pull a later item above an earlier one. Done stays folded as before.
 fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
-    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut pings = Vec::new();
+    let mut finished = Vec::new();
     let mut done = Vec::new();
     for item in list {
         if !matches!(text(item, "state"), "current" | "left") {
-            done.push(item.clone());
-            continue;
-        }
-        let thread = text(item, "thread").to_string();
-        match groups.iter_mut().find(|(name, _)| *name == thread) {
-            Some((_, items)) => items.push(item.clone()),
-            None => groups.push((thread, vec![item.clone()])),
+            done.push(item);
+        } else if item["kind"] == "status" {
+            finished.push(item);
+        } else {
+            pings.push(item);
         }
     }
+    let sections = [
+        (("pings", super::work_panel::ASKS_GROUP_NAME), pings),
+        (super::inbox_statuses::FINISHED, finished),
+    ];
     json!({
-        "groups": groups
-            .into_iter()
-            .map(|(thread, items)| json!({ "thread": thread, "items": items }))
+        "sections": sections.into_iter()
+            .filter(|(_, items)| !items.is_empty())
+            .map(|((id, label), items)| json!({ "id": id, "label": label, "items": items }))
             .collect::<Vec<_>>(),
         "done": if done.is_empty() {
             Value::Null
@@ -765,47 +767,21 @@ pub fn handle(
             .iter()
             .map(|row| text(row, "key").to_string())
             .collect();
-        let mut order: Vec<(String, String, String, String, bool)> = statuses
-            .iter()
-            .map(|(id, thread)| {
-                let title = status_rows
-                    .iter()
-                    .find(|row| status_id(row) == id.as_str())
-                    .map(|row| text(row, "title").to_string())
-                    .unwrap_or_default();
-                (
-                    id.clone(),
-                    "status".to_string(),
-                    title,
-                    thread.clone(),
-                    note_status_id(id).is_none(),
-                )
-            })
-            .collect();
-        order.extend(walked.iter().map(|row| {
-            (
-                text(row, "key").to_string(),
-                if row["needs"] == true { "ask" } else { "ping" }.to_string(),
-                text(row, "title").to_string(),
-                text(row, "thread").to_string(),
-                row["open"]["page"]["url"].is_string(),
+        // Both slices are already sorted by the Inbox (including approvals and requested pages).
+        let started = walked
+            .into_iter()
+            .map(|row| (text(row, "key").to_string(), row.clone()))
+            .chain(
+                status_rows
+                    .into_iter()
+                    .map(|row| (status_id(&row).to_string(), row)),
             )
-        }));
-        let mut started: Vec<(String, Value)> = status_rows
-            .iter()
-            .map(|row| (status_id(row).to_string(), row.clone()))
             .collect();
-        started.extend(
-            walked
-                .iter()
-                .map(|row| (text(row, "key").to_string(), (*row).clone())),
-        );
         state.extras.panels.inbox_catch_up = CatchUpState {
             open: true,
-            asks_started: statuses.is_empty(),
+            pings_first: true,
             statuses,
             asks,
-            order,
             rows: started,
             ..CatchUpState::default()
         };
@@ -818,7 +794,7 @@ pub fn handle(
     let mut effects = Vec::new();
     match op.as_str() {
         "close" => state.extras.panels.inbox_catch_up = CatchUpState::default(),
-        "asks" => state.extras.panels.inbox_catch_up.asks_started = true,
+        "asks" => state.extras.panels.inbox_catch_up.pings_first = true,
         "showRead" => {
             let run = &mut state.extras.panels.inbox_catch_up;
             run.show_read = !run.show_read;
@@ -932,11 +908,11 @@ pub fn handle(
             if let Some(at) = run.statuses.iter().position(|(status, _)| *status == id) {
                 let entry = run.statuses.remove(at);
                 run.statuses.insert(0, entry);
-                run.asks_started = false;
+                run.pings_first = false;
             } else if let Some(at) = run.asks.iter().position(|ask| *ask == id) {
                 let key = run.asks.remove(at);
                 run.asks.insert(0, key);
-                run.asks_started = true;
+                run.pings_first = true;
             } else {
                 return Vec::new();
             }

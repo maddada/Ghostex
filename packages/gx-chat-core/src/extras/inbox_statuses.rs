@@ -91,7 +91,8 @@ impl StatusesState {
 /// and Reports only by whether the thread made a page: one Finished section, one row per finished
 /// item that opens its page when it has one; progress updates never go in it. Supersedes the Done
 /// and Reports sections of Q1199.
-pub const KINDS: [(&str, &str); 2] = [("suggestions", "Suggestions"), ("finished", "Finished")];
+pub const KINDS: [(&str, &str); 2] = [("suggestions", "Suggestions"), FINISHED];
+pub const FINISHED: (&str, &str) = ("finished", "Finished");
 
 /// Which kind's section a status row goes in ([`KINDS`]).
 pub fn kind_of(row: &Value) -> &'static str {

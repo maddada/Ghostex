@@ -6109,10 +6109,11 @@ version of the Projects features in Cursor and Claude Code.
   says **All caught up** above Recent. **Catch up**,
   the **▶** button with a count in the Inbox bar (there whether the Inbox is
   open or folded), goes through everything one at a time in one card of a
-  fixed size centered over the window (the whole screen on the phone). Beside it a
-  list shows everything it goes through, the current one marked and the ones done
-  ticked with what happened; click one still to come to jump to it (the phone has
-  no list). Each status shows its Live page itself, to read and scroll right there
+  fixed size centered over the window (the whole screen on the phone). It follows
+  the Inbox order, starting with **Pings** and then **Finished**. On a wide screen
+  the list beside the card highlights the current item. Click another item to jump
+  to it, or expand **Done** to see what you handled. A status with a Live page
+  shows the page itself, to read and scroll right there
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it. A bar at the card's bottom holds every action:
   → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
@@ -6125,8 +6126,8 @@ version of the Projects features in Cursor and Claude Code.
   Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
-  to ↑ ↓, Enter and S. After the statuses a card says
-  how many pings wait, with **Go to the pings** and **Stop here**. Every ask shows
+  to ↑ ↓, Enter and S. If you jump ahead to Finished with pings still waiting,
+  the last status leads to **Go to the pings** or **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answer buttons in the bar, then **Reply** (as the Inbox
   row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
