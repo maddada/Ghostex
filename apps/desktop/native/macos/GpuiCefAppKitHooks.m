@@ -31,7 +31,8 @@ bool GhostexGpuiCommandPanePointerActive(void *rootView, double x, double y,
 void GhostexGpuiCEFRunMessageLoop(void);
 int GhostexGpuiCEFHandleSelectAllForNativeView(void *nativeView);
 int GhostexGpuiCEFHandleSelectAllForActiveNativeView(void);
-int GhostexGpuiCEFHandleEditCommandForNativeView(void *nativeView, int command);
+int GhostexGpuiCEFHandleEditCommandForNativeView(void *nativeView, int command,
+                                                 int fromKeyEvent);
 void GhostexGpuiCEFLogClipboardRoute(int command, int bridgedDuringDispatch,
                                      int responderWalkHandled,
                                      const char *responderClass);
@@ -136,7 +137,8 @@ GhostexGpuiCEFZoomCommandForEvent(NSEvent *event);
 static BOOL GhostexGpuiCEFHandleSelectAllForResponder(id responder);
 static BOOL
 GhostexGpuiCEFHandleEditCommandForResponder(id responder,
-                                            GhostexGpuiCEFEditCommand command);
+                                            GhostexGpuiCEFEditCommand command,
+                                            BOOL fromKeyEvent);
 static BOOL
 GhostexGpuiCEFHandleZoomCommandForResponder(id responder,
                                             GhostexGpuiCEFZoomCommand command);
@@ -678,6 +680,9 @@ GhostexGpuiEditHistoryMenuTargetShared(void) {
    terminal), and a per-event bridged flag skips the mirror whenever normal
    dispatch already delivered the command to Chromium through the CEF view
    subclass, so no path can double-cut or double-paste.
+   The Code view is the exception (CDXC:Hotkeys 2026-12-21 in
+   cef/shell/native_view.rs): its page runs these keys itself, so the mirror
+   leaves them to it.
    */
   GhostexGpuiCEFEditCommand clipboardCommand =
       GhostexGpuiCEFClipboardEditCommandForEvent(event);
@@ -716,7 +721,7 @@ GhostexGpuiEditHistoryMenuTargetShared(void) {
   if (clipboardCommand != GhostexGpuiCEFEditCommandNone &&
       !bridgedDuringDispatch) {
     responderWalkHandled = GhostexGpuiCEFHandleEditCommandForResponder(
-        clipboardWindow.firstResponder, clipboardCommand);
+        clipboardWindow.firstResponder, clipboardCommand, YES);
   }
   if (clipboardCommand != GhostexGpuiCEFEditCommandNone) {
     id responder = clipboardWindow.firstResponder;
@@ -1696,7 +1701,7 @@ static void GhostexGpuiCEFBrowserViewForwardEditActionToSuper(id self, SEL _cmd,
  */
 static void GhostexGpuiCEFBrowserViewCut(id self, SEL _cmd, id sender) {
   if (GhostexGpuiCEFHandleEditCommandForResponder(
-          self, GhostexGpuiCEFEditCommandCut)) {
+          self, GhostexGpuiCEFEditCommandCut, NO)) {
     return;
   }
   GhostexGpuiCEFBrowserViewForwardEditActionToSuper(self, _cmd, sender);
@@ -1704,7 +1709,7 @@ static void GhostexGpuiCEFBrowserViewCut(id self, SEL _cmd, id sender) {
 
 static void GhostexGpuiCEFBrowserViewCopy(id self, SEL _cmd, id sender) {
   if (GhostexGpuiCEFHandleEditCommandForResponder(
-          self, GhostexGpuiCEFEditCommandCopy)) {
+          self, GhostexGpuiCEFEditCommandCopy, NO)) {
     return;
   }
   GhostexGpuiCEFBrowserViewForwardEditActionToSuper(self, _cmd, sender);
@@ -1712,7 +1717,7 @@ static void GhostexGpuiCEFBrowserViewCopy(id self, SEL _cmd, id sender) {
 
 static void GhostexGpuiCEFBrowserViewPaste(id self, SEL _cmd, id sender) {
   if (GhostexGpuiCEFHandleEditCommandForResponder(
-          self, GhostexGpuiCEFEditCommandPaste)) {
+          self, GhostexGpuiCEFEditCommandPaste, NO)) {
     return;
   }
   GhostexGpuiCEFBrowserViewForwardEditActionToSuper(self, _cmd, sender);
@@ -1754,7 +1759,8 @@ static BOOL GhostexGpuiCEFBrowserViewPerformKeyEquivalent(id self, SEL _cmd,
     g_ghostexGpuiCEFEditCommandBridged = YES;
     return YES;
   }
-  return GhostexGpuiCEFHandleEditCommandForResponder(self, clipboardCommand);
+  return GhostexGpuiCEFHandleEditCommandForResponder(self, clipboardCommand,
+                                                     YES);
 }
 
 /*
@@ -2216,15 +2222,16 @@ static BOOL GhostexGpuiCEFHandleSelectAllForResponder(id responder) {
 
 static BOOL
 GhostexGpuiCEFHandleEditCommandForResponder(id responder,
-                                            GhostexGpuiCEFEditCommand command) {
+                                            GhostexGpuiCEFEditCommand command,
+                                            BOOL fromKeyEvent) {
   if (command == GhostexGpuiCEFEditCommandNone ||
       ![responder isKindOfClass:NSView.class]) {
     return NO;
   }
 
   for (NSView *view = (NSView *)responder; view; view = view.superview) {
-    if (GhostexGpuiCEFHandleEditCommandForNativeView((__bridge void *)view,
-                                                     (int)command)) {
+    if (GhostexGpuiCEFHandleEditCommandForNativeView(
+            (__bridge void *)view, (int)command, fromKeyEvent ? 1 : 0)) {
       g_ghostexGpuiCEFEditCommandBridged = YES;
       return YES;
     }

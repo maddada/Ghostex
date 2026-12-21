@@ -519,6 +519,7 @@ pub extern "C" fn GhostexGpuiCEFHandleSelectAllForActiveNativeView() -> c_int {
 pub extern "C" fn GhostexGpuiCEFHandleEditCommandForNativeView(
     native_view: *mut c_void,
     command: c_int,
+    from_key_event: c_int,
 ) -> c_int {
     /*
     CDXC:Hotkeys 2026-07-09:
@@ -530,7 +531,7 @@ pub extern "C" fn GhostexGpuiCEFHandleEditCommandForNativeView(
     let Some(command) = super::shell::CefEditCommand::from_raw(command) else {
         return 0;
     };
-    super::shell::edit_command_for_native_view(native_view, command)
+    super::shell::edit_command_for_native_view(native_view, command, from_key_event != 0)
 }
 
 #[unsafe(no_mangle)]

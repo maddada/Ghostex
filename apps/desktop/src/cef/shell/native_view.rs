@@ -449,6 +449,7 @@ must never receive a mirrored Cmd+C/X/V.
 pub(crate) fn edit_command_for_native_view(
     native_view: *mut c_void,
     command: CefEditCommand,
+    from_key_event: bool,
 ) -> c_int {
     if native_view.is_null() {
         crate::support_logs::append(
@@ -468,6 +469,17 @@ pub(crate) fn edit_command_for_native_view(
     let Some(browser) = browser else {
         return 0;
     };
+
+    /*
+    CDXC:Hotkeys 2026-12-21 WHY:
+    GitHub #2005: Cmd+V in the Code view's terminal pasted twice. Ghostex takes Cmd+X/C/V out of the Edit menu while the Code view has the keyboard, so the key reaches the page, and VS Code's terminal pastes on that key itself (it may read the clipboard; see trusted_clipboard_origin). The AppKit mirror then pasted again with Frame::paste. For this page a key press is not run here (0 also lets AppKit hand the key down to the page); when the page does not take the key (the editor has no Cmd+V binding in a browser), the surface keyboard handler's on_key_event runs the command once instead (lifecycle.rs). Edit menu clicks still run it here.
+    */
+    if from_key_event
+        && PAGE_CLIPBOARD_KEY_CEF_NATIVE_VIEWS
+            .with(|views| views.borrow().contains(&(native_view as usize)))
+    {
+        return 0;
+    }
 
     set_active_cef_native_view(native_view as usize);
 

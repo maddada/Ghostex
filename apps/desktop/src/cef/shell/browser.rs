@@ -327,11 +327,14 @@ impl CefBrowser {
             })
             // Every other page still hands app links to the OS (site_requests.rs).
             .or_else(|| Some(GhostexGpuiExternalAppRequestHandler::new()));
+        let page_clipboard_keys =
+            cfg!(target_os = "macos") && !windowless && trusted_clipboard_origin.is_some();
         let keyboard_handler = surface_keyboard_handler(
             keyboard_zoom_enabled,
             page_metadata_handler.clone(),
             windowless,
             Some(find_sink.clone()),
+            page_clipboard_keys,
         );
         let browser_lifecycle_handler = page_metadata_handler.clone();
         let load_handler = if let Some(surface) = extension_bridge_surface
@@ -454,6 +457,11 @@ impl CefBrowser {
                 uses_system_page_appearance,
                 keyboard_zoom_enabled,
             );
+            if page_clipboard_keys && !native_view.is_null() {
+                PAGE_CLIPBOARD_KEY_CEF_NATIVE_VIEWS.with(|views| {
+                    views.borrow_mut().insert(native_view as usize);
+                });
+            }
             if (profile == "session-chat" || profile == "app-modal") && !native_view.is_null() {
                 SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
                     views.borrow_mut().insert(native_view as usize);
@@ -1556,6 +1564,9 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
         note_windowless_page_focus(closed.identifier(), false);
         cef_devtools_relay_browser_closed(closed.identifier());
     }
+    PAGE_CLIPBOARD_KEY_CEF_NATIVE_VIEWS.with(|views| {
+        views.borrow_mut().remove(&(native_view as usize));
+    });
     KEYBOARD_ZOOM_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));
     });

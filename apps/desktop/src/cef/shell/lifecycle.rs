@@ -664,6 +664,9 @@ wrap_keyboard_handler! {
         windowless: bool,
         // Find for a page without a page metadata handler (`BrowserFindCallbacks`).
         find_sink: Option<BrowserFindSink>,
+        // A windowed macOS page that runs Cmd+X/C/V itself (the Code view): when it leaves one
+        // of them unhandled, run it here (CDXC:Hotkeys 2026-12-21 in native_view.rs).
+        page_clipboard_keys: bool,
     }
 
     impl KeyboardHandler {
@@ -673,6 +676,27 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: SurfaceKeyOsEvent<'_>,
         ) -> c_int {
+            if self.page_clipboard_keys
+                && let (Some(browser), Some(event)) = (browser.as_deref(), event)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+            {
+                let control = cef::sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0 as u32;
+                let command_flag = cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
+                let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;
+                let shift = cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
+                let modifiers = event.modifiers & (control | command_flag | alt | shift);
+                let command = match event.windows_key_code {
+                    0x58 => Some(CefEditCommand::Cut),
+                    0x43 => Some(CefEditCommand::Copy),
+                    0x56 => Some(CefEditCommand::Paste),
+                    _ => None,
+                };
+                if modifiers == command_flag
+                    && let Some(command) = command
+                {
+                    return edit_command_in_browser(browser, command) as c_int;
+                }
+            }
             // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
             // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
             // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
@@ -860,8 +884,10 @@ pub(crate) fn surface_keyboard_handler(
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
     windowless: bool,
     find_sink: Option<BrowserFindSink>,
+    page_clipboard_keys: bool,
 ) -> Option<KeyboardHandler> {
     (windowless
+        || page_clipboard_keys
         || page_metadata_handler.is_some()
         || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
     .then(|| {
@@ -870,6 +896,7 @@ pub(crate) fn surface_keyboard_handler(
             page_metadata_handler,
             windowless,
             find_sink,
+            page_clipboard_keys,
         )
     })
 }
