@@ -198,6 +198,13 @@ pub fn native_option_menus(
             OptionRows::Choices { sections, current } => sections
                 .iter()
                 .flat_map(|section| {
+                    let display = |choice: &str| {
+                        if catalog.is_some_and(|cat| descriptor.id == cat.model.id) {
+                            crate::menus::catalog::chat_model_label(choice).to_owned()
+                        } else {
+                            choice.to_owned()
+                        }
+                    };
                     let choices: Vec<NativeChatMenuItem> = section
                         .choices()
                         .iter()
@@ -208,7 +215,7 @@ pub fn native_option_menus(
                                 "{}:{}",
                                 descriptor.id, choice.value
                             ));
-                            item.label = Some(choice.label.clone());
+                            item.label = Some(display(&choice.label));
                             item.description = choice.description.clone();
                             let checked = current.as_deref() == Some(choice.value.as_str());
                             item.checked = Some(checked);
@@ -240,7 +247,7 @@ pub fn native_option_menus(
                                 .choices()
                                 .iter()
                                 .find(|choice| current.as_deref() == Some(choice.value.as_str()))
-                                .map(|choice| choice.label.clone());
+                                .map(|choice| display(&choice.label));
                             item.children = Some(choices);
                             vec![item]
                         }

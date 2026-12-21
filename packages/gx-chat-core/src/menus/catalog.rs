@@ -176,6 +176,22 @@ fn sentence_case(text: &str) -> String {
     }
 }
 
+/// CDXC:SessionChat 2026-12-21 DECISION: Drop the GPT prefix in chat pills and pickers.
+/// Keep catalog names intact for search, tooltips and model selection.
+pub fn chat_model_label(label: &str) -> &str {
+    let Some(prefix) = label.get(..3) else {
+        return label;
+    };
+    if !prefix.eq_ignore_ascii_case("GPT") {
+        return label;
+    }
+    label[3..]
+        .strip_prefix([' ', '-'])
+        .map(str::trim_start)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(label)
+}
+
 /// `truncateAgentModelLabel`: cuts a long model label for a pill, keeping whole words where it
 /// can and closing with an ellipsis. The full label belongs in the pill's tooltip.
 pub fn truncate_agent_model_label(label: &str, max_chars: usize) -> String {

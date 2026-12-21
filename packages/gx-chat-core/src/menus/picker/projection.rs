@@ -389,6 +389,15 @@ pub fn model_menu_projection(
                 if context.coordinator {
                     mark_degraded(&mut row);
                 }
+                if let Some(side) = &mut row.side_list {
+                    for choice in &mut side.choices {
+                        choice.label =
+                            crate::menus::catalog::chat_model_label(&choice.label).to_owned();
+                    }
+                } else {
+                    row.entry.label =
+                        crate::menus::catalog::chat_model_label(&row.entry.label).to_owned();
+                }
                 if other_agent {
                     row.selected = false;
                 }

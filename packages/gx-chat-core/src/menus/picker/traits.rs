@@ -449,7 +449,7 @@ pub fn model_menu_pill_labels(
         tooltip
     });
     json!({
-        "label": label,
+        "label": label.as_deref().map(crate::menus::catalog::chat_model_label),
         "suffix": suffix,
         "tooltip": tooltip,
     })
