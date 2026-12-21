@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
             };
             let runtime_id = runtime.runtime_id;
             let should_enable = settings.titlebar_control_visible() && settings.prevent_lid_sleep;
+            sync_remote_display(runtime, should_enable && settings.remote_display);
             if !should_enable {
                 if runtime.lid_sleep_prevention_enabled
                     && !runtime.lid_sleep_prevention_update_in_flight
@@ -208,6 +209,9 @@ impl GhostexGpuiApp {
             disable_stale_enabled_lease = true;
         }
 
+        if let Some(runtime) = self.keep_awake_runtime.as_mut() {
+            sync_remote_display(runtime, should_enable && settings.remote_display);
+        }
         if disable_stale_enabled_lease {
             self.spawn_gpui_keep_awake_lid_sleep_disable_cleanup(cx);
         }
@@ -236,5 +240,18 @@ impl GhostexGpuiApp {
                 .await;
         })
         .detach();
+    }
+}
+
+/// CDXC:KeepAwake 2026-12-21 DECISION:
+/// Default the Remote screen display hold on during Keep Awake, preserving the separate choice to allow closed-lid operation. Never acquire a privileged lease just for display capture.
+#[cfg(target_os = "macos")]
+fn sync_remote_display(runtime: &mut GpuiKeepAwakeRuntime, wanted: bool) {
+    if !wanted || !runtime.lid_sleep_prevention_enabled {
+        runtime.remote_display = None;
+    } else if runtime.remote_display.is_none() {
+        runtime.remote_display = ghostex_power_hold::RemoteDisplay::start()
+            .map_err(|err| eprintln!("[keep-awake] display hold: {err}"))
+            .ok();
     }
 }

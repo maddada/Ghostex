@@ -167,6 +167,8 @@ impl SharedSidebarSettingsSnapshot {
             ),
             allow_display_sleep: strict_bool_field(&self.object, "keepAwakeAllowDisplaySleep")
                 .unwrap_or(DEFAULT_KEEP_AWAKE_ALLOW_DISPLAY_SLEEP),
+            remote_display: strict_bool_field(&self.object, "remoteScreenEnabled") == Some(true)
+                && strict_bool_field(&self.object, "keepAwakeRemoteDisplay") != Some(false),
             prevent_lid_sleep: strict_bool_field(&self.object, "keepAwakePreventLidSleep")
                 .unwrap_or(DEFAULT_KEEP_AWAKE_PREVENT_LID_SLEEP),
             while_working_sessions: strict_bool_field(

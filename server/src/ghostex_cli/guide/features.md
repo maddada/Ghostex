@@ -9332,7 +9332,14 @@ opens the next list automatically. If a switch looks on after an update but
 the guide still asks, select the old GhostexScreen entry, click minus and
 drag in the new icon. Leave the viewer open while you do this. It resumes
 automatically. Reopen the guide in Ghostex under Settings > Devices >
-Remote screen > Set up permissions. On Linux, the computer needs a signed-in
+Remote screen > Set up permissions.
+A Mac can list a sleeping display that it cannot share. Open the lid, wake the
+display and open Remote screen again. Leave recording permission alone if it
+is already on. For an external screen with the lid closed, connect power,
+an external keyboard and mouse and make sure the screen is active. If the
+screen helper itself fails, retry and use Copy fix steps if it fails again.
+
+On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
 Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
@@ -12124,6 +12131,15 @@ yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwak
 On macOS, Keep Awake in the sidebar's menu keeps the computer and its screen on for a chosen
 time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts,
 you change one of them, or you start Keep Awake again.
+For Remote screen with the lid closed, enable Prevent lid-close sleep in
+Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid.
+Approve the helper installation on the Mac if prompted. With Remote screen
+enabled, Keep Remote screen available with the lid closed (on by default,
+`keepAwakeRemoteDisplay`) asks macOS to wake and hold the display during
+that period. This uses battery and can delay automatic locking. Turn it off
+to release the display request, or end Keep Awake to release both requests.
+Always keep this computer awake alone does not prevent lid sleep. macOS can
+still suspend a closed Mac or remove the built-in screen from capture.
 With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
 while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
 battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).

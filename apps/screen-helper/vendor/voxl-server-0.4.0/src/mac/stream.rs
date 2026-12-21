@@ -72,14 +72,35 @@ pub struct Stream {
 }
 
 fn shareable_display(id: u32) -> Result<Retained<SCDisplay>, String> {
-    let (tx, rx) = mpsc::channel::<Result<SendBox<Retained<SCDisplay>>, String>>();
+    // The lid can close during startup or an existing stream. Let the display
+    // wake and retry the same ID only. Never silently share another monitor.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let retry_until = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        match lookup_display(
+            id,
+            deadline.saturating_duration_since(std::time::Instant::now()),
+        )? {
+            Some(display) => return Ok(display),
+            None if std::time::Instant::now() + Duration::from_millis(300) < retry_until => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            None if unsafe { super::ffi::CGDisplayIsAsleep(id) } != 0 => {
+                return Err(format!("capture display {id} is asleep"));
+            }
+            None => return Err(format!("display {id} is not available for capture")),
+        }
+    }
+}
+
+fn lookup_display(id: u32, timeout: Duration) -> Result<Option<Retained<SCDisplay>>, String> {
+    let (tx, rx) = mpsc::channel::<Result<Option<SendBox<Retained<SCDisplay>>>, String>>();
     let block = block2::RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
         let r = match unsafe { Retained::retain(content) } {
-            Some(c) => unsafe { c.displays() }
+            Some(c) => Ok(unsafe { c.displays() }
                 .iter()
                 .find(|d| unsafe { d.displayID() } == id)
-                .map(SendBox)
-                .ok_or_else(|| format!("display {id} is not available for capture")),
+                .map(SendBox)),
             None => Err(unsafe { err.as_ref() }
                 .map(|e| e.localizedDescription().to_string())
                 .unwrap_or_else(|| "no shareable content".into())),
@@ -87,10 +108,8 @@ fn shareable_display(id: u32) -> Result<Retained<SCDisplay>, String> {
         let _ = tx.send(r);
     });
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&block) };
-    match rx.recv_timeout(Duration::from_secs(10)) {
-        Ok(r) => r.map(|b| b.0).map_err(|e| {
-            format!("{e} (is Screen Recording allowed in System Settings > Privacy & Security?)")
-        }),
+    match rx.recv_timeout(timeout) {
+        Ok(r) => r.map(|display| display.map(|b| b.0)),
         Err(_) => Err("timed out listing displays".into()),
     }
 }

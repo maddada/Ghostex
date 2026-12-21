@@ -4355,6 +4355,20 @@
       "availability": "Only on macOS."
     },
     {
+      "key": "keepAwakeRemoteDisplay",
+      "title": "Keep Remote screen available with the lid closed",
+      "subtitle": "With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
       "key": "keepAwakeActivation",
       "title": "Turn on automatically",
       "subtitle": "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected.",

@@ -22,6 +22,8 @@ mod windows;
 use linux::Holder;
 #[cfg(target_os = "macos")]
 use macos::Holder;
+#[cfg(target_os = "macos")]
+pub use macos::RemoteDisplay;
 #[cfg(target_os = "windows")]
 use windows::Holder;
 

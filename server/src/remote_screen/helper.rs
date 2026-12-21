@@ -549,14 +549,12 @@ async fn launch(
             let _ = child.kill();
             let _ = child.wait();
             trail(&format!("start failed: {message}"));
-            let problems = super::diagnose::from_helper_log(&log_since(&log_path, log_start));
+            let log = log_since(&log_path, log_start);
+            let problems = super::diagnose::from_helper_log(&log);
             if problems.iter().any(|problem| problem.blocking) {
                 return Err(StartError::Diagnosed(problems));
             }
-            return Err(StartError::Failed(format!(
-                "{message} {}",
-                log_tail(&log_path)
-            )));
+            return Err(StartError::Failed(format!("{message} {}", log_tail(&log))));
         }
     };
     trail("the screen helper is ready");
@@ -605,8 +603,7 @@ fn log_since(path: &std::path::Path, start: u64) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-fn log_tail(path: &std::path::Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+fn log_tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().rev().take(5).collect();
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
