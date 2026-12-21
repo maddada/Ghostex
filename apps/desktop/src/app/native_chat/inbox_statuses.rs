@@ -344,7 +344,7 @@ impl NativeChatView {
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
         let thread = text(row, "thread");
-        let sent = text(row, "sent");
+        let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
         // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
         // work_cards.rs `dock_text_cut`).

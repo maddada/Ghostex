@@ -196,7 +196,11 @@ pub fn mark_note_seen(
     let key = note_key(id);
     let id_lower = id.to_ascii_lowercase();
     let sent_at = text(&note, "sentAt").to_string();
-    let already_seen = !state.extras.panels.status_note_reopening.contains(&id_lower)
+    let already_seen = !state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&id_lower)
         && (super::work_cards::at_ms(text(&note, "seenAt")).is_some()
             || state
                 .extras
@@ -209,7 +213,11 @@ pub fn mark_note_seen(
     }
     let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
     let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
-    let was_reopening = state.extras.panels.status_note_reopening.contains(&id_lower);
+    let was_reopening = state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&id_lower);
     if seen {
         state.extras.panels.status_note_reopening.remove(&id_lower);
         state
@@ -229,7 +237,11 @@ pub fn mark_note_seen(
     } else {
         state.extras.panels.board_answers.remove(&key);
         state.extras.panels.board_answer_versions.remove(&key);
-        state.extras.panels.status_note_reopening.insert(id_lower.clone());
+        state
+            .extras
+            .panels
+            .status_note_reopening
+            .insert(id_lower.clone());
     }
     state.core.request_publish();
     state.extras.panels.board_change_requests.insert(
@@ -341,7 +353,11 @@ pub fn note_rows(
         let key = note_key(id);
         let id_lower = id.to_ascii_lowercase();
         let sent_at_raw = text(&note, "sentAt");
-        let reopening = state.extras.panels.status_note_reopening.contains(&id_lower);
+        let reopening = state
+            .extras
+            .panels
+            .status_note_reopening
+            .contains(&id_lower);
         let marked_here = if reopening {
             None
         } else {
@@ -445,7 +461,13 @@ pub fn note_rows(
             "thread": text(&note, "thread"),
             "sent": sent_label(sent_at, context),
             "sentTitle": crate::transcript::message_time::message_time(Some(sent_at), context)["title"].clone(),
-            "age": sent_label(sent_at, context),
+            // CDXC:Coordinators 2026-12-21 DECISION: Finished shows the same elapsed
+            // time as Pings (Q2169). Page rows already carry it. Keep sent for Catch up.
+            "age": if note_kind == "suggestion" {
+                sent_label(sent_at, context)
+            } else {
+                crate::transcript::message_time::age_label(now_ms, sent_at)
+            },
             "at": sent_at,
             "unread": true,
             "needs": false,

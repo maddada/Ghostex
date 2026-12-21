@@ -1351,9 +1351,8 @@ pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) ->
     let ask_version = text(ask, "askedAt");
     let server_until = text(ask, "snoozedUntil");
     if let Some(entry) = state.extras.panels.work_snoozed.get(key) {
-        let same_version = entry.version.is_empty()
-            || ask_version.is_empty()
-            || entry.version == ask_version;
+        let same_version =
+            entry.version.is_empty() || ask_version.is_empty() || entry.version == ask_version;
         if same_version {
             match entry.until_ms {
                 Some(until) => return until > now_ms,
@@ -1392,9 +1391,8 @@ pub(crate) fn reminder_of(ask: &Value, key: &str, state: &ChatState, now_ms: i64
     }
     let ask_version = text(ask, "askedAt");
     if let Some(entry) = state.extras.panels.work_snoozed.get(key) {
-        let same_version = entry.version.is_empty()
-            || ask_version.is_empty()
-            || entry.version == ask_version;
+        let same_version =
+            entry.version.is_empty() || ask_version.is_empty() || entry.version == ask_version;
         if same_version {
             return match entry.until_ms {
                 None => false,
@@ -2978,8 +2976,7 @@ fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
             .into_iter()
             .filter(|asker| later.contains(&asker.id))
             .filter(|asker| {
-                crate::questions::later::later_until(state, &asker.id)
-                    .is_some_and(|at| at > now_ms)
+                crate::questions::later::later_until(state, &asker.id).is_some_and(|at| at > now_ms)
             })
             .collect();
     question_rows_of(state, askers, now_ms)
@@ -4488,6 +4485,15 @@ fn dock_changes_at(
         let local_ms = now_ms + offset_ms;
         let next_local_day = (local_ms.div_euclid(DAY_MS) + 1) * DAY_MS;
         note(next_local_day - offset_ms);
+        // Finished notes can be the only ticking rows. They come from needsYou.statuses,
+        // outside the asks and pages checked below.
+        for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
+            if row["section"] == "finished" {
+                if let Some(at) = row["at"].as_i64() {
+                    note(next_age(at));
+                }
+            }
+        }
     }
     // Every `at` in `work` items, asks, `needs_you`, `askers`, `recent`, `beingBuilt`, `statuses`.
     if let Some(items) = work_of(state).and_then(|w| w["items"].as_array()) {
