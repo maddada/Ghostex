@@ -115,8 +115,14 @@ pub(crate) fn gpui_menu_bar_status_callback_target() -> Option<GpuiMenuBarStatus
 /// agent at all: the Claude (cloud) agent did, so its sessions never opened in Chat View and their
 /// claude.ai page never showed in the chat pane. The built-in table is the fallback so a new agent
 /// cannot fall through again.
+///
+/// CDXC:AgentProviders 2026-12-21 WHY:
+/// Any ACP agent has no built-in row. The launcher supplies the robot icon and attach can supply the saved command's family. Both must reach the same Chat View check before the agent starts (#2003).
 pub(crate) fn gpui_sidebar_agent_icon(value: Option<&str>) -> Option<&'static str> {
     let value = value?.trim().to_ascii_lowercase();
+    if value == "acp" || ghostex_gx_core::protocol::is_local_acp_agent_label(&value) {
+        return Some("acp");
+    }
     match value.as_str() {
         "browser" => Some("browser"),
         "codex" => Some("codex"),
