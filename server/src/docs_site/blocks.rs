@@ -74,7 +74,9 @@ fn fence(line: &str) -> Option<(u8, usize)> {
     let line = line[indent..].as_bytes();
     let mark = *line.first().filter(|c| **c == b'`' || **c == b'~')?;
     let length = line.iter().take_while(|c| **c == mark).count();
-    (length >= 3).then_some((mark, length))
+    // A backtick fence's info string has no backtick: ```x``` is inline code, not a fence.
+    let inline = mark == b'`' && line[length..].contains(&b'`');
+    (length >= 3 && !inline).then_some((mark, length))
 }
 
 /// Whether `line` closes the fence `open`: the same character, at least as many, nothing after.
