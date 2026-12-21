@@ -15,16 +15,15 @@ use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
-use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_place,
 };
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnchoredPositionMode, AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    AnchoredPositionMode, AnimationExt as _, AnyElement, AppContext as _, Bounds, Context, Entity,
+    EventEmitter, FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
     point, px, rgb, svg,
 };
@@ -537,9 +536,11 @@ impl ModelPickerField {
         });
         let icon = if busy {
             icon.path("titlebar/loader2.svg")
-                .with_throttled_animation(
+                .with_animation(
                     SharedString::from(format!("{}-refresh-spinner", self.config.id)),
-                    Duration::from_millis(900),
+                    gpui::Animation::new(Duration::from_millis(900))
+                        .repeat()
+                        .with_max_fps(crate::app::helpers::INDICATOR_MAX_FPS),
                     |svg, delta| {
                         svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
                             delta * std::f32::consts::TAU,
