@@ -252,7 +252,6 @@ impl GhostexGpuiApp {
         view.update(cx, |view, cx| view.paste_text(&typed, cx));
         cx.notify();
     }
-
 }
 
 /// The flyout's rows from the skill read: gx-chat-core's Ghostex skill rows, or one status line.
