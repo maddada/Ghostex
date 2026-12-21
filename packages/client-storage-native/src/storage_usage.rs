@@ -44,6 +44,8 @@ pub struct RecordUsage {
     /// bound rather than the minimum: a row that leaves is not taken out of it, so the worst a
     /// stale value costs is one store scan that finds nothing to expire.
     oldest: Vec<(String, i64)>,
+    // Only bounded stores that have evicted need the per-key metadata.
+    pub(crate) eviction_rows: std::collections::HashMap<&'static str, Vec<(String, i64, i64)>>,
     stamp: Option<Stamp>,
     /// The metadata rows equal what `stores` implies. False after every scan until a write that
     /// rebuilt all of them, so a scan that found drift repairs every row and not only the ones the
@@ -88,6 +90,7 @@ impl RecordUsage {
         }
         self.stores = scan_record_usage(connection).map_err(|_| "usage")?;
         self.oldest.clear();
+        self.eviction_rows.clear();
         self.metadata_synced = false;
         self.stamp = Some(stamp);
         Ok(())
