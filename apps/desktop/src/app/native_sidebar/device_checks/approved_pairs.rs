@@ -175,7 +175,12 @@ async fn retry_pending(
     mut send: impl AsyncFnMut(Option<String>, Value) -> Result<Value, String>,
 ) -> Result<bool, String> {
     let mut changed = false;
-    for item in listed["pendingRemovals"].as_array().into_iter().flatten() {
+    // One endpoint retiring its key closes both directions. Quietly clean
+    // up a stale row on the second computer if it ever reconnects.
+    for item in ["pendingRemovals", "cleanupRemovals"]
+        .into_iter()
+        .flat_map(|key| listed[key].as_array().into_iter().flatten())
+    {
         let Some(servers) = item["servers"].as_array() else {
             continue;
         };
@@ -807,6 +812,27 @@ mod tests {
             assert_eq!(changed, online);
             assert_eq!(confirmed, expected);
         }
+    }
+
+    #[test]
+    fn p1_a_leftover_row_is_cleaned_up_without_a_pending_warning() {
+        use serde_json::json;
+        let list = json!({"serverId":"Sh","pendingRemovals":[],
+            "cleanupRemovals":[{"id":[2],"servers":["Sb"]}]});
+        assert!(!super::has_pending_removals(&list));
+        let mut calls = vec![];
+        futures::executor::block_on(super::retry_pending(&list, true, async |sid, params| {
+            calls.push((sid, params["action"].clone()));
+            Ok(json!({}))
+        }))
+        .unwrap();
+        assert_eq!(
+            calls,
+            vec![
+                (Some("Sb".to_owned()), json!("remove")),
+                (None, json!("confirmRemoval"))
+            ]
+        );
     }
 
     #[test]

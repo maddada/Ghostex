@@ -163,38 +163,58 @@ fn access_permitted(
     recovery: Option<&str>,
     known_machines: &BTreeMap<String, String>,
 ) -> bool {
-    if !registry::switch_permits(server_id) {
-        return false;
+    access_check(paths, server_id, saved_other, recovery, known_machines).is_ok()
+}
+
+// Keep error details in the owner's switch-on response. Peer calls get
+// only the boolean decision, never a list of saved computer names.
+fn access_check(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    recovery: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> Result<(), Option<String>> {
+    saved_access_check(paths, server_id, saved_other, recovery, known_machines)?;
+    let links = crate::remote_access::server_links::read_checked(paths).map_err(|_| None)?;
+    if !registry::switch_permits(server_id) || links.access_off.contains(server_id) {
+        return Err(None);
     }
-    match crate::remote_access::server_links::read_checked(paths) {
-        Ok(links) => {
-            if links.access_off.contains(server_id) {
-                return false;
-            }
-        }
-        Err(_) => return false,
-    }
+    Ok(())
+}
+
+fn saved_access_check(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    recovery: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> Result<(), Option<String>> {
     let path = crate::shared_settings_file::shared_settings_path(paths);
     let bytes = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return false,
+        Err(_) => return Err(None),
     };
     if settings_recovery(paths).as_deref() != recovery {
-        return false;
+        return Err(None);
     }
     let Some(bytes) = bytes else {
-        return saved_other.is_none() && !known_machines.contains_key(server_id);
+        return (saved_other.is_none() && !known_machines.contains_key(server_id))
+            .then_some(())
+            .ok_or(None);
     };
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     let Ok(Value::Object(settings)) = serde_json::from_slice(bytes) else {
-        return false;
+        return Err(None);
     };
     let Some(machines) = settings.get("remoteMachines") else {
-        return saved_other.is_none() && !known_machines.contains_key(server_id);
+        return (saved_other.is_none() && !known_machines.contains_key(server_id))
+            .then_some(())
+            .ok_or(None);
     };
     let Some(rows) = machines.as_array() else {
-        return false;
+        return Err(None);
     };
     let mut identities = registry::registered_machine_ids();
     if let Some(mid) = saved_other {
@@ -209,50 +229,68 @@ fn access_permitted(
     match std::fs::read(first_ids_path) {
         Ok(bytes) => {
             let Ok(map) = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes) else {
-                return false;
+                return Err(None);
             };
             for (mid, val) in map {
                 let Some(sid) = val["serverId"].as_str() else {
-                    return false;
+                    return Err(None);
                 };
                 identities.push((mid, sid.to_owned()));
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return false,
+        Err(_) => return Err(None),
     }
     match std::fs::read(paths.app_state_dir.join("owner-session-pins.json")) {
         Ok(bytes) => {
             let Ok(pins) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) else {
-                return false;
+                return Err(None);
             };
             identities.extend(pins);
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return false,
+        Err(_) => return Err(None),
     }
     for row in rows {
-        let mut candidates =
-            row["serverId"]
-                .as_str()
-                .into_iter()
-                .chain(identities.iter().filter_map(|(mid, sid)| {
-                    (row["id"].as_str() == Some(mid.as_str())).then_some(sid.as_str())
-                }));
-        let Some(sid) = candidates.next() else {
-            return false;
-        };
-        if !registry::is_server_id(sid) || candidates.any(|other| other != sid) {
-            return false;
+        let mid = row["id"].as_str().filter(|mid| !mid.is_empty());
+        let mut candidates = row["serverId"]
+            .as_str()
+            .into_iter()
+            .chain(identities.iter().filter_map(|(machine, sid)| {
+                (Some(machine.as_str()) == mid).then_some(sid.as_str())
+            }))
+            .peekable();
+        let unmapped = candidates.peek().is_none();
+        let mut includes_peer = false;
+        let mut other = false;
+        let mut invalid = false;
+        for sid in candidates {
+            includes_peer |= sid == server_id;
+            other |= sid != server_id;
+            invalid |= !registry::is_server_id(sid);
         }
-        if sid == server_id
-            && (row.get("agentAccess").is_some_and(|v| v != true)
-                || row.get("disabled").is_some_and(|v| v != false))
-        {
-            return false;
+        // Disagreement between two unrelated ids is irrelevant. An explicit
+        // off switch with no usable id still might belong to this peer.
+        if !includes_peer && !invalid && !unmapped {
+            continue;
+        }
+        let restricted = row.get("agentAccess").is_some_and(|v| v != true)
+            || row.get("disabled").is_some_and(|v| v != false);
+        let never_connected = unmapped
+            && mid.is_some()
+            && row.get("serverId").is_none()
+            && row.get("agentAccess").is_none();
+        if restricted || invalid || (includes_peer && other) || (unmapped && !never_connected) {
+            let name = row["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .or(mid)
+                .map(|n| n.chars().filter(|c| !c.is_control()).take(100).collect());
+            return Err(name);
         }
     }
-    true
+    Ok(())
 }
 
 pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str) -> bool {
@@ -801,7 +839,12 @@ pub(crate) fn manage_with_security(
             .as_ref()
             .map(|state| state.data.pending_removals.as_slice())
             .unwrap_or_default();
-        return Ok(json!({"version":1,"serverId":server,"pairs":pairs,"pendingRemovals":pending}));
+        // One confirmed retirement breaks both directions. Do not show an
+        // unfinished removal for a deleted computer that may never reconnect.
+        let (pending, cleanup): (Vec<_>, Vec<_>) =
+            pending.iter().partition(|item| item.servers.len() == 2);
+        return Ok(json!({"version":1,"serverId":server,"pairs":pairs,
+            "pendingRemovals":pending,"cleanupRemovals":cleanup}));
     }
     start(paths, server)?;
     ensure!(
@@ -845,25 +888,27 @@ pub(crate) fn manage_with_security(
                         local,
                         kind,
                         row.backup_allowed(&state.paths),
+                        row.backup_removed,
                     ))
                 })
         } else {
             None
         };
-    let remote_notified = remote_revoke_target
-        .as_ref()
-        .map(|(pair, local, kind, backup)| {
-            if params.get("removingHub").is_some() {
-                // The hub already stopped forwarding. The other endpoint may
-                // still be reachable directly even if its owner tunnel is gone.
-                (
-                    ghostex_pair_route::revoke(pair, local, *kind, false).is_ok(),
-                    true,
-                )
-            } else {
-                notify_remote_revocation(pair, local, *kind, *backup)
-            }
-        });
+    let remote_notified =
+        remote_revoke_target
+            .as_ref()
+            .map(|(pair, local, kind, backup, removed)| {
+                if *removed || params.get("removingHub").is_some() {
+                    // The hub already stopped forwarding. The other endpoint may
+                    // still be reachable directly even if its owner tunnel is gone.
+                    (
+                        ghostex_pair_route::revoke(pair, local, *kind, false).is_ok(),
+                        true,
+                    )
+                } else {
+                    notify_remote_revocation(pair, local, *kind, *backup)
+                }
+            });
 
     let mut saved_ends = [None, None];
     let mut saved_other = None;
@@ -920,16 +965,16 @@ pub(crate) fn manage_with_security(
             .context("Pair removed.")?;
         row.settings_recovery = settings_recovery(paths);
         let other = row.other(&next.me).context("Pair removed.")?;
-        ensure!(
-            access_permitted(
-                paths,
-                &other.server_id,
-                row.saved_other.as_deref(),
-                row.settings_recovery.as_deref(),
-                &next.known_machines
-            ),
-            "Check saved computer identities and Agent access in Devices first."
-        );
+        if let Err(blocker) = access_check(
+            paths,
+            &other.server_id,
+            row.saved_other.as_deref(),
+            row.settings_recovery.as_deref(),
+            &next.known_machines,
+        ) {
+            let name = blocker.as_deref().unwrap_or(&other.name);
+            bail!("Check the identity and Agent access for {name} in Saved computers.");
+        }
     }
     if params["action"] == "allow" {
         let added = next.entries.last_mut().context("Pair missing")?;
@@ -1660,6 +1705,36 @@ mod tests {
         hub.edit(&json!({"action":"confirmRemoval","server":"S2","id":id}))
             .unwrap();
         assert!(hub.pending_removals.is_empty());
+    }
+
+    #[test]
+    fn p2_only_possible_peer_rows_veto_access_and_name_the_blocker() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
+        let file = crate::shared_settings_file::shared_settings_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&paths.app_state_dir).unwrap();
+        let pins = paths.app_state_dir.join("owner-session-pins.json");
+        let check = |row| {
+            std::fs::write(&file, json!({"remoteMachines":[row]}).to_string()).unwrap();
+            saved_access_check(&paths, "S2", None, None, &BTreeMap::new())
+        };
+        assert!(check(json!({"id":"new","name":"Other"})).is_ok());
+        std::fs::write(&pins, r#"{"m":"S3"}"#).unwrap();
+        assert!(check(json!({"id":"m","serverId":"S4","agentAccess":false})).is_ok());
+        assert_eq!(
+            check(json!({"id":"m","serverId":"S2","name":"Desk"})),
+            Err(Some("Desk".into()))
+        );
+        assert_eq!(
+            check(json!({"id":"new","name":"Laptop","agentAccess":false})),
+            Err(Some("Laptop".into()))
+        );
+        std::fs::write(&pins, r#"{"m":"S2"}"#).unwrap();
+        assert_eq!(
+            check(json!({"id":"m","name":"Main","disabled":true})),
+            Err(Some("Main".into()))
+        );
     }
 
     #[test]

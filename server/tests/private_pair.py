@@ -126,8 +126,11 @@ def exercise(a, b, hub):
         check("Pending removal, backup stopped", blocked=True, statuses=(502,))
         reply = a.call("remove", id=pair_id, removingHub=hub.server)
         assert reply["peerNotified"] is True
-        for server in pending[0]["servers"]:
-            hub.call("confirmRemoval", id=pair_id, server=server)
+        hub.call("confirmRemoval", id=pair_id, server=a.server)
+        listed = hub.call("list")
+        assert not listed["pendingRemovals"]
+        assert listed["cleanupRemovals"] == [{"id": pair_id, "servers": [b.server]}]
+        hub.call("confirmRemoval", id=pair_id, server=b.server)
         assert not hub.call("list")["pendingRemovals"]
         check("Delayed removal reached both", statuses=(404, 502))
         pair_id = approve()

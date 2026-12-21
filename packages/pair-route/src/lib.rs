@@ -16,7 +16,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -41,6 +41,9 @@ const MODE_REVOKE_BACKUP: u8 = 3;
 
 const MAX_ACTIVE_TOTAL: usize = 24;
 const MAX_ACTIVE_PER_PAIR: usize = 8;
+// Reserve half a pair's capacity for the opposite address. This cap also
+// applies across all pairs, so one endpoint cannot fill the entire relay.
+const MAX_RELAYS_PER_SOURCE: usize = MAX_ACTIVE_PER_PAIR / 2;
 const MAX_PREAUTH_PER_IP: usize = 8;
 const MAX_PREAUTH_TOTAL: usize = 64;
 
@@ -444,8 +447,14 @@ pub trait Handler: Send + Sync + 'static {
 #[derive(Default)]
 struct Limiter {
     preauth: Mutex<PreauthState>,
-    active_total: AtomicUsize,
-    active_per_pair: Mutex<HashMap<[u8; 32], usize>>,
+    active: Mutex<ActiveCounts>,
+}
+
+#[derive(Default)]
+struct ActiveCounts {
+    total: usize,
+    by_pair: HashMap<[u8; 32], usize>,
+    relays: HashMap<IpAddr, usize>,
 }
 
 #[derive(Default)]
@@ -533,34 +542,30 @@ impl Limiter {
         }
     }
 
-    fn acquire_active(self: &Arc<Self>, id: [u8; 32]) -> Option<ActiveGuard> {
-        let mut per_pair = self
-            .active_per_pair
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let pair_count = per_pair.get(&id).copied().unwrap_or(0);
-        if pair_count >= MAX_ACTIVE_PER_PAIR {
+    fn acquire_active(
+        self: &Arc<Self>,
+        id: [u8; 32],
+        relay: Option<IpAddr>,
+    ) -> Option<ActiveGuard> {
+        let mut counts = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if counts.total >= MAX_ACTIVE_TOTAL
+            || counts.by_pair.get(&id).copied().unwrap_or(0) >= MAX_ACTIVE_PER_PAIR
+        {
             return None;
         }
-        let mut prev = self.active_total.load(Ordering::Relaxed);
-        loop {
-            if prev >= MAX_ACTIVE_TOTAL {
+        if let Some(source) = relay {
+            let slots = counts.relays.entry(source).or_default();
+            if *slots >= MAX_RELAYS_PER_SOURCE {
                 return None;
             }
-            match self.active_total.compare_exchange(
-                prev,
-                prev + 1,
-                Ordering::AcqRel,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(actual) => prev = actual,
-            }
+            *slots += 1;
         }
-        *per_pair.entry(id).or_insert(0) += 1;
+        counts.total += 1;
+        *counts.by_pair.entry(id).or_default() += 1;
         Some(ActiveGuard {
-            limiter: Arc::clone(self),
+            limiter: self.clone(),
             id,
+            relay,
         })
     }
 }
@@ -590,20 +595,29 @@ impl Drop for PreauthGuard {
 struct ActiveGuard {
     limiter: Arc<Limiter>,
     id: [u8; 32],
+    relay: Option<IpAddr>,
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        self.limiter.active_total.fetch_sub(1, Ordering::AcqRel);
-        let mut per_pair = self
+        let mut counts = self
             .limiter
-            .active_per_pair
+            .active
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(count) = per_pair.get_mut(&self.id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                per_pair.remove(&self.id);
+        counts.total -= 1;
+        if let Some(n) = counts.by_pair.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                counts.by_pair.remove(&self.id);
+            }
+        }
+        if let Some(source) = self.relay {
+            if let Some(n) = counts.relays.get_mut(&source) {
+                *n -= 1;
+                if *n == 0 {
+                    counts.relays.remove(&source);
+                }
             }
         }
     }
@@ -755,9 +769,9 @@ fn serve(
         return Ok(());
     }
 
-    let promote = |mut preauth: PreauthGuard| -> Result<ActiveGuard> {
+    let promote = |mut preauth: PreauthGuard, relay| -> Result<ActiveGuard> {
         let active = limiter
-            .acquire_active(id)
+            .acquire_active(id, relay)
             .context("Too many concurrent pair connections.")?;
         preauth.release();
         Ok(active)
@@ -766,7 +780,7 @@ fn serve(
         Permit::Hub => {
             // The relay cannot see the end-to-end TLS handshake. Bound its
             // forwarding work separately from each endpoint's authenticated calls.
-            let _active = promote(preauth)?;
+            let _active = promote(preauth, Some(source))?;
             let _sock_guard = connections.register(id, &socket);
             let mut target = connect(pair.ends[1 - from].address, &pair, from, HOP_FROM_HUB)?;
             let _target_guard = connections.register(id, &target);
@@ -820,7 +834,7 @@ fn serve(
             }
             pin(tls.conn.peer_certificates(), peer)?;
             ensure!(Instant::now() < deadline, "Pair handshake timed out.");
-            let _active = promote(preauth)?;
+            let _active = promote(preauth, None)?;
             tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
             tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
             let mut mode = [0u8; 1];
@@ -1084,6 +1098,26 @@ mod tests {
             result.is_ok(),
             "24 unauthenticated idle sockets must not block legitimate peer: {result:?}"
         );
+    }
+
+    #[test]
+    fn p3_relay_cap_spans_pairs_and_releases_on_drop() {
+        let limiter = Arc::new(Limiter::default());
+        let a = Some("100.70.0.1".parse().unwrap());
+        let b = Some("100.70.0.2".parse().unwrap());
+        let mut held: Vec<_> = (0..MAX_RELAYS_PER_SOURCE)
+            .map(|_| limiter.acquire_active([1; 32], a).unwrap())
+            .collect();
+        assert!(limiter.acquire_active([1; 32], a).is_none());
+        assert!(limiter.acquire_active([2; 32], a).is_none());
+        assert!(limiter.acquire_active([1; 32], b).is_some());
+        assert!(limiter.acquire_active([1; 32], None).is_some());
+        held.pop();
+        assert!(limiter.acquire_active([2; 32], a).is_some());
+        drop(held);
+        let counts = limiter.active.lock().unwrap();
+        assert_eq!(counts.total, 0);
+        assert!(counts.relays.is_empty() && counts.by_pair.is_empty());
     }
 
     #[test]

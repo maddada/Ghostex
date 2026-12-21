@@ -1797,9 +1797,8 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         "removeBackup on A must remove relay entry on Hub too"
     );
 
-    // Re-seed Hub for H4b removal test, then click remove on A -> must revoke on B and Hub,
-    // so the pre-removal copied identity fails over BOTH Direct and Backup!
-    *h_node.pair.lock().unwrap() = Some((pair.clone(), ghostex_pair_route::Permit::Hub));
+    // P4: Hub has already retired this id. A second revoke to it would
+    // necessarily fail and give a false offline warning.
     let (status, body) = post(
         &end_a,
         crate::connected_computers::pairs::ENDPOINT,
@@ -1854,6 +1853,7 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    *h_node.pair.lock().unwrap() = Some((pair2.clone(), ghostex_pair_route::Permit::Hub));
     let (status, _) = post(
         &end_a,
         "/api/unregisterConnectedComputer",
@@ -1862,6 +1862,10 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert!(
+        h_node.lookup(&pid2).is_none(),
+        "a live backup must still be revoked"
+    );
     let (_, listed) = post(
         &end_a,
         crate::connected_computers::pairs::ENDPOINT,
