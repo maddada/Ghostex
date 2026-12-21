@@ -1,169 +1,16 @@
-//! Settings search, ported from packages/settings-catalog/src/pages/: the same section, group
-//! and page results (a row matches when its title, subtitle, one of its choices or one of its
-//! hidden `keywords` matches), and the same Show Advanced visibility rules. Whether a text
-//! matches is decided word by word (`SearchPattern`), no longer by Fuse.js's fuzzy match.
+//! Settings search, backed by the canonical `ghostex_settings_catalog::search` matcher: the same
+//! section, group and page results (a row matches when its title, subtitle, one of its choices or
+//! one of its hidden `keywords` matches), and the same Show Advanced visibility rules.
 use super::catalog::{SearchSectionDef, SettingRowDef, settings_catalog};
-use std::collections::{HashMap, HashSet};
+use ghostex_settings_catalog::search::{
+    SearchPattern, SearchableRow, grouped_search_with, match_reason_with,
+    row_matches_exact_name_with, section_search_with, words_of,
+};
+pub(crate) use ghostex_settings_catalog::search::{SectionSearchResult as SectionSearch, js_trim};
+use std::collections::HashMap;
 
-/// The shortest query word a single typo is forgiven in. Shorter words would let one typo reach
-/// a different word: "spaces" is one letter from "SpaceO", "theme" from "there".
-const MIN_TYPO_WORD_LEN: usize = 7;
-
-/// JavaScript `String.prototype.trim`.
-pub(crate) fn js_trim(value: &str) -> &str {
-    value.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
-}
-
-/// The lower-cased words of a text: runs of letters and digits.
-fn words_of(text: &str) -> Vec<Vec<char>> {
-    text.to_lowercase()
-        .split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(|word| word.chars().collect())
-        .collect()
-}
-
-/// Whether two words are at most one edit apart (one letter added, dropped, changed, or two
-/// neighbours swapped).
-fn within_one_edit(a: &[char], b: &[char]) -> bool {
-    if a == b {
-        return true;
-    }
-    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    if long.len() - short.len() > 1 {
-        return false;
-    }
-    let prefix = short.iter().zip(long).take_while(|(x, y)| x == y).count();
-    if short.len() == long.len() {
-        let rest = prefix + 1;
-        // One letter changed, or two neighbours swapped.
-        short[rest..] == long[rest..]
-            || (rest < short.len()
-                && short[prefix] == long[rest]
-                && short[rest] == long[prefix]
-                && short[rest + 1..] == long[rest + 1..])
-    } else {
-        // One letter dropped from the longer word.
-        short[prefix..] == long[prefix + 1..]
-    }
-}
-
-/// Whether query word `query` finds text word `word`: the word starts with it (so a word being
-/// typed already finds its settings), it is the plural of a name (`plural`: "spaces" finds the
-/// title "Go to Space 1"), or, for a long query word, the two (or the start of the word) are one
-/// typo apart.
-fn word_matches(query: &[char], word: &[char], plural: bool) -> bool {
-    if word.starts_with(query) {
-        return true;
-    }
-    if plural && query.len() > 3 && query.last() == Some(&'s') {
-        let singular = &query[..query.len() - 1];
-        if word == singular
-            || (singular.last() == Some(&'e') && word == &singular[..singular.len() - 1])
-        {
-            return true;
-        }
-    }
-    if query.len() < MIN_TYPO_WORD_LEN || query.first() != word.first() {
-        return false;
-    }
-    (query.len() - 1..=query.len() + 1)
-        .filter(|len| *len <= word.len())
-        .any(|len| within_one_edit(query, &word[..len]))
-}
-
-/// A Settings search query, split into the words a text must hold to match.
-///
-/// CDXC:Settings 2026-11-15 DECISION:
-/// User: "searching for spaces shows a lot of sidebar pages that dont have spaces in the sidebar of
-/// settings pls fix". The search was a port of Fuse.js (Bitap, `threshold: 0.24`,
-/// `ignoreLocation`): it matched the query anywhere inside a text and forgave one typo in six
-/// letters, so "spaces" found "workspaces", "Monospace", "SpaceO", "Spacegray", "spacing" and
-/// every passing "a space", and also listed Interface, Chat, Auto Sleep, Editor, Integrations,
-/// Open In, Projects, Connectors, Dictation, Voice Agent and Updates. A text now matches when every
-/// query word finds one of its words: from the word's start, as the plural of a word in a name
-/// (not in a description), or (query words of `MIN_TYPO_WORD_LEN` letters and more) one typo
-/// away. The phone's copy of the old matcher
-/// (apps/mobile/app/src/screens/settings/search/fuzzyMatch.ts) is unchanged.
-struct SearchPattern {
-    words: Vec<Vec<char>>,
-    /// A query with no letters or digits ("+", "/") matches as plain text.
-    raw: String,
-}
-
-impl SearchPattern {
-    fn new(query: &str) -> Self {
-        Self {
-            words: words_of(query),
-            raw: query.to_lowercase(),
-        }
-    }
-
-    /// Whether `text` holds every query word. A plural query word finds its singular in a name
-    /// (a title, choice or search word), not in a description (`prose`), whose passing "a space"
-    /// or "empty space" is not about Spaces.
-    fn matches(&self, text: &str, prose: bool) -> bool {
-        // CDXC:Languages 2026-12-03 WHY: Settings shows its words in the picked language, so a
-        // search finds them in that language as well as in English (the catalog and the Help stay
-        // English). Chinese and Japanese write no spaces between words, so their text also
-        // matches when it holds the query anywhere.
-        if self.matches_text(text, prose) {
-            return true;
-        }
-        let translated = ghostex_i18n::tr(text);
-        !std::ptr::eq(translated, text)
-            && (self.matches_text(translated, prose)
-                || (!self.raw.is_empty() && translated.to_lowercase().contains(&self.raw)))
-    }
-
-    fn matches_text(&self, text: &str, prose: bool) -> bool {
-        if self.words.is_empty() {
-            return !self.raw.is_empty() && text.to_lowercase().contains(&self.raw);
-        }
-        let text_words = words_of(text);
-        self.words.iter().all(|query| {
-            text_words
-                .iter()
-                .any(|word| word_matches(query, word, !prose))
-        })
-    }
-}
-
-/// `SettingsSectionSearchResult`.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct SectionSearch {
-    pub(crate) is_searching: bool,
-    pub(crate) section_matches: bool,
-    /// Set by a grouped search: the group title itself matched.
-    pub(crate) group_title_matches: bool,
-    pub(crate) visible_keys: HashSet<String>,
-}
-
-impl SectionSearch {
-    /// `hasVisibleSettingsSearchResult`.
-    pub(crate) fn has_visible(&self) -> bool {
-        self.section_matches || !self.visible_keys.is_empty()
-    }
-}
-
-fn item_matches(
-    pattern: &SearchPattern,
-    title: &str,
-    subtitle: &str,
-    options: &[String],
-    keywords: &[String],
-) -> bool {
-    let name = |text: &&str| !js_trim(text).is_empty() && pattern.matches(text, false);
-    [title].iter().any(name)
-        || (!js_trim(subtitle).is_empty() && pattern.matches(subtitle, true))
-        || keywords
-            .iter()
-            .map(String::as_str)
-            .any(|keyword| name(&keyword))
-        || options
-            .iter()
-            .map(String::as_str)
-            .any(|option| name(&option))
+fn tr_text(text: &str) -> &str {
+    ghostex_i18n::tr(text)
 }
 
 /// `getSettingsSectionSearch(query, sectionTitle, settings)`.
@@ -172,8 +19,7 @@ pub(crate) fn section_search(
     section_title: &str,
     rows: &[SettingRowDef],
 ) -> SectionSearch {
-    let trimmed = js_trim(query);
-    if trimmed.is_empty() {
+    if js_trim(query).is_empty() {
         return SectionSearch {
             is_searching: false,
             section_matches: true,
@@ -181,26 +27,31 @@ pub(crate) fn section_search(
             visible_keys: rows.iter().map(|row| row.key.clone()).collect(),
         };
     }
-    let pattern = SearchPattern::new(trimmed);
-    let section_matches = item_matches(&pattern, section_title, "", &[], &[]);
-    let visible_keys = rows
+    let options_per_row: Vec<Vec<&str>> = rows
         .iter()
-        .filter(|row| {
-            let options: Vec<String> = row
-                .options
+        .map(|row| {
+            row.options
                 .iter()
-                .flat_map(|option| [option.label.clone(), option.value.clone()])
-                .collect();
-            item_matches(&pattern, &row.title, &row.subtitle, &options, &row.keywords)
+                .flat_map(|option| [option.label.as_str(), option.value.as_str()])
+                .collect()
         })
-        .map(|row| row.key.clone())
         .collect();
-    SectionSearch {
-        is_searching: true,
-        section_matches,
-        group_title_matches: false,
-        visible_keys,
-    }
+    let keywords_per_row: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|row| row.keywords.iter().map(String::as_str).collect())
+        .collect();
+    let searchable: Vec<SearchableRow<'_>> = rows
+        .iter()
+        .enumerate()
+        .map(|(idx, row)| SearchableRow {
+            key: row.key.as_str(),
+            title: row.title.as_str(),
+            subtitle: row.subtitle.as_str(),
+            options: &options_per_row[idx],
+            keywords: &keywords_per_row[idx],
+        })
+        .collect();
+    section_search_with(query, section_title, &searchable, &tr_text)
 }
 
 /// `getSettingsSectionSearch(query, title, []).sectionMatches`: whether a page or group title matches.
@@ -214,18 +65,7 @@ pub(crate) fn grouped_search(
     title: &str,
     sections: &[&SectionSearch],
 ) -> SectionSearch {
-    let group = section_search(query, title, &[]);
-    let mut visible_keys = group.visible_keys.clone();
-    for section in sections {
-        visible_keys.extend(section.visible_keys.iter().cloned());
-    }
-    SectionSearch {
-        group_title_matches: group.section_matches,
-        is_searching: group.is_searching || sections.iter().any(|section| section.is_searching),
-        section_matches: group.section_matches
-            || sections.iter().any(|section| section.section_matches),
-        visible_keys,
-    }
+    grouped_search_with(query, title, sections, &tr_text)
 }
 
 /// CDXC:Settings 2026-10-29 DECISION:
@@ -608,7 +448,7 @@ pub(crate) fn pages_with_row_named(
     let mut pages = Vec::new();
     for (page, section) in general.chain(others) {
         let named = section.settings.iter().any(|row| {
-            (words_of(&row.title) == query || words_of(ghostex_i18n::tr(&row.title)) == query)
+            row_matches_exact_name_with(&query, &row.title, &tr_text)
                 && shown(page, &section.id, &row.key)
         });
         if named && !pages.contains(&page) {
@@ -716,11 +556,12 @@ mod tests {
 
     #[test]
     fn a_word_matches_from_its_start_as_a_plural_name_or_one_typo_off() {
-        let finds = |query: &str, text: &str| SearchPattern::new(query).matches(text, false);
+        let finds =
+            |query: &str, text: &str| SearchPattern::new(query).matches_with(text, false, &tr_text);
         assert!(finds("notif", "Notifications"));
         assert!(finds("notifcations", "Notifications"));
         assert!(finds("spaces", "Go to Space 1"));
-        assert!(!SearchPattern::new("spaces").matches("empty sidebar space", true));
+        assert!(!SearchPattern::new("spaces").matches_with("empty sidebar space", true, &tr_text));
         assert!(!finds("spaces", "Workspaces"));
         assert!(!finds("spaces", "SpaceO"));
         assert!(!finds("theme", "Show them there"));
@@ -743,60 +584,21 @@ mod tests {
 
 /// Show the same words that made a hidden row match, including loose prose matches.
 pub(super) fn match_reason(query: &str, row: &SettingRowDef) -> String {
-    let pattern = SearchPattern::new(js_trim(query));
-    if pattern.matches(&row.title, false) {
+    if js_trim(query).is_empty() {
         return String::new();
     }
-    if pattern.matches(&row.subtitle, true) {
-        let translated = ghostex_i18n::tr(&row.subtitle);
-        let text = if pattern.matches_text(translated, true) {
-            translated
-        } else {
-            &row.subtitle
-        };
-        let tokens: Vec<_> = text
-            .split_inclusive(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.starts_with(char::is_alphanumeric))
-            .collect();
-        let words: Vec<_> = tokens
-            .iter()
-            .map(|w| w.trim_end_matches(|c: char| !c.is_alphanumeric()))
-            .collect();
-        let mut positions: Vec<_> = pattern
-            .words
-            .iter()
-            .filter_map(|q| {
-                words.iter().position(|w| {
-                    word_matches(q, &w.to_lowercase().chars().collect::<Vec<_>>(), false)
-                })
-            })
-            .collect();
-        positions.sort_unstable();
-        positions.dedup();
-        if positions.is_empty() {
-            return query.to_owned();
-        }
-        return positions
-            .into_iter()
-            .take(4)
-            .map(|i| {
-                // At punctuation, include the words before the match ("Ask me by
-                // default"). Otherwise include the next word ("agent logins").
-                let range = if i + 1 == words.len() || tokens[i].ends_with([',', '.', ';', ':']) {
-                    i.saturating_sub(3)..i + 1
-                } else {
-                    i..i + 2
-                };
-                format!("“{}”", words[range].join(" "))
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-    }
-    row.options
+    let options: Vec<&str> = row
+        .options
         .iter()
-        .flat_map(|o| [&o.label, &o.value])
-        .chain(row.keywords.iter())
-        .find(|s| pattern.matches(s, false))
-        .cloned()
-        .unwrap_or_default()
+        .flat_map(|o| [o.label.as_str(), o.value.as_str()])
+        .collect();
+    let keywords: Vec<&str> = row.keywords.iter().map(String::as_str).collect();
+    match_reason_with(
+        query,
+        &row.title,
+        &row.subtitle,
+        &options,
+        &keywords,
+        &tr_text,
+    )
 }

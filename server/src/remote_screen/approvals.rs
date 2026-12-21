@@ -146,11 +146,47 @@ fn prune_expired(entries: &mut Vec<PendingApprovalEntry>, now: u64) {
     entries.retain(|entry| entry.info.expires_at_ms > now);
 }
 
-pub(crate) fn list_pending() -> Vec<PendingApprovalInfo> {
-    let now = now_ms();
+/// Consistent snapshot of sharing switch, monotonic epoch (`switch_offs` generation), and
+/// non-expired pending approvals belonging to that exact generation, taken under `PENDING` lock
+/// before reading settings (matching the existing `PENDING -> settings_file` lock order).
+pub(super) struct StatusSnapshot {
+    pub(super) enabled: bool,
+    pub(super) sharing_epoch: u64,
+    pub(super) pending: Vec<PendingApprovalInfo>,
+}
+
+pub(super) fn status_snapshot(paths: &GxserverPaths) -> StatusSnapshot {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_ms();
     prune_expired(&mut guard, now);
-    guard.iter().map(|entry| entry.info.clone()).collect()
+    match sharing_guard(paths) {
+        Ok(Some((_settings, sharing_epoch))) => {
+            guard.retain(|entry| entry.info.generation == sharing_epoch);
+            let pending = guard.iter().map(|entry| entry.info.clone()).collect();
+            StatusSnapshot {
+                enabled: true,
+                sharing_epoch,
+                pending,
+            }
+        }
+        Ok(None) => {
+            guard.clear();
+            StatusSnapshot {
+                enabled: false,
+                sharing_epoch: generation(paths),
+                pending: Vec::new(),
+            }
+        }
+        Err(_) => {
+            // Non-destructive on transient settings errors: preserve live oneshot waiters in
+            // `PENDING` and withhold uncertain pending info from the status response.
+            StatusSnapshot {
+                enabled: super::gate::remote_screen_enabled(paths),
+                sharing_epoch: generation(paths),
+                pending: Vec::new(),
+            }
+        }
+    }
 }
 
 // CDXC:RemoteScreen 2026-12-21 WHY: an off/on cycle between two watcher ticks must
@@ -232,6 +268,7 @@ pub(super) fn resolve_approval(
     paths: &GxserverPaths,
     approval_id: &str,
     decision: ApprovalDecision,
+    expected_epoch: Option<u64>,
 ) -> Result<ApprovalResolution, String> {
     let mut guard = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let Some((_settings, generation)) = sharing_guard(paths)? else {
@@ -239,6 +276,9 @@ pub(super) fn resolve_approval(
         return Ok(ApprovalResolution::SharingOff);
     };
     guard.retain(|entry| entry.info.generation == generation);
+    if !super::state_machine::epoch_matches(generation, expected_epoch) {
+        return Ok(ApprovalResolution::NotFound);
+    }
     prune_expired(&mut guard, now_ms());
     let Some(idx) = guard.iter().position(|e| e.info.approval_id == approval_id) else {
         return Ok(ApprovalResolution::NotFound);
@@ -261,9 +301,10 @@ pub(super) fn resolve_approval(
 }
 
 pub(crate) fn snapshot_json(paths: &GxserverPaths) -> Value {
+    let snap = status_snapshot(paths);
     json!({
         "approved": list_approved(paths),
-        "pending": list_pending(),
+        "pending": snap.pending,
     })
 }
 

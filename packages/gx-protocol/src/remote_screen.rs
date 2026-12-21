@@ -114,6 +114,10 @@ pub struct RemoteScreenStatus {
     /// The computer's `remoteScreenEnabled` switch (off by default).
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub enabled: bool,
+    /// Monotonic sharing epoch from the host (`switch_offs` generation), fencing stale approval
+    /// answers and retry buffers across off/on cycles. `None` from an older gxserver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing_epoch: Option<u64>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub helper_installed: bool,
     /// Someone sees the screen right now.

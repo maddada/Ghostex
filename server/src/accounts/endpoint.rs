@@ -303,6 +303,7 @@ pub(super) fn dispatch_checked(
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.show_in_titlebar = shown;
             store::write(&db, &registry)?;
+            super::epoch::bump(id);
             meters_changed(state);
         }
         // The Enabled switch in Settings > Accounts (CDXC:AgentProviders 2026-10-14 on `SavedAccount::user_disabled`). Turning an account back on reads its usage and sign-in state again at once.
@@ -334,6 +335,7 @@ pub(super) fn dispatch_checked(
                 set_rigid(account, params);
             }
             store::write(&db, &registry)?;
+            super::epoch::bump(id);
             meters_changed(state);
             if !enabled {
                 changed_sessions.extend(super::queued_switch::drop_for_account(
@@ -448,6 +450,8 @@ pub(super) fn dispatch_checked(
             // Discovery skips paused slots by number. Move that exclusion with the
             // login before asking the helpers to read the newly numbered slots.
             store::write(&db, &registry)?;
+            super::epoch::bump(&first.id);
+            super::epoch::bump(&second.id);
             meters_changed(state);
             snapshot = state
                 .accounts
@@ -550,6 +554,7 @@ pub(super) fn dispatch_checked(
                 saved.signed_in_at = Some(registering_at.clone());
             }
             store::write(&db, &registry)?;
+            super::epoch::bump(&id);
             if reconnecting {
                 let account = registry.accounts.iter().find(|a| a.id == id).unwrap();
                 let command = launch::command(&state.paths.home_dir, account)?;
@@ -630,6 +635,9 @@ pub(super) fn dispatch_checked(
             }
             set_rigid(account, params);
             store::write(&db, &registry)?;
+            if eligible {
+                super::epoch::bump(id);
+            }
             // Sessions carry only the name and color; an indicator or switching edit leaves them alone.
             let sessions = if renamed {
                 repository.list_sessions(None)?
@@ -673,6 +681,7 @@ pub(super) fn dispatch_checked(
             );
             registry.last_used_accounts.retain(|_, v| v != id);
             store::write(&db, &registry)?;
+            super::epoch::bump(id);
             meters_changed(state);
         }
         "defaultAccount" => {

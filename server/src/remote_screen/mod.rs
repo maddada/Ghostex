@@ -11,6 +11,7 @@ mod helper;
 mod lock;
 mod permissions;
 mod proxy;
+mod state_machine;
 mod switch;
 mod watch;
 

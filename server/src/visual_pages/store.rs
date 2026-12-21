@@ -199,6 +199,8 @@ pub(super) fn write_page_marked(
     let id = new_page_id();
     // A page published from now on may be pictured for its card before anyone opens it; pages
     // published before had no such mark and never are (`thumbnail.rs`).
+    let html_path = dir.join(format!("{id}.html"));
+    fs::write(&html_path, html)?;
     let mut record = json!({
         "title": title,
         "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -206,6 +208,13 @@ pub(super) fn write_page_marked(
         "sessionRef": session_ref
             .map(|value| clip_chars(value, VISUAL_PAGE_SESSION_REF_MAX_CHARS)),
     });
+    if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+        let parsed_questions = super::questions::parse_questions(html);
+        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+        record["indexedHtmlLen"] = json!(len);
+        record["indexedHtmlMtimeSecs"] = json!(secs);
+        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    }
     if let Some(source) = source {
         record["sourcePath"] = json!(source.to_string_lossy());
         record["sourceModifiedMs"] = json!(source_modified_ms(source));
@@ -213,7 +222,6 @@ pub(super) fn write_page_marked(
     for (key, value) in marks {
         record[*key] = value.clone();
     }
-    fs::write(dir.join(format!("{id}.html")), html)?;
     let record_file = dir.join(format!("{id}.json"));
     fs::write(
         &record_file,
@@ -221,6 +229,14 @@ pub(super) fn write_page_marked(
     )?;
     store_record_cache(&record_file, Arc::new(record));
     Ok(id)
+}
+
+/// Exact file fingerprint (`len`, modification time seconds + subsec nanos) tying
+/// `indexedQuestionTags` in `<id>.json` to the exact `<id>.html` version on disk.
+fn html_fingerprint(path: &Path) -> Option<(u64, u64, u32)> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some((metadata.len(), modified.as_secs(), modified.subsec_nanos()))
 }
 
 /// When the file at `path` was last changed, in milliseconds since the epoch.
@@ -248,11 +264,64 @@ pub(super) fn replace_page_html(
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
         .map_err(StoreAnswersError::Io)?;
+    if let Some((len, secs, nanos)) = html_fingerprint(&path) {
+        let parsed_questions = super::questions::parse_questions(html);
+        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+        record["indexedHtmlLen"] = json!(len);
+        record["indexedHtmlMtimeSecs"] = json!(secs);
+        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    } else if let Some(obj) = record.as_object_mut() {
+        obj.remove("indexedQuestionTags");
+        obj.remove("indexedHtmlLen");
+        obj.remove("indexedHtmlMtimeSecs");
+        obj.remove("indexedHtmlMtimeNanos");
+    }
     record["sourceModifiedMs"] = json!(source_modified_ms);
     record["refreshedAt"] =
         json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     record["thumbnailOutdated"] = json!(true);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Question tags indexed onto `<id>.json` at publish/refresh time (`W748 P1`).
+/// Only trusted when `<id>.html` exists and matches the exact recorded `(len, mtime)` fingerprint
+/// and every array entry is a valid non-empty string; otherwise returns `None` so callers fall
+/// back to reading `<id>.html` (including returning `ReadFailed` when `<id>.html` is missing).
+pub(super) fn indexed_question_tags(
+    gxserver_state_dir: &Path,
+    id: &str,
+    record: &serde_json::Value,
+) -> Option<Vec<String>> {
+    if !is_page_id(id) {
+        return None;
+    }
+    let html_path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
+    let (len, secs, nanos) = html_fingerprint(&html_path)?;
+    if record
+        .get("indexedHtmlLen")
+        .and_then(serde_json::Value::as_u64)
+        != Some(len)
+        || record
+            .get("indexedHtmlMtimeSecs")
+            .and_then(serde_json::Value::as_u64)
+            != Some(secs)
+        || record
+            .get("indexedHtmlMtimeNanos")
+            .and_then(serde_json::Value::as_u64)
+            != Some(u64::from(nanos))
+    {
+        return None;
+    }
+    let array = record.get("indexedQuestionTags")?.as_array()?;
+    let mut tags = Vec::with_capacity(array.len());
+    for entry in array {
+        let tag = entry.as_str()?.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        tags.push(tag.to_string());
+    }
+    Some(tags)
 }
 
 pub(super) fn read_page(gxserver_state_dir: &Path, id: &str) -> Option<Vec<u8>> {
@@ -1160,5 +1229,33 @@ mod tests {
             store_draft(dir.path(), ID, &json!({"notes": "late"}), Some(9_000)),
             Err(StoreAnswersError::AlreadyAnswered(_))
         ));
+    }
+
+    #[test]
+    fn indexed_question_tags_require_matching_html_fingerprint_and_valid_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let html = r#"<gx-questions><gx-question tag="Q1" title="Pick"><gx-choice value="a">A</gx-choice></gx-question></gx-questions>"#;
+        let id = write_page(dir.path(), "Title", html, None, None).unwrap();
+        let record = read_record(dir.path(), &id).unwrap();
+        assert_eq!(
+            indexed_question_tags(dir.path(), &id, &record),
+            Some(vec!["Q1".to_string()])
+        );
+
+        // Malformed entry invalidates index and forces checked fallback.
+        let mut malformed = record.clone();
+        malformed["indexedQuestionTags"] = json!(["Q1", 42]);
+        assert_eq!(indexed_question_tags(dir.path(), &id, &malformed), None);
+        malformed["indexedQuestionTags"] = json!(["Q1", "  "]);
+        assert_eq!(indexed_question_tags(dir.path(), &id, &malformed), None);
+
+        // HTML modified out of band invalidates the stale index.
+        let html_path = visual_pages_dir(dir.path()).join(format!("{id}.html"));
+        fs::write(&html_path, format!("{html}<!-- changed -->")).unwrap();
+        assert_eq!(indexed_question_tags(dir.path(), &id, &record), None);
+
+        // Missing HTML returns None so checked readers surface ReadFailed.
+        fs::remove_file(&html_path).unwrap();
+        assert_eq!(indexed_question_tags(dir.path(), &id, &record), None);
     }
 }

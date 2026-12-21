@@ -364,8 +364,19 @@ impl GhostexGpuiApp {
         status: &RemoteScreenStatus,
         cx: &mut gpui::Context<Self>,
     ) {
-        let retry = RECHECK_ASKS.take();
         let old = status_of("");
+        // Drop any stale retry entries whenever the host's sharing epoch advances across off/on.
+        let epoch_changed = old
+            .as_ref()
+            .and_then(|o| o.sharing_epoch)
+            .zip(status.sharing_epoch)
+            .is_some_and(|(prev, next)| prev != next);
+        let retry = if epoch_changed {
+            let _ = RECHECK_ASKS.take();
+            HashSet::new()
+        } else {
+            RECHECK_ASKS.take()
+        };
         // The notice says whether the sound is asked for too, so it follows the Sound switch.
         let same_words = old
             .as_ref()
@@ -453,6 +464,12 @@ impl GhostexGpuiApp {
             RECHECK_ASKS.with(|ids| ids.borrow_mut().insert(approval_id));
             return false;
         };
+        if let (Some(current_epoch), Some(refreshed_epoch)) =
+            (current.sharing_epoch, refreshed.sharing_epoch)
+            && current_epoch != refreshed_epoch
+        {
+            return false;
+        }
         let Some(pending) =
             answerable_asks(&refreshed).find(|pending| pending.approval_id == approval_id)
         else {
@@ -476,7 +493,11 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let revision = LOCAL_STATUS_REVISION.get();
-        let params = json!({ "approvalId": approval_id, "decision": decision.wire() });
+        let sharing_epoch = status_of("").and_then(|status| status.sharing_epoch);
+        let mut params = json!({ "approvalId": approval_id, "decision": decision.wire() });
+        if let Some(epoch) = sharing_epoch {
+            params["sharingEpoch"] = json!(epoch);
+        }
         let answer = cx.background_executor().spawn(async move {
             let error = gpui_gxserver_rpc_result_with_code(
                 "/api/remoteScreenApprove",
