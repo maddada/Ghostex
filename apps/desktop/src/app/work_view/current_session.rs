@@ -76,6 +76,7 @@ impl GhostexGpuiApp {
             "remote": !key.machine.is_local(),
             "machineName": machine_name,
             "workMode": session.work.is_some() || group.work_mode_project_id().is_some(),
+            "hideLinks": self.session_links_hidden(&key),
             "links": links,
         })
     }

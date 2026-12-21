@@ -253,6 +253,17 @@ fn rows(
     ) {
         rows.push(("sessionsBoldCoordinatorTitle", row));
     }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showCoordinatorLinks",
+        "Show links on coordinator sessions",
+        "Show pull request badges, issues, the Links popover, chat pill and Link to menu on coordinators. Their worker threads keep their own links either way.",
+        false,
+        cx,
+    ) {
+        rows.push(("showCoordinatorLinks", row));
+    }
     if let Some(row) = page.select(
         g,
         s,

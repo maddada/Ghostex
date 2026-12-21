@@ -65,6 +65,9 @@ impl GhostexGpuiApp {
         let Some(key) = SessionKey::parse_sidebar_session_id(&session_id) else {
             return;
         };
+        if self.session_links_hidden(&key) {
+            return;
+        }
         let links = self.session_links_of(&key);
         let merged = self.merged_worktrees_of(&key);
         if links.is_none() && merged.is_empty() {

@@ -526,6 +526,13 @@ fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
                         ink,
                     ),
                 ));
+            } else if matches!(session.agent, Agent::Coordinator) {
+                items.push(block_part(
+                    state.look(Part::CoordinatorLinksLine),
+                    24.0,
+                    ink,
+                    links_line(&[("titlebar/git-pull-request.svg", "#486")], ink),
+                ));
             } else if session.links > 0 {
                 items.push(block_part(
                     state.look(Part::LinksOther),
@@ -1047,6 +1054,15 @@ fn session_row(
             row.computer
                 .map(|path| computer_icon(path, false, &group, ink, state)),
         )
+        .when(coordinator, |this| {
+            this.child(inline_part(
+                state.look(Part::CoordinatorLinks),
+                34.0,
+                2.0,
+                ink,
+                label("#486", 11.0, ink.muted),
+            ))
+        })
         .when(row.links > 0, |this| {
             this.child(inline_part(
                 state.look(Part::LinkBadges),

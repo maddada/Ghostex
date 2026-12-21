@@ -17,6 +17,9 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.session_links_hidden(&key) {
+            return;
+        }
         let reopen = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::SessionLinks)
             && self.native_sidebar.links_list_session.as_ref() == Some(&key);
         if reopen {
