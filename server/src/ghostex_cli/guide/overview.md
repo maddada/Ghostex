@@ -120,7 +120,8 @@ hotkeys Every shortcut and its default binding
   page** (an HTML page such as a mockup, once called a Ghostex page or gx
   page) right in the chat.
 - **Agents**: the configured agent buttons per project (built-in CLIs plus
-  custom commands), Global Actions, and the Agents Hub catalog.
+  custom commands), Global Actions, and the Agents Hub (the skills, instructions and
+  hooks every agent reads).
 - **Coordinator**: an agent session you talk to that hands the work to
   threads (agent sessions it starts, shown indented under it in the sidebar)
   and reports back when they finish or need you. Start one by turning on the

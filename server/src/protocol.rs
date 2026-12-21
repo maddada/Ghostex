@@ -1261,6 +1261,22 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         "/api/readConnectorsMap" => remote_allowed(path),
         /*
+        CDXC:AgentLauncher 2026-12-21 WHY:
+        The phone gets the same Agents Hub as the desktop (Q2129, design A), so every client may read it and change what it lists: the agents' instruction, skill and settings files, which agent sessions can already change with their own tools, and Ghostex's hooks, whose install route is remote-allowed too. A file must be one a Hub read listed (agents_hub/files.rs).
+        */
+        "/api/readAgentsHub"
+        | "/api/readAgentsHubFile"
+        | "/api/saveAgentsHubFile"
+        | "/api/readAgentsHubSkill"
+        | "/api/setAgentsHubSkillMode"
+        | "/api/removeAgentsHubSkill"
+        | "/api/compareAgentsHubSkill"
+        | "/api/useSharedAgentsHubSkill"
+        | "/api/searchAgentsHubSkills"
+        | "/api/previewAgentsHubSkill"
+        | "/api/addAgentsHubSkill"
+        | "/api/fixAgentsHubProblem" => remote_allowed(path),
+        /*
         CDXC:Connectors 2026-10-15 WHY:
         A workspace's Composio sign-in and the computer's Executor CLI sign-in are secrets on this computer, and their browser sign-ins come back to this computer's listeners, so only this computer's clients may read or change connectors.
         */

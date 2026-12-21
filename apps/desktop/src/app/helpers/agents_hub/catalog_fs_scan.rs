@@ -81,58 +81,6 @@ pub(crate) fn gpui_save_agents_hub_file(
     Ok(gpui_agents_hub_catalog_message())
 }
 
-pub(crate) fn gpui_agents_hub_open_path_in_finder(path: String) -> Result<(), String> {
-    /*
-    CDXC:AgentLauncher 2026-06-24-12:26:
-    Agents Hub opener commands accept only paths proven by the current catalog builder: catalog files, their containing directories, group roots, and profile roots. React-supplied arbitrary paths, URLs, shell commands, query strings, environment values, and file contents are never forwarded to the OS opener.
-    */
-    let normalized = path.trim();
-    if normalized.is_empty() {
-        return Err("Choose an Agents Hub path first.".to_string());
-    }
-    let resolved = canonicalize_simplified(Path::new(normalized))
-        .map_err(|_| "The selected Agents Hub path is unavailable.".to_string())?;
-    let metadata = fs::metadata(&resolved)
-        .map_err(|_| "The selected Agents Hub path is unavailable.".to_string())?;
-    if metadata.is_file() {
-        let file = gpui_agents_hub_validate_catalog_file_path(normalized)?;
-        let parent = file
-            .parent()
-            .ok_or_else(|| "The selected Agents Hub file has no containing folder.".to_string())?;
-        return gpui_open_path(parent);
-    }
-    let catalog = gpui_agents_hub_catalog_build();
-    if metadata.is_dir() && catalog.open_paths.contains(&resolved) {
-        gpui_open_path(&resolved)
-    } else {
-        Err("The selected Agents Hub path is not available from the current catalog.".to_string())
-    }
-}
-
-pub(crate) fn gpui_agents_hub_source_open_target(
-    file_path: String,
-) -> Result<PendingSourceFileOpen, String> {
-    /*
-    The app-modal renderer supplies only a catalog file candidate. Resolve it
-    again against the current Rust-owned catalog and root Source at the file's
-    containing directory; no external command or saved editor preference is
-    involved.
-    */
-    let resolved = gpui_agents_hub_validate_catalog_file_path(&file_path)?;
-    let Some(project_path) = resolved.parent().map(Path::to_path_buf) else {
-        return Err("The selected Agents Hub file has no containing folder.".to_string());
-    };
-    Ok(PendingSourceFileOpen {
-        column: None,
-        file_path: resolved,
-        line: None,
-        origin: PendingSourceFileOpenOrigin::AgentsHub,
-        project_path,
-        remote_target: None,
-        remote_working_directory: None,
-    })
-}
-
 pub(crate) fn gpui_agents_hub_validate_catalog_file_path(
     file_path: &str,
 ) -> Result<PathBuf, String> {

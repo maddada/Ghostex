@@ -22,6 +22,7 @@ pub mod agent_skills_session;
 pub mod agent_transcripts;
 pub(crate) mod agentbox;
 pub mod agents;
+pub(crate) mod agents_hub;
 pub(crate) mod answer_sender_log;
 pub(crate) mod app_update;
 pub mod audit;

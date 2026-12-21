@@ -192,7 +192,7 @@ impl NativeChatView {
     }
 
     /// The Skills submenu: the Ghostex skills the agent has installed, each putting its pill in the
-    /// chat box, then Configure / Install more (Settings > Integrations > Agent skills).
+    /// chat box, then Manage skills (the Agents Hub).
     fn skills_row(&self) -> Value {
         let mut skills: Vec<Value> = self.snapshot["ghostexSkills"]
             .as_array()
@@ -209,7 +209,7 @@ impl NativeChatView {
             skills.push(json!({"label":"No Ghostex skills installed","iconPath":"titlebar/puzzle.svg","disabled":true}));
         }
         skills.push(json!({"separator":true}));
-        skills.push(json!({"label":"Configure / Install more","iconPath":"titlebar/settings.svg","command":{"type":"openSkillsSettings"}}));
+        skills.push(json!({"label":"Manage skills","iconPath":"titlebar/settings.svg","command":{"type":"openSkillsSettings"}}));
         json!({"label":"Skills","iconPath":"titlebar/sparkles.svg","openOnHover":false,"children":skills})
     }
 
@@ -698,7 +698,7 @@ impl NativeChatView {
             })));
         } else if action.command["type"] == "openSkillsSettings" {
             cx.emit(super::state::NativeChatEvent::Host(json!({
-                "type":"open","modal":"settings","initialTab":"integrations","initialSection":"agentSkills",
+                "type":"open","modal":"agentsHub",
             })));
         } else if action.command["type"] == "insertSkill" {
             let selection = self

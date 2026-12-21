@@ -29,7 +29,6 @@ pub(crate) struct GpuiAgentsHubProfileItem {
 pub(crate) struct GpuiAgentsHubCatalogBuild {
     pub(crate) file_paths: HashSet<PathBuf>,
     pub(crate) message: serde_json::Value,
-    pub(crate) open_paths: HashSet<PathBuf>,
 }
 
 pub(crate) struct GpuiAgentsHubCatalogBuilder {
@@ -198,7 +197,6 @@ impl GpuiAgentsHubCatalogBuilder {
         GpuiAgentsHubCatalogBuild {
             file_paths: self.file_paths,
             message,
-            open_paths: self.open_paths,
         }
     }
 }
@@ -882,6 +880,5 @@ pub(crate) fn gpui_empty_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild
             },
             "type": "agentsHubCatalog",
         }),
-        open_paths: HashSet::new(),
     }
 }

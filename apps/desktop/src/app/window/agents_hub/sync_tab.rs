@@ -7,7 +7,6 @@ use super::super::native_modal_kit::{
     ModalRailItem, NoticeAction, NoticeCard, NoticeColors, bind_press, hsla,
     modal_bordered_segmented_control, rgba_of,
 };
-use super::files_tab::hub_layout;
 use super::palette::HubPalette;
 use super::sync_model::*;
 use super::widgets::*;
@@ -23,6 +22,29 @@ use gpui_component::{h_flex, v_flex};
 
 /// `.agents-hub-sync-layout`: `minmax(16rem, 18rem)` for the list.
 const SYNC_LIST_WIDTH: f32 = 288.0;
+
+/// The two-pane frame the Sharing between agents view draws in (the tabbed Hub's
+/// `.agents-hub-layout`).
+fn hub_layout(hp: &HubPalette) -> gpui::Div {
+    let frame = match hp.backdrop {
+        Some(backdrop) => backdrop.panel(12.0),
+        None => div()
+            .relative()
+            .bg(hsla(hp.panel))
+            .border_1()
+            .border_color(hsla(hp.line))
+            .rounded(px(12.0))
+            .overflow_hidden(),
+    };
+    frame
+        .flex()
+        .flex_row()
+        .flex_1()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .items_stretch()
+}
 
 /// One agent row, with its profiles (`claude-code:work`) nested under it.
 struct AgentGroup<'a> {

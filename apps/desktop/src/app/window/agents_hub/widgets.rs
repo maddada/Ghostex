@@ -15,7 +15,6 @@ use gpui_component::input::InputState;
 
 pub(crate) const ICON_CHEVRON_DOWN: &str = "modals/agents-hub/chevron-down.svg";
 pub(crate) const ICON_CHEVRON_RIGHT: &str = "modals/agents-hub/chevron-right.svg";
-pub(crate) const ICON_FILE: &str = "modals/agents-hub/file.svg";
 pub(crate) const ICON_COPY: &str = "modals/agents-hub/copy.svg";
 pub(crate) const ICON_CHECK: &str = "modals/agents-hub/check.svg";
 pub(crate) const ICON_CHECK_STRONG: &str = "modals/agents-hub/check-strong.svg";

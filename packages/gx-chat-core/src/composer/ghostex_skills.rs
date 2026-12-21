@@ -1,7 +1,7 @@
 //! The More actions menu's Skills submenu: the Ghostex skills this session's agent has installed.
 //!
-//! CDXC:AgentSkills 2026-10-10 DECISION:
-//! User: a "Skills" item, second from the bottom of the chat's and the terminal's ⋯ menus, opens a submenu listing Ghostex's own bundled skills and ends in "Configure / Install more"; the point is to tell users which skills Ghostex has. In the chat a row puts the skill into the chat box at the caret without sending; in the terminal it types the skill into the agent's input without pressing Enter. The phone's chat and terminal menus carry the same item. The list is the skills gxserver marks as Ghostex's in the session's skill read, never a copy kept in a client.
+//! CDXC:AgentSkills 2026-12-21 DECISION:
+//! User: a "Skills" item, second from the bottom of the chat's and the terminal's ⋯ menus, opens a submenu listing Ghostex's own bundled skills; the point is to tell users which skills Ghostex has. It ends in "Manage skills", which opens the Agents Hub: the user's pick of design A for the Hub (Q2129) says the chat's "Manage skills" opens it, replacing the 2026-10-10 "Configure / Install more" row that opened Settings > Integrations > Agent skills. In the chat a row puts the skill into the chat box at the caret without sending; in the terminal it types the skill into the agent's input without pressing Enter. The phone's chat and terminal menus carry the same item. The list is the skills gxserver marks as Ghostex's in the session's skill read, never a copy kept in a client.
 //! SEE-ALSO: server/src/session_chat_skills.rs, apps/desktop/src/app/native_chat/actions.rs, apps/desktop/src/app/render/terminal_agent_action_bar/skills_flyout.rs, apps/mobile/app/src/chat/native/composer/menus.ts, apps/mobile/app/src/terminal/.
 
 use serde::{Deserialize, Serialize};

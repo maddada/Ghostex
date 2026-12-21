@@ -995,6 +995,10 @@ async fn route_http_unboxed(
         Ok(response) => return response,
         Err(request) => request,
     };
+    let request = match route_agents_hub_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
     let request = match route_ghostex_tools_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
