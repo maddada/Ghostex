@@ -221,15 +221,25 @@ fn clear_if_working(
     let Some(id) = current_account(state, registry, session) else {
         return Ok(());
     };
-    let Some(marked_at) = registry
-        .accounts
-        .iter()
-        .find(|a| a.id == id)
-        .and_then(|a| a.disabled.as_ref())
-        .and_then(|d| chrono::DateTime::parse_from_rfc3339(&d.at).ok())
-        .map(|t| t.timestamp_millis())
-    else {
-        return Ok(());
+    let (started, marked_at_raw, marked_at) = {
+        let _gate = state.accounts.mutation_gate();
+        let fresh = store::read(db)?;
+        let Some(at_raw) = fresh
+            .accounts
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.disabled.as_ref())
+            .map(|d| d.at.clone())
+        else {
+            return Ok(());
+        };
+        let Some(at_ms) = chrono::DateTime::parse_from_rfc3339(&at_raw)
+            .ok()
+            .map(|t| t.timestamp_millis())
+        else {
+            return Ok(());
+        };
+        (super::epoch::current(&id), at_raw, at_ms)
     };
     let Some(scan) = session_refusals(session) else {
         return Ok(());
@@ -241,16 +251,23 @@ fn clear_if_working(
         return Ok(());
     }
     let _gate = state.accounts.mutation_gate();
+    if !super::epoch::is_current(&id, started) {
+        return Ok(());
+    }
     let mut fresh = store::read(db)?;
     let Some(account) = fresh.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(());
     };
+    if account.disabled.as_ref().map(|d| d.at.as_str()) != Some(marked_at_raw.as_str()) {
+        return Ok(());
+    }
     let Some(disabled) = account.disabled.take() else {
         return Ok(());
     };
     account.eligible = disabled.was_eligible.unwrap_or(true);
     let name = account.name.clone();
     store::write(db, &fresh)?;
+    super::epoch::bump(&id);
     log(
         state,
         LogLevel::Info,
@@ -311,6 +328,7 @@ fn mark(
     });
     let name = account.name.clone();
     store::write(db, registry)?;
+    super::epoch::bump(id);
     log(
         state,
         LogLevel::Warn,
@@ -381,15 +399,21 @@ pub(crate) fn recover(
     if provider != Provider::Claude || launch::session_uses_own_login(provider, old) {
         return Ok(false);
     }
+    let pre_current = current_account(state, registry, old);
+    let started_epoch = pre_current.as_deref().map(super::epoch::current);
     // The transcript decides as well as the screen: Claude's newer refusal wordings never matched a screen rule, and a refusal read as a generic error was retried every hour on the same unusable login.
     if !notice_shows_disabled(state, pid, sid) {
-        let current = current_account(state, registry, old);
-        if current_login_refused(state, registry, old, current.as_deref()).is_none() {
+        if current_login_refused(state, registry, old, pre_current.as_deref()).is_none() {
             clear_if_working(state, db, registry, old)?;
             return Ok(false);
         }
     }
     let _gate = state.accounts.mutation_gate();
+    if let (Some(id), Some(started)) = (pre_current.as_deref(), started_epoch) {
+        if !super::epoch::is_current(id, started) {
+            return Ok(false);
+        }
+    }
     let Some(session) = repo.get_session(pid, sid)? else {
         return Ok(true);
     };

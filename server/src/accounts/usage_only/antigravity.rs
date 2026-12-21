@@ -332,12 +332,14 @@ pub(crate) fn switch_account(
     // login before agy finished switching, so invalidate it on completion too.
     let landed = move || {
         let mut generation = login_generation();
+        let _lock = super::store::lock();
         *generation = generation.wrapping_add(1);
+        crate::accounts::epoch::bump(&landed_id);
         SWITCHED.store(now_secs(), Ordering::Relaxed);
         super::forget_reading(&landed_id);
         // Any completed sign-in (Switch Google account or the signed-out card) may have landed on
         // a different Google account; drop the old email so the next read names the new one.
-        let _ = super::store::update(&landed_paths, &landed_id, |saved| {
+        let _ = super::store::update_unlocked(&landed_paths, &landed_id, |saved| {
             if is_auto_name(&saved.name, &saved.email) {
                 saved.name = FALLBACK_NAME.to_string();
             }
@@ -366,8 +368,12 @@ pub(crate) fn switch_account(
         // again, so it stops saying it needs a sign-in. The computer shows it signed in; the phone
         // is told the account changes with Switch Google account there.
         let mut generation = login_generation();
-        *generation = generation.wrapping_add(1);
-        super::forget_reading(id);
+        {
+            let _lock = super::store::lock();
+            *generation = generation.wrapping_add(1);
+            crate::accounts::epoch::bump(id);
+            super::forget_reading(id);
+        }
         drop(generation);
         if on_phone {
             return Err(DomainStateError::bad_request(
