@@ -21,6 +21,10 @@ pub(crate) const SESSION_CHAT_SESSION_STARTING: &str = "sessionStarting";
 /// ends (or an earlier message is already queued ahead of it while working).
 pub(crate) const SESSION_CHAT_AGENT_BUSY: &str = "agentBusy";
 
+/// An incoming report found the user typing in the terminal. Unlike a busy Native reply,
+/// this has no Stop hook to wake the queue when the input becomes free.
+pub(crate) const SESSION_CHAT_TERMINAL_DRAFT: &str = "terminalDraft";
+
 /// The first line the restore script prints before it runs the agent's resume command
 /// (`wrap_restored_terminal_resume_command` in agents/helpers.rs).
 const RESTORE_BANNER: &str = "Restoring session...";

@@ -981,6 +981,9 @@ pub(super) async fn run_session_chat_send_worker(
                         // A refused Return leaves the message typed in the input box, and a job
                         // that asks for it is run again once the prompt closes.
                         let text = match &guard {
+                            InputGuard::HoldsOnly(text) if payload == SESSION_CHAT_SUBMIT => {
+                                Some(text.as_str())
+                            }
                             InputGuard::Holds(text) | InputGuard::ReturnFor(text) => {
                                 Some(text.as_str())
                             }

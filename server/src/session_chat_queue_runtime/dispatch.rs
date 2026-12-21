@@ -248,7 +248,15 @@ impl SessionChatQueueRuntime {
         let mut kick_next = false;
         if let Ok(delivery) = &delivered {
             (self.publisher_factory)(&ready.project_id, &ready.session_id)();
-            if delivery.held_for_prompt || delivery.held_for_busy {
+            if delivery.held_for_draft {
+                // A ready terminal would otherwise claim and requeue the same report on every
+                // publication. Keep the short retry spacing without spending the missing-box budget.
+                let now = Utc::now();
+                self.composer_holds
+                    .restart_clock(&key, &ready.prompt_id, now);
+                self.composer_holds
+                    .record(&key, &ready.prompt_id, true, now);
+            } else if delivery.held_for_prompt || delivery.held_for_busy {
                 // Waiting on the user's answer or an active Native reply is no missing input box
                 // (session_chat_queue.rs).
                 self.composer_holds
@@ -260,7 +268,9 @@ impl SessionChatQueueRuntime {
                 self.composer_holds.clear(&key);
             }
             if let Ok(mut gates) = self.gates.lock() {
-                gates.entry(key.clone()).or_default().agent_not_running = delivery
+                let gate = gates.entry(key.clone()).or_default();
+                gate.terminal_draft = delivery.held_for_draft.then(|| ready.prompt_id.clone());
+                gate.agent_not_running = delivery
                     .held_agent_not_running
                     .then(|| ready.prompt_id.clone());
             }

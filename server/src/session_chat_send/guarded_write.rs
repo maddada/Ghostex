@@ -8,10 +8,11 @@ use super::*;
 pub enum InputGuard {
     /// The agent's input box, ready, with no prompt waiting on an answer: before the message's text.
     InputBox,
+    /// A report may paste only into a positively empty terminal prompt.
+    Empty,
     /// The same, with the input box holding this message: before its Return.
     Holds(String),
-    /// The same, with the input box holding this message and nothing else: before clearing a held
-    /// message, so text typed after it is never erased (`box_holds_only`).
+    /// Require the message alone before clearing a held message or submitting a report.
     HoldsOnly(String),
     /// Checked like `InputBox`; carries the text the write submits, for the clear watcher when the
     /// write is refused (a Return whose text a slow agent may not have drawn yet).
@@ -39,6 +40,7 @@ const SCREEN_UNREADABLE_HELD: &str =
 /// the user (a blocking notice, the agent's own question, a card its hooks raised) is `Prompt`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GuardRefusal {
+    DraftInProgress,
     /// A prompt waits on the user.
     Prompt(String),
     /// The input box is missing, or no longer holds the message.
@@ -54,6 +56,9 @@ pub(crate) enum GuardRefusal {
 impl GuardRefusal {
     fn reason(&self) -> &str {
         match self {
+            Self::DraftInProgress => {
+                "The terminal has unsent text. The message will wait until the input is empty."
+            }
             Self::Prompt(reason) | Self::InputBox(reason) => reason,
             Self::Unreadable => "The agent's screen could not be read before typing.",
             Self::AgentNotInFront(crate::zmx::AgentFront::Starting) => {
@@ -254,6 +259,14 @@ pub(crate) fn guarded_write_refusal(
         } else {
             GuardRefusal::InputBox(reason)
         });
+    }
+    if matches!(guard, InputGuard::Empty) {
+        let input = reads_box.as_deref().and_then(|agent| {
+            crate::session_chat_composer::session_chat_composer_input(agent, screen)
+        });
+        if !input.is_some_and(|input| input.is_empty() && !input.text_unreadable()) {
+            return Err(GuardRefusal::DraftInProgress);
+        }
     }
     if let InputGuard::HoldsOnly(text) = guard {
         if !box_holds_only(reads_box.as_deref(), screen, text) {
@@ -483,7 +496,11 @@ pub(crate) async fn write_session_chat_payload_guarded(
         }
         Ok((Ok(crate::zmx::ZmxCheckedSend::Refused(reason)), refusal)) => {
             let (kind, screen) = refusal.unwrap_or((GuardRefusal::InputBox(reason), None));
-            Err(refused(project_id, session_id, &kind, screen.as_deref()))
+            let screen = match guard {
+                InputGuard::Empty | InputGuard::HoldsOnly(_) => None,
+                _ => screen.as_deref(),
+            };
+            Err(refused(project_id, session_id, &kind, screen))
         }
         Ok((Ok(crate::zmx::ZmxCheckedSend::Unreachable(error)), _)) => {
             eprintln!(
@@ -523,13 +540,16 @@ fn refused(
     refusal: &GuardRefusal,
     screen: Option<&str>,
 ) -> SessionChatSendError {
-    if !matches!(refusal, GuardRefusal::AgentNotInFront(_))
-        || not_in_front_log_due(project_id, session_id)
+    // A draft is normal input. Keep its screen out of the refusal log.
+    if !matches!(refusal, GuardRefusal::DraftInProgress)
+        && (!matches!(refusal, GuardRefusal::AgentNotInFront(_))
+            || not_in_front_log_due(project_id, session_id))
     {
         crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
             match refusal {
                 GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
-                GuardRefusal::InputBox(_)
+                GuardRefusal::DraftInProgress
+                | GuardRefusal::InputBox(_)
                 | GuardRefusal::Unreadable
                 | GuardRefusal::AgentNotInFront(_) => "sessionChatSendGuardRefused",
             },
@@ -542,6 +562,10 @@ fn refused(
         );
     }
     match refusal {
+        GuardRefusal::DraftInProgress => SessionChatSendError::new(
+            SessionChatSendFailure::DraftInProgress,
+            refusal.reason().to_string(),
+        ),
         GuardRefusal::Prompt(_) => SessionChatSendError::new(
             SessionChatSendFailure::PromptWaiting,
             SESSION_CHAT_PROMPT_APPEARED.to_string(),
