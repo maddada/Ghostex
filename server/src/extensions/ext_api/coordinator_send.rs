@@ -112,7 +112,7 @@ fn send_body(project: &str, session: &str, text: &str, request: &Value) -> Exten
     // Never forward a caller's draftVersion, attachments, target override or delivery options.
     Ok(json!({"params": {
         "projectId": project, "sessionId": session, "text": text,
-        "sendRequestId": format!("panel-{id}"),
+        "sendRequestId": format!("panel-{id}"), "preserveDraft": true,
     }}))
 }
 
@@ -206,6 +206,31 @@ mod tests {
                 .unwrap()
             );
         }
+        // A sleeping coordinator receives a startup queue row. Preserve even an identical
+        // draft from a phone that predates versioned sends.
+        let mut send = prepare(&state, &params).unwrap()["params"].clone();
+        let queue = |route: &str, value: &Value| {
+            crate::session_chat_queue::handle_session_chat_queue_endpoint(
+                &state.paths,
+                &state.metadata.server_id,
+                route,
+                value.as_object().unwrap(),
+            )
+            .unwrap();
+        };
+        queue(
+            "/api/setSessionChatDraft",
+            &json!({"projectId":project_id,"sessionId":send["sessionId"],"clientId":"phone","content":send["text"]}),
+        );
+        send["startupSend"] = json!(true);
+        queue("/api/queueSessionChatPrompt", &send);
+        let draft = crate::session_chat_queue::read_session_chat_draft_content(
+            &db,
+            project_id,
+            send["sessionId"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(draft.as_deref(), send["text"].as_str());
         install(vec![ExtensionPermission::SessionsOpen]);
         assert_eq!(prepare(&state, &params).unwrap_err().code, "forbidden");
     }
@@ -288,7 +313,7 @@ mod tests {
         let body = send_body("a", "main", "Review", &json!("same")).unwrap();
         assert_eq!(
             body,
-            json!({"params":{"projectId":"a","sessionId":"main","text":"Review","sendRequestId":"panel-same"}})
+            json!({"params":{"projectId":"a","sessionId":"main","text":"Review","sendRequestId":"panel-same","preserveDraft":true}})
         );
     }
 }

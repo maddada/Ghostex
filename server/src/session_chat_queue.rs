@@ -591,7 +591,14 @@ pub fn handle_session_chat_queue_endpoint(
                     version,
                 )?;
             }
-            let draft_before_queue = read_snapshot(&transaction, &project_id, &session_id)?.draft;
+            // A panel can queue its own review while the coordinator wakes. Even identical
+            // text in an older client's unversioned draft belongs to the user.
+            let draft_before_queue =
+                if params.get("preserveDraft").and_then(Value::as_bool) == Some(true) {
+                    None
+                } else {
+                    read_snapshot(&transaction, &project_id, &session_id)?.draft
+                };
             let startup_send = params.get("startupSend").and_then(Value::as_bool) == Some(true);
             // The prompt a box session's launch already handed to its agent is answered, not typed again.
             if startup_send
