@@ -352,7 +352,11 @@ impl AccountsTab {
                         false,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.start_usage_sign_in(&retry_provider, again.clone(), cx)
+                            if matches!(page.pane, Some(Pane::AddUsage("antigravity"))) {
+                                page.start_cli_login_step("antigravity", cx);
+                            } else {
+                                page.start_usage_sign_in(&retry_provider, again.clone(), cx);
+                            }
                         },
                         cx,
                     ))

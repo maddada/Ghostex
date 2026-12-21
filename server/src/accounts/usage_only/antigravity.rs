@@ -10,7 +10,7 @@
 //! agy has no switch to start without MCP servers: `--settings` refuses every MCP key (`mcpServers`, `allowedMcpServers`, `mcpEnabled`), the docs name only a per-server `disabled`, and agy starts the servers in `~/.gemini/config/mcp_config.json` even before sign-in. A folder flag does not help either: the MCP config, plugins (`~/.gemini/config/plugins/`) and user skills (`~/.agents/skills`) are read from the home folder whatever agy's settings folder is, and the plain `agy` 1.5.20 dropped `--cli_dir_name` (it exits at once with "flags provided but not defined", seen on the Mac PM's run on 2026-11-29; `agy acp` still takes it, which the Native chat and the sign-in use), so the read passes no folder flag. So the hidden agy runs with a home folder of Ghostex's own whose `.gemini/config/mcp_config.json` lists no servers and which holds none of the user's plugins, hooks, skills or rules (agy's own settings, logs and built-in skills land in that home's `.gemini/antigravity-cli`; the read keeps its newest five logs), in a work folder that is its own repository root and the only trusted one. Nothing links to or writes into the user's real `~/.gemini`. agy's sign-in is found because it lives in the system keyring (agy uses go-keyring: the Secret Service over D-Bus on Linux, `/usr/bin/security` on macOS, Credential Manager on Windows), not in its folders, and agy knows which keyring entries are its account's from the one scope file each read copies in (`copy_saved_scope`); a Linux file login cannot supply isolated usage (see `isolated_login_failure`). The user's agy settings are never edited.
 //!
 //! CDXC:AgentProviders 2026-12-03 DECISION:
-//! User: "Please make AGY check the usage. Just use the "agy usage" command, and you can have JSON with --json also." agy 1.5.22 added `agy usage`, which prints the account's quota and exits without starting a session (no terminal or status line, but agy 1.6.1 still launches configured MCP servers). So every read on an agy that has it runs `agy usage --json` (`usage_command`) with the same own home and environment as the hidden read, at the same times, and maps its `command.data.groups[].buckets[]` onto the same windows. The hidden interactive read above stays for what `agy usage` does not give: an agy older than 1.5.22, an `agy usage` that fails or prints no quota (a signed-out agy is then told apart by the hidden read's screen), and the signed-in email, which only agy's status line names (the read through it runs while the entry knows no email: when it is added, and after Switch Google account or Sign in). `agy usage` names no plan either, so the entry keeps the plan the status line last named in its own saved data (`PLAN_KEY`). agy reports only the account it is signed in with, and Ghostex keeps one Antigravity entry per computer (`IDENTITY`), so there is nothing to read for other accounts.
+//! User: "Please make AGY check the usage. Just use the "agy usage" command, and you can have JSON with --json also." agy 1.5.22 added `agy usage`, which prints the account's quota and exits without starting a session (no terminal or status line, but agy 1.6.1 still launches configured MCP servers). Routine refreshes on an agy that has it run `agy usage --json` (`usage_command`) with the same own home and environment as the hidden read, at the same times, and map its `command.data.groups[].buckets[]` onto the same windows. The hidden interactive read above stays for what `agy usage` does not give: an agy older than 1.5.22, an `agy usage` that fails or prints no quota (a signed-out agy asks for sign-in both there and on the hidden screen), and the signed-in email, which only agy's status line names (the read through it runs while the entry knows no email: when it is added, and after Switch Google account or Sign in). If that identity read fails, try the isolated usage command before reporting failure. `agy usage` names no plan either, so the entry keeps the plan the status line last named in its own saved data (`PLAN_KEY`). agy reports only the account it is signed in with, and Ghostex keeps one Antigravity entry per computer (`IDENTITY`), so there is nothing to read for other accounts.
 //! SEE-ALSO: server/src/accounts/usage_only/retire.rs (the 2026-11-27 rule this replaced), server/src/cli.rs (`antigravity-usage-status-line`), server/src/server/accounts_http.rs (who may switch or refresh).
 
 use std::ffi::OsString;
@@ -41,6 +41,10 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 const AFTER_SWITCH: Duration = Duration::from_secs(10 * 60);
 /// How long agy may take to start and hand its status line a quota.
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
+// CDXC:AgentProviders 2026-12-21 WHY: agy 1.6.1 drew the login picker 12 ms after
+// asking Secret Service, before its reply. Let the prompt clear and the status
+// line supply identity and quota (the reported refresh started after 2.6 s).
+const LOGIN_SETTLE: Duration = Duration::from_secs(5);
 /// The first agy that takes `--settings` (1.5.8, its changelog), which this read needs.
 const OLDEST_AGY: [u64; 3] = [1, 5, 8];
 /// The first agy with `agy usage` (1.5.22, its changelog).
@@ -65,7 +69,7 @@ const NOT_INSTALLED: &str =
     "The Antigravity CLI isn't installed on this computer. Install it, then try again.";
 const SIGNED_OUT: &str =
     "The Antigravity CLI on this computer is signed out. Sign in to Antigravity, then try again.";
-const NO_USAGE: &str = "The Antigravity CLI didn't report its usage. Ghostex tries again later.";
+const NO_USAGE: &str = "Ghostex couldn't read Antigravity usage. Try again in a moment.";
 const STOPPED: &str = "The Antigravity CLI stopped as soon as it started. Ghostex tries again later; Details shows what it said.";
 const NO_FOLDER: &str = "Ghostex couldn't prepare the folder it reads Antigravity usage in.";
 const NOT_HERE: &str = "Antigravity usage works only on Linux, macOS and Windows computers.";
@@ -152,7 +156,7 @@ pub(super) fn sign_in(
         return Err(Failure::Unavailable(NOT_HERE.into()));
     }
     progress.saving();
-    // Adding the entry names who is signed in, which only the status line tells.
+    // Ask for the signed-in email first. A quota-only answer uses FALLBACK_NAME.
     let (email, reading) = match read_status(paths, true, true) {
         Ok(status) => (status_email(&status), super::fresh_reading(map(&status))),
         Err(Failure::FileLogin) => (String::new(), file_login_reading()),
@@ -459,8 +463,8 @@ fn usage_agy_version(program: &str, folder: &Folder, home: &Path) -> Option<Stri
     crate::agent_hooks::probing::run_command_stdout_with_timeout(command, Duration::from_secs(5))
 }
 
-/// The account's quota, from `agy usage --json` when this agy has it and `need_identity` is false,
-/// else (or when that fails) from what agy handed its status line; or why there is none.
+/// Prefer the status line for identity, the usage command for routine refreshes.
+/// Either can supply this computer's quota. Never combine two probes' identities.
 fn read_status(paths: &GxserverPaths, need_identity: bool, adding: bool) -> Result<Value, Failure> {
     if !supported_here() {
         return Err(Failure::Unavailable(NOT_HERE.into()));
@@ -480,22 +484,26 @@ fn read_status(paths: &GxserverPaths, need_identity: bool, adding: bool) -> Resu
     let has_usage_command =
         crate::acp::startup_error::antigravity_older_than(version.as_deref(), USAGE_COMMAND_AGY)
             .is_none();
-    if has_usage_command && !need_identity {
-        match usage_command(&program, &folder, &home) {
-            Ok(status) => return Ok(status),
-            Err(why) => eprintln!(
-                "[antigravity-usage] agy usage --json gave no quota ({why}); reading agy's status line instead"
-            ),
-        }
+    let status_line = || status_line_read(&program, &folder, &home);
+    if !has_usage_command {
+        return status_line();
     }
-    let result = status_line_read(&program, &folder, &home);
-    #[cfg(target_os = "linux")]
-    if matches!(result, Err(Failure::FileLogin)) && has_usage_command {
-        return retry_file_login(&program, &home, adding);
-    }
+    let usage = || usage_command(&program, &folder, &home);
     #[cfg(not(target_os = "linux"))]
     let _ = adding;
-    result
+    let both_failed = |screen, command| match screen {
+        #[cfg(target_os = "linux")]
+        Failure::FileLogin => retry_file_login(&program, &home, adding),
+        // A login picker can appear before the keyring answers. Require an
+        // explicit sign-in request from the usage command too.
+        Failure::NeedsSignIn(_) => Err(command),
+        other => Err(other),
+    };
+    if need_identity {
+        status_line().or_else(|screen| usage().or_else(|command| both_failed(screen, command)))
+    } else {
+        usage().or_else(|command| status_line().or_else(|screen| both_failed(screen, command)))
+    }
 }
 
 fn usage_process(program: &str, folder: &Folder, home: &Path) -> std::process::Command {
@@ -510,21 +518,22 @@ fn usage_process(program: &str, folder: &Folder, home: &Path) -> std::process::C
 
 /// `agy usage --json` in the read's own home and environment (`Folder::environment`), at most
 /// `USAGE_COMMAND_TIMEOUT`: the quota as `usage_command_status` shapes it, or why there is none.
-fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, String> {
-    use crate::managed_tools::run::{output_within, Unfinished};
+fn usage_command(program: &str, folder: &Folder, home: &Path) -> Result<Value, Failure> {
+    let unavailable = || Failure::Unavailable(NO_USAGE.into());
     let command = usage_process(program, folder, home);
-    let finished =
-        output_within(command, USAGE_COMMAND_TIMEOUT).map_err(|unfinished| match unfinished {
-            Unfinished::Start => "it did not start".to_string(),
-            Unfinished::TimedOut(after) => format!("no answer within {} s", after.as_secs()),
-        })?;
+    let finished = crate::managed_tools::run::output_within(command, USAGE_COMMAND_TIMEOUT)
+        .map_err(|_| unavailable())?;
     if !finished.status.success() {
-        let said = first_error_line(&finished.stderr)
-            .or_else(|| first_error_line(&finished.stdout))
-            .unwrap_or_default();
-        return Err(format!("it exited with {}: {said}", finished.status));
+        // Never log CLI output. Only agy's final usage refusal counts, not
+        // startup diagnostics about the token source while the keyring loads.
+        let refusal = "Error: Please sign in to view account usage.";
+        let lines = finished.stderr.lines().chain(finished.stdout.lines());
+        if lines.map(str::trim).any(|line| line.starts_with(refusal)) {
+            return Err(Failure::NeedsSignIn(SIGNED_OUT.into()));
+        }
+        return Err(unavailable());
     }
-    usage_command_status(&finished.stdout).ok_or_else(|| "its answer held no quota".to_string())
+    usage_command_status(&finished.stdout).ok_or_else(unavailable)
 }
 
 /// `agy usage --json`'s answer in the status line's shape: each bucket of `command.data.groups`
@@ -633,34 +642,6 @@ pub(super) fn file_login_reading() -> super::Cached {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn file_login_explains_missing_usage_without_reconnect() {
-    let home = tempfile::tempdir().unwrap();
-    let cli = home.path().join(".gemini/antigravity-cli");
-    std::fs::create_dir_all(&cli).unwrap();
-    let login = cli.join("antigravity-oauth-token");
-    assert!(matches!(
-        isolated_login_failure(home.path()),
-        Failure::NeedsSignIn(_)
-    ));
-    std::os::unix::fs::symlink("/dev/null", &login).unwrap();
-    assert!(matches!(
-        isolated_login_failure(home.path()),
-        Failure::NeedsSignIn(_)
-    ));
-    std::fs::remove_file(&login).unwrap();
-    std::fs::File::create(&login).unwrap();
-    assert!(matches!(
-        isolated_login_failure(home.path()),
-        Failure::FileLogin
-    ));
-    let cached = file_login_reading();
-    assert_eq!(cached.status, "ready");
-    assert!(cached.usage.is_empty() && cached.updated_at.is_none());
-    assert!(cached.error.unwrap().contains("Secret Service"));
-}
-
 /// The hidden interactive agy's read: what it handed its status line once it knew its quota.
 fn status_line_read(program: &str, folder: &Folder, home: &Path) -> Result<Value, Failure> {
     let _ = std::fs::remove_file(&folder.status);
@@ -675,6 +656,7 @@ fn status_line_read(program: &str, folder: &Folder, home: &Path) -> Result<Value
     let agy =
         Hidden::spawn_command(command).ok_or_else(|| Failure::Unavailable(NOT_INSTALLED.into()))?;
     let started = Instant::now();
+    let mut login_since = None;
     let result = loop {
         if let Some(status) = read_json(&folder.status).filter(has_quota) {
             // agy may print a fresher quota a moment later; keep the last one.
@@ -694,7 +676,11 @@ fn status_line_read(program: &str, folder: &Folder, home: &Path) -> Result<Value
         let text = agy.text();
         let screen = text.to_lowercase();
         if screen.contains("not signed in") || screen.contains("select login method") {
-            break Err(isolated_login_failure(home));
+            if gone || login_since.get_or_insert_with(Instant::now).elapsed() >= LOGIN_SETTLE {
+                break Err(isolated_login_failure(home));
+            }
+        } else {
+            login_since = None;
         }
         if gone {
             break Err(match first_error_line(&text) {
@@ -842,9 +828,7 @@ fn first_error_line(screen: &str) -> Option<String> {
 }
 
 fn has_quota(status: &Value) -> bool {
-    status["quota"]
-        .as_object()
-        .is_some_and(|quota| !quota.is_empty())
+    !map(status).usage.is_empty()
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -1515,89 +1499,4 @@ fn family_name(family: &str) -> String {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[test]
-fn file_login_reads_only_the_current_disposable_copy() {
-    use std::os::unix::fs::PermissionsExt;
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path();
-    let paths = crate::paths::get_gxserver_paths(Some(home.to_owned()));
-    let cli = home.join(".gemini/antigravity-cli");
-    std::fs::create_dir_all(&cli).unwrap();
-    let login = cli.join("antigravity-oauth-token");
-    let program = home.join("agy");
-    std::fs::write(&program, r#"#!/bin/sh
-set -eu
-if [ "$1" = "--settings" ]; then echo 'Not signed in'; exit 1; fi
-test "$*" = "usage --json"
-test "$(cat "$HOME/.gemini/config/mcp_config.json")" = '{"mcpServers":{}}'
-test ! -e "$HOME/.gemini/antigravity-cli/settings.json"
-file="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
-test ! -L "$file"
-test "$(stat -c %a "$file")" = 600
-account=$(cat "$file")
-if [ "$account" = unavailable ]; then exit 1; fi
-echo rewritten > "$file"
-echo "$HOME" > "$0.last"
-printf '{"command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0.75}]}],"email":"%s"}}}\n' "$account"
-"#).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::write(cli.join("settings.json"), "private").unwrap();
-    let folder = Folder::prepare(&paths, home).unwrap();
-    let cached = folder
-        .home
-        .join(".gemini/antigravity-cli/antigravity-oauth-token");
-    std::os::unix::fs::symlink(&login, &cached).unwrap();
-    let folder = Folder::prepare(&paths, home).unwrap();
-    assert!(cached.symlink_metadata().is_err());
-    let program = program.to_str().unwrap();
-    let read = || match status_line_read(program, &folder, home) {
-        Err(Failure::FileLogin) => retry_file_login(program, home, false),
-        result => result,
-    };
-    for account in ["first@example.invalid", "second@example.invalid"] {
-        write_private(&login, account.as_bytes()).unwrap();
-        let status = read().unwrap();
-        assert_eq!(status_email(&status), account);
-        assert_eq!(status["quota"]["gemini-5h"]["remaining_fraction"], 0.75);
-        assert_eq!(std::fs::read_to_string(&login).unwrap(), account);
-        let last = std::fs::read_to_string(home.join("agy.last")).unwrap();
-        assert!(!Path::new(last.trim()).exists());
-    }
-    let old = UsageAccount {
-        id: "removed".into(),
-        provider: UsageProvider::Antigravity,
-        identity: IDENTITY.into(),
-        name: "old@example.invalid".into(),
-        email: "old@example.invalid".into(),
-        user_disabled: false,
-        show_in_titlebar: false,
-        credential: Credential::default(),
-    };
-    let stale = login_generation().wrapping_sub(1);
-    finish_refresh(&paths, &old, stale, Ok(json!({"ghostexFileLogin":true})));
-    assert!(super::reading(&old.id).is_none());
-    super::keep_reading(
-        &old.id,
-        super::fresh_reading(map(
-            &json!({"quota":{"gemini-5h":{"remaining_fraction":0.75}}}),
-        )),
-    );
-    assert!(!super::reading(&old.id).unwrap().usage.is_empty());
-    super::publish(&paths, &old, Err(Failure::Unavailable(NO_USAGE.into())));
-    assert!(super::reading(&old.id).unwrap().usage.is_empty());
-    super::forget_reading(&old.id);
-    assert!(matches!(
-        apply_status(&paths, &old, json!({"ghostexFileLogin":true})),
-        Err(Failure::Unavailable(_))
-    ));
-    write_private(&login, b"unavailable").unwrap();
-    assert!(matches!(read(), Err(Failure::Unavailable(_))));
-    assert!(matches!(
-        retry_file_login(program, home, true),
-        Err(Failure::FileLogin)
-    ));
-    std::fs::hard_link(&login, home.join("other")).unwrap();
-    assert!(matches!(read(), Err(Failure::FileLogin)));
-    std::fs::remove_file(login).unwrap();
-    assert!(matches!(read(), Err(Failure::NeedsSignIn(_))));
-}
+mod tests;
