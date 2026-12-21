@@ -65,6 +65,9 @@ pub(crate) async fn code_of(
     host: &LinkEnd,
     background: &BackgroundExecutor,
 ) -> Result<Value, String> {
+    if host.target.is_none() {
+        owner_security::ask_again_after_lapse(&Transport::Local);
+    }
     let mut answer = gx_rpc_with_timeout(
         host.target.clone(),
         "/api/remotePairingCode",
