@@ -640,10 +640,17 @@ impl ThemeTab {
         if t.visible(panels::SCROLLBARS_KEY) {
             rows.push(self.scrollbars_row(t, cx));
         }
+        // Only the search shows this row here: say where the page is without one.
+        let note = (t.searching
+            && !self
+                .store
+                .read(cx)
+                .power_user_flags_shown(SettingsTabId::WindowLayout))
+        .then(|| "To see this page without searching, pick Advanced in Settings > Experience, which turns on Power User Flags.".into());
         settings_section(
             &p,
             t.section_title("windowFrame", "Window frame"),
-            None,
+            note,
             None,
             rows,
         )

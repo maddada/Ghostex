@@ -490,6 +490,23 @@ mod tests {
         }
     }
 
+    /// CDXC:Settings 2026-12-22 in the catalog's power_user_flags.rs.
+    #[test]
+    fn close_buttons_is_found_by_what_people_call_it() {
+        for query in [
+            "close buttons",
+            "buttons",
+            "move buttons",
+            "buttons right side",
+            "close buttons on the right",
+        ] {
+            assert!(
+                finds_row(query, "windowLayout", "closeButtonsOnRight"),
+                "{query}"
+            );
+        }
+    }
+
     #[test]
     fn the_moved_chat_rows_are_found_on_the_interface_pages() {
         assert!(finds_row(

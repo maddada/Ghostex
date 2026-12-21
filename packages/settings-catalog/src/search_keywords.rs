@@ -30,6 +30,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        // A query matches when one of these holds all its words ("move buttons", "buttons right").
+        "closeButtonsOnRight" => &[
+            "move the close buttons to the right side on mac",
+            "x button position",
+            "dialog buttons on the left side",
+        ],
         // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
         "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
         "sidebarHeaderNewSessionAlwaysShown" => &[

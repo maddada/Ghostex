@@ -135,6 +135,10 @@ pub(crate) mod consts {
     pub(crate) const TITLEBAR_UPDATE_ICON_SIZE: f32 = 14.0;
 }
 
+/// The app's own spinner clock and rate.
+#[path = "../../app/helpers/indicator_animation.rs"]
+mod indicator_animation;
+
 pub(crate) mod helpers {
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
@@ -178,8 +182,7 @@ pub(crate) mod helpers {
 
     use super::consts::*;
 
-    /// The app's spinner rate (app/helpers/indicator_animation.rs).
-    pub(crate) const INDICATOR_MAX_FPS: f32 = 30.0;
+    pub(crate) use super::indicator_animation::{INDICATOR_MAX_FPS, ThrottledAnimationExt};
 
     /// The demo paints no theme artwork, so Settings never draws its frosted glass over one
     /// (app/helpers/window_art.rs `art_window_glass_ready` and `art_window_glass_backdrop`), unless
