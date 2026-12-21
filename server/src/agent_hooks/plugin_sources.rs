@@ -9,6 +9,8 @@ use super::config::{
 };
 use super::probing::path_string;
 
+/// CDXC:AgentHooks 2026-12-20 WHY:
+/// The payload is read a line at a time with a timeout, not to the end of stdin, so an agent that never closes stdin can't hold the hook. The Rovo CLI (202612.18.1) writes its payload indented over several lines with `{` alone on the first, and reading only that line gave the helper `{` for every Rovo Dev event: it never learnt the session id `rovo run --restore` needs or which event fired. So a first line that opens an object and doesn't close it is followed by the rest of its lines. macOS `/bin/bash` 3.2 keeps a variable's old value when `read` times out, so the line is cleared before each read and the loop goes on only after a whole line; `read … || [ -n "$INPUT_LINE" ]` repeated the last line on every timeout.
 pub(crate) fn build_notify_hook_script(executable: &str, hook_state_directory: &Path) -> String {
     format!(
         r#"#!/bin/bash
@@ -18,6 +20,16 @@ if [ -n "${{1:-}}" ]; then
 else
   INPUT_ARG=""
   IFS= read -r -t 1 INPUT_ARG || true
+  if [[ "$INPUT_ARG" == "{{"* && "$INPUT_ARG" != *"}}" ]]; then
+    INPUT_LINE=""
+    while IFS= read -r -t 1 INPUT_LINE; do
+      INPUT_ARG="$INPUT_ARG"$'\n'"$INPUT_LINE"
+      INPUT_LINE=""
+    done
+    if [ -n "$INPUT_LINE" ]; then
+      INPUT_ARG="$INPUT_ARG"$'\n'"$INPUT_LINE"
+    fi
+  fi
 fi
 
 # Codex's Interrupt hook output schema permits only `systemMessage`; the
