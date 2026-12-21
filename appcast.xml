@@ -8,6 +8,67 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>13.10.0</title>
+            <pubDate>Mon, 21 Dec 2026 01:41:59 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.10.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>131000</sparkle:version>
+            <sparkle:shortVersionString>13.10.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.10.0
+
+## 13.10.0 - 2026-12-21
+
+**Ghostex 13.10.0 is out.** Attach a secret without typing it into a message, start chats on linked computers, and see your latest Claude limits across devices.
+
+### 💬 Chat
+
+- **Attach a secret from the chat box.** On your computer or phone, a private file appears beside your message. Its contents stay out of the draft and chat export.
+- **New chats show the model that actually started.** If Ghostex is still checking, the picker waits to show a model name.
+- **Answered requests take up less space.** Approvals turn into short rows like other reports, and extra gaps around thoughts are gone.
+- **Expanding the chat box keeps older messages above it.** You won’t see or accidentally click a message through the box.
+- **Skip permissions now covers Codex tool requests.** You won’t have to approve those calls again when this mode is on.
+- **Find Codex startup warnings in Settings > Connectors.** If an MCP server fails to start, you can check it there without a warning interrupting your chat.
+- **Screenshot approvals can cover one project folder.** Allow new PNG files there when an agent checks a Live page. Replacing an existing file still needs separate permission.
+
+### 📥 Inbox
+
+- **Long text and code wrap in cards by default.** Your chat wrap setting stays the same.
+- **Replies and Live page answers show up right away.** The bell and unread counts update with them. If sending fails, you can recover your draft.
+
+### 🖥️ Linked computers
+
+- **Choose a linked computer in New Session.** Linked computers also appear in the sidebar, and sending a message to a busy computer gives it more time to answer.
+- **Set Agent access for each computer.** Open its menu in Devices. If you choose Off, Ghostex remembers it.
+- **Claude Swap shows the latest limits from your connected computers.** Check them on your computer or phone without moving your sign-in.
+- **Remote screen accepts your answer on the sharing computer.** Requests from an earlier round of sharing expire, thanks to @suatkocar.
+- **One window guides you through Mac screen permissions.** Approved viewers can reconnect when the permissions are ready.
+
+### 🎨 Settings and appearance
+
+- **The Experience preview stays beside the controls** and shrinks to fit smaller windows.
+- **Settings search puts available options first.** Matches from extensions you don’t have are grouped below them.
+- **New Session tips use the same background as the chat box.**
+
+### 📱 On the phone
+
+- **Recent Projects opens with up to 30 entries.** Open the full list to load older projects without slowing down the initial connection.
+- **iPhone keeps the connection open longer** while chat finishes reconnecting. We also fixed a crash when the chat layout kept resizing.
+- **Open screen points you to the right settings** on your phone or computer and gives you a shortcut back to Connection, thanks to @suatkocar.
+
+### 🛠️ Desktop fixes
+
+- **Mac page previews pause while you’re idle** so the display can sleep.
+- **Windows fixes a crash while typing** when Ghostex puts a hidden page to sleep.
+- **Antigravity usage works on Linux computers without a desktop.** Switching accounts also clears readings that can’t be matched to the current account.
+- **Codex Swap checks that Linux terminals are restored**, thanks to @Yuanpeng-Li.
+- **Rovo Dev finds shared skills again.** Agents Hub also lists skills from the older Rovo Dev CLI, thanks to @sraizada42.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.10.0/ghostex-13.10.0-arm64.dmg" length="87235026" type="application/octet-stream" sparkle:edSignature="cx6zb22+gRCnBtqwaGH01qqMPkzqUGZjQCmpLZvZqAn5lU8d0miq4JsPpsrSJVh47krldY+WGfxahJrga/qUAw=="/>
+        </item>
+        <item>
             <title>13.9.0</title>
             <pubDate>Sun, 20 Dec 2026 17:22:23 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.9.0</sparkle:fullReleaseNotesLink>
@@ -462,79 +523,6 @@ If anything goes wrong after updating, you can go back to the version you have n
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.5.0/ghostex-13.5.0-arm64.dmg" length="81946680" type="application/octet-stream" sparkle:edSignature="Ha0rTigMvwjkCZ7skR3Y7RMbkaQ9Uw1Ayw3WHZnqWyrA6GNcZ0ckKML07c6Yr7yKNCuDQPM/5E5cVaDBTn+ZCQ=="/>
         </item>
         <item>
-            <title>13.4.0</title>
-            <pubDate>Sun, 13 Dec 2026 23:24:18 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.4.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>130400</sparkle:version>
-            <sparkle:shortVersionString>13.4.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.4.0
-
-## 13.4.0 - 2026-12-14
-
-**Ghostex 13.4.0 is out.** Set up an account hub in a few steps, see every connection in the new Remote view, read a reply preview in notifications and send Live page answers with one press.
-
-### 🔑 Accounts, usage and connectors
-
-- **Set up a hub with a wizard.** Settings > Accounts > Hubs explains what a hub is with a picture. Choose Set up, then create a new hub on this or a connected computer, or add one you already run. From a terminal, run `ghostex accounts hub setup` and `ghostex accounts hub sign-in claude|codex`.
-- **Add account is a short wizard.** In Settings > Accounts, pick an agent from six tiles, then sign in. Grok Build, Copilot and Antigravity use their own CLI's sign-in, one account per computer.
-- **The usage pop-up shows a Computers card** when an account is signed out on another computer. Each row has a settings button that opens the account in Settings > Accounts on that computer, where Don't use there and Use here again live. Accounts that run through a hub show no Computers card.
-- **The usage pop-up fits its content** and resizes as it changes, on Linux too.
-- **Paused accounts stay out of usage meters and widgets**, on the computer and the phone.
-- **Connectors (Beta): set up Executor on your main computer from Settings**, or let an agent ask for it. You approve each install or switch to Local Executor on your computer.
-- **Grok Build usage works with the new unified Grok login**, and keeps its last reading when a check fails.
-
-### 🌐 Remote computers
-
-- **Remote has a view of its own.** Click Remote on the sidebar rail (or Settings > Remote, or Settings > Connection > Remote on the phone) to see every computer on one map. Pairing, saved computers, Tailscale and screen sharing are in tabs beside it.
-- **Connect both ways** when you pair with a code, and add the missing direction later from Remote. Check all tests every connection without starting a model.
-- **A computer's details dialog is easier to scan.** Its settings are grouped, and you pick the computer's icon from a dropdown.
-- **Turn on Remote screen for another of your computers** from its card in Remote or its dialog in Settings > Remote, or with `ghostex screen enable --computer <name>`.
-- **Remove a saved computer from Remote**, even while it is offline. Ghostex asks first and leaves the other direction alone.
-- **Permission levels for a server without the app (WSL) can be changed from a paired phone**, and same-name Windows and WSL computers are told apart.
-
-### 🧭 Coordinators and Inbox
-
-- **Inbox section headers are cleaner.** The icons are gone and the Pings and Finished counts are coloured. In progress rows open their thread, and Finished shows Mark all as read when you point at it.
-- **Copy reference and Reference in chat are on the Live page card menu**, so you can point an agent at a page.
-- **Send Live page answers with one press**, Recommended picks included. Picks you never touched still don't send.
-- **Click anywhere on a Live page choice card**, its heading or background, to pick it. Tooltips name both shortcuts.
-- **Side chats run with their main chat's permissions**, so a coordinator's side chat no longer asks before every `git log`. A coordinator's side chat also knows it is not the coordinator.
-- **Standing rules live in a coordinator's Control panel > Memory**, on the computer and the phone. A rule can apply always, after a merge, after a task is done, after you approve something, before a task is done, or when nobody owns a task. A rule an agent suggests waits until you confirm it.
-- **Threads and GBots can wait on a long task quietly.** `ghostex wait --for 2h "<what>" -- <command>` pauses idle reminders while the command runs.
-- **Hand a coordinator's work to a successor** with `ghostex coordinator handoff`, and review what moved.
-- **The Compact first boxes on the "threads stopped when Ghostex closed" card can be clicked again**, thanks to @gvastethecreator for reporting it.
-
-### 💬 Chats and notifications
-
-- **ChatGPT and Codex threads can be archived again while Ghostex has them open.** Ghostex lets go of an idle Codex chat after a minute and no longer brings an archived thread back just to show its history. Thanks to @robinebers for reporting that ChatGPT/Codex threads couldn't be archived.
-- **Notifications show a preview of the agent's reply** when it finishes. Point at a clipped field to read it all, or expand a card without opening it, on the phone too.
-- **Codex file citations open as file links** instead of raw text.
-- **The model picker keeps its controls on one row** and hides Context when an agent can't change it. Codex Plan mode is confirmed directly under the model.
-- **Add to prompt and Send reply have their own shortcuts in inline Reply.** Change them in Settings > Hotkeys.
-- **Pasted pictures in the Reply card work on the first try**, and holding Enter in Reply no longer sends your quote a second time.
-- **Drop files on the chat box** when a chat already has messages.
-- **Claude Code 2.1.346 question cards show up without hooks**, thanks to @roypadina. ([#1595](https://github.com/maddada/Ghostex/pull/1595))
-- **A custom Claude agent whose command starts your own wrapper script runs that script in Native mode too**, so account switchers work there, thanks to @roypadina. ([#1598](https://github.com/maddada/Ghostex/pull/1598))
-- **Hermes Web opens your local Hermes workspace in the sidebar.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1616](https://github.com/maddada/Ghostex/pull/1616))
-
-### 🩹 Fixes and polish
-
-- **Ghostex uses less memory, CPU and disk while idle.** Its database files stay small and background checks wake less often.
-- **A chat that only has background work left shows the grey dot**, not the yellow working dot, in the sidebar, on the phone and in `ghostex sessions`.
-- **Sign-ins in the side panel browser are kept after you quit** on Mac, Windows and Linux.
-- **Mac: Command-W closes the dialog in front.**
-- **Keep Awake's open-ended choice is now called Indefinitely**, and Don't Keep Awake shows a moon.
-- **Sort menus show pinned order first** and their values are easier to read.
-- **Full Codex GBots can use connector apps** that ask for approval.
-- **Dictation in a Live page no longer crashes the app.**
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.4.0/ghostex-13.4.0-arm64.dmg" length="81214255" type="application/octet-stream" sparkle:edSignature="lf9dZCwSGIBeZT+va4Ay/i1Q2GGIjhNJhOiag7Pwc+Tn73hAZDSsF/mtvokoXKD7lEw7/tcR+g6dXJ5yjjDKCQ=="/>
-        </item>
-        <item>
             <title>12.4.0</title>
             <pubDate>Fri, 27 Nov 2026 00:32:14 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.4.0</sparkle:fullReleaseNotesLink>
@@ -977,6 +965,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: E1a2W8tVfQRhV0p2zVJGWUNbo6A1PspOmM5F8Brrujf5bUuEA5uofLq4eC8HI9wc7yaRcYGNkNDcDyivvsVhDg==
-length: 87938
+edSignature: y0Y38Y1aGllZY/GGuebTsO/k5tFRziPYdjpanzVRJ2rerGQgpFYQXg1gdR4DjQL9HxYW3WhzqA6C0KM1uT8jAw==
+length: 85075
 -->
