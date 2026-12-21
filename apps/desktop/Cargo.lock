@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "158.0.0+158.0.6"
+version = "158.1.1+158.0.7"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.1",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "158.0.0+158.0.6"
+version = "158.1.1+158.0.7"
 dependencies = [
  "anyhow",
  "cc",
