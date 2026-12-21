@@ -162,6 +162,13 @@ export function verifyExport(plan, exported) {
     }
     if (info.version !== plan.version)
       problems.push(`${platform}: exported version ${info.version}, expected ${plan.version}`);
+    const expectedUrgency = plan.urgent === true ? 'urgent' : undefined;
+    const exportedUrgency = info.urgency === 'urgent' ? 'urgent' : undefined;
+    if (exportedUrgency !== expectedUrgency) {
+      problems.push(
+        `${platform}: exported urgency ${exportedUrgency ?? 'normal'}, expected ${expectedUrgency ?? 'normal'}`
+      );
+    }
   }
   return problems;
 }

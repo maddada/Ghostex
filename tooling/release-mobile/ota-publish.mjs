@@ -128,6 +128,7 @@ function ghostexDetails(info) {
     gitSha: info.gitSha,
     ...(typeof info.mobileSha === 'string' ? { mobileSha: info.mobileSha } : {}),
     ...(Array.isArray(info.whatsNew) && info.whatsNew.length > 0 ? { whatsNew: info.whatsNew } : {}),
+    ...(info.urgency === 'urgent' ? { urgency: 'urgent' } : {}),
   };
 }
 
