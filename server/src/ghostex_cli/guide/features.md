@@ -11651,8 +11651,8 @@ machine (point at it: "Install <name>"), the same way Settings > Agents,
 Accounts or Integrations > Tools would (an agent CLI with the first install
 method that works there); the pill shows a spinner while it installs, then
 moves to Up to date. Nothing in Not installed ever installs by itself or
-through Update all, and it is never counted in the ↑ button. A failed install
-stays in the list with its reason and Retry.
+through Update all, and it is never counted in the update button. A failed
+install stays in the list with its reason and Retry.
 
 **Update all**, at the top of the updates, runs every update the shown machine
 lists, each the way its own Settings row does (an agent CLI the way it was
@@ -11709,20 +11709,22 @@ while none of its sessions is working, the other tools while no agent is
 working). On Ghostex's own card, and on a remote machine's, it is that
 machine's Keep this machine up to date.
 
-The **↑ button** in the chat's top bar, left of the project name, shows how
-many updates need you: Ghostex, the agents you use, Claude Swap, Codex Swap,
-Fast Computer Use and SpaceO when installed, the VS Code view when it
-is on, the Chromium runtime, and anything whose update failed. Click it for a
-short list with **Update all** and **Open Updates…**; other updates (tools,
-extensions, remote machines) are counted only on the page. The count includes
-every connected computer's updates; an item from another computer names it
-("Claude Code · Linux box"). When a new Ghostex release is waiting on this
-computer, the button becomes a highlighted **Update Ghostex** pill in your
-theme's accent colour, with the count of other updates beside it ("+2"), so a
-Ghostex release stands out from routine agent updates. Click an item in the
-list to update it (or Retry a failed one); the list stays open and the item
-shows a spinner while it updates, and the ↑ button shows a spinner while any
-update runs. When an update fails the button turns red and stays red until you
+The **update button** (a download arrow) in the chat's top bar, left of the
+project name, shows how many updates need you: Ghostex, the agents you use,
+Claude Swap, Codex Swap, Fast Computer Use and SpaceO when installed, the VS
+Code view when it is on, the Chromium runtime, and anything whose update
+failed. Click it for a short list with **Update all** and **Open Updates…**;
+other updates (tools, extensions, remote machines) are counted only on the
+page. The count includes every connected computer's updates; an item from
+another computer names it ("Claude Code · Linux box"). Agent and tool updates
+alone show the arrow and the count in grey. When a new Ghostex release is
+waiting on this computer, the arrow turns full colour with a small dot in your
+theme's accent colour, and the count beside it is the other updates; on
+Windows and with the AppImage, once the release has downloaded, the arrow
+becomes a restart arrow with the same dot. Point at the button to see what is
+waiting. Click an item in the list to update it (or Retry a failed one); the
+list stays open and the item shows a spinner while it updates, and the update
+button shows a spinner while any update runs. When an update fails the button turns red and stays red until you
 dismiss the failure: the item shows a red icon (point at it to see why it
 failed) and an × that dismisses it. Dismiss on the item's card in Settings >
 Updates does the same; a dismissed failure stays hidden in every window until

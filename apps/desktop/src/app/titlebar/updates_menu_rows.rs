@@ -24,6 +24,7 @@ use crate::app::helpers::{
     titlebar_active_text_color, titlebar_button_hover_color, titlebar_inactive_text_color,
     titlebar_popup_menu_destructive, titlebar_popup_menu_foreground,
     titlebar_popup_standard_menu_row, titlebar_tooltip, titlebar_update_available_color,
+    titlebar_update_quiet_color,
 };
 use crate::app::window::native_modal_kit::modal_spinner;
 
@@ -357,13 +358,37 @@ pub(crate) fn updates_menu_update_all_row(terminals: usize) -> AnyElement {
     .into_any_element()
 }
 
-/// The top bar button's face while Ghostex itself isn't downloading: a spinner while anything
-/// updates, else the download icon, then the count; red while a failure stands.
+/// The group the top bar's Update button gives its face, so the grey face turns full colour while
+/// the pointer is on the button.
+pub(crate) const UPDATE_BUTTON_GROUP: &str = "ghostex-titlebar-update-button";
+
+/// The count beside the Update button's icon: grey at rest, full colour on hover.
+pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
+    // Text colour is fixed when the text is laid out, so the group hover reaches it only through
+    // the hover state GPUI keeps for an element with an id.
+    div()
+        .id("titlebar-update-button-count")
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(titlebar_update_quiet_color())
+        .group_hover(UPDATE_BUTTON_GROUP, |this| {
+            this.text_color(titlebar_update_available_color())
+        })
+        .child(count.to_string())
+}
+
+/// The top bar button's face while Ghostex itself isn't downloading: the download icon and count
+/// for agent and tool updates (grey at rest, full colour on hover; the Ghostex release's face is in
+/// titlebar_buttons_misc.rs), a spinner while anything updates, red while a failure stands.
 pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl IntoElement {
+    let resting = !busy && !failed;
     let color = if failed {
         titlebar_popup_menu_destructive()
-    } else {
+    } else if busy {
         titlebar_update_available_color()
+    } else {
+        titlebar_update_quiet_color()
     };
     h_flex()
         .items_center()
@@ -390,19 +415,29 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
                         } else {
                             TITLEBAR_ICON_DOWNLOAD
                         })
-                        .text_color(color),
+                        .text_color(color)
+                        .when(resting, |this| {
+                            this.group_hover(UPDATE_BUTTON_GROUP, |this| {
+                                this.text_color(titlebar_update_available_color())
+                            })
+                        }),
                 )
             }
         })
         .when(badge > 0, |this| {
-            this.child(
-                div()
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color)
-                    .child(badge.to_string()),
-            )
+            if resting {
+                this.child(update_button_count(badge).into_any_element())
+            } else {
+                this.child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color)
+                        .child(badge.to_string())
+                        .into_any_element(),
+                )
+            }
         })
 }
 

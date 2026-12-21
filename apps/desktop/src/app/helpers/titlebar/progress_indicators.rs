@@ -122,6 +122,15 @@ pub(crate) fn titlebar_update_available_color() -> Hsla {
     titlebar_active_text_color()
 }
 
+/// The Update button's agent and tool updates at rest, and the count beside a Ghostex release's
+/// icon: grey, so only the accent dot of a Ghostex release draws the eye (CDXC:Updates 2026-12-21
+/// in app/titlebar/titlebar_buttons_misc.rs).
+pub(crate) fn titlebar_update_quiet_color() -> Hsla {
+    rgb(GPUI_TITLEBAR_FOREGROUND_RGB.load(Ordering::Relaxed) as u32)
+        .opacity(0.55)
+        .into()
+}
+
 pub(crate) fn titlebar_update_downloading_color() -> Hsla {
     rgb(GPUI_TITLEBAR_FOREGROUND_RGB.load(Ordering::Relaxed) as u32)
         .opacity(0.92)

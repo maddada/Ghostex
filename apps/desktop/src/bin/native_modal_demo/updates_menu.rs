@@ -186,6 +186,7 @@ impl Render for UpdatesMenuDemo {
                             .px(px(8.0))
                             .items_center()
                             .rounded(px(7.0))
+                            .group(rows::UPDATE_BUTTON_GROUP)
                             .when(failed, |this| {
                                 this.bg(rows::update_button_failed_background())
                             })
