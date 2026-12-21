@@ -72,6 +72,8 @@ pub(crate) fn menu_lines(
     snooze: bool,
     star: Option<bool>,
     reference: (bool, bool),
+    ask_for_changes: bool,
+    withdraw: bool,
     theme: Option<&str>,
 ) -> Vec<MenuLine> {
     let row = |label, icon| {
@@ -97,7 +99,7 @@ pub(crate) fn menu_lines(
         },
         MenuLine::Separator,
     ];
-    let mut this_page = Vec::with_capacity(2);
+    let mut this_page = Vec::with_capacity(4);
     // Snooze first, always (User: "put snooze as top option here").
     if snooze {
         this_page.push(MenuLine::Row(MenuRow {
@@ -125,6 +127,16 @@ pub(crate) fn menu_lines(
     if !this_page.is_empty() {
         lines.push(MenuLine::Heading("This page"));
         lines.extend(this_page);
+        lines.push(MenuLine::Separator);
+    }
+    if ask_for_changes || withdraw {
+        lines.push(MenuLine::Heading("Ask the agent"));
+        if ask_for_changes {
+            lines.push(row("Ask for changes\u{2026}", "titlebar/edit.svg"));
+        }
+        if withdraw {
+            lines.push(row("Withdraw page", "titlebar/file-minus.svg"));
+        }
         lines.push(MenuLine::Separator);
     }
     // The page's Dark / Light switch lives here, not on the page (CDXC:SessionChat 2026-12-06

@@ -562,6 +562,9 @@ fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
         .unwrap_or_else(|| "Live page".to_string());
     update_record(gxserver_state_dir, old, |record| {
         record["replacedBy"] = json!({"id": new, "title": title});
+        if let Some(obj) = record.as_object_mut() {
+            obj.remove("changeRequest");
+        }
         Some(())
     });
 }

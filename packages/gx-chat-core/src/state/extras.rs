@@ -162,6 +162,13 @@ pub struct PanelsState {
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
     /// rolls back cleanly on terminal failure.
     pub pending_page_submits: std::collections::BTreeMap<String, PendingPageSubmit>,
+    /// Optimistic user-initiated Live page withdrawals (`Withdraw page`), keyed by lowercased
+    /// `pageId`: immediately hides from Pings, lists under Recent with Undo, and shows the 10s
+    /// Undo toast.
+    pub pending_page_withdrawals: std::collections::BTreeMap<String, PendingPageWithdrawal>,
+    /// Optimistic user-initiated "Ask for changes…" requests, keyed by lowercased `pageId`:
+    /// immediately leaves Pings and shows `Updating · <title>` under In progress.
+    pub pending_page_updates: std::collections::BTreeMap<String, PendingPageUpdate>,
     /// Board answers being recorded with gxserver (op `answer`), by RPC id: the card's key, the
     /// answer, the message that goes once it is recorded, and whether it is the user's own words
     /// (a Reply).
@@ -269,6 +276,8 @@ impl Default for PanelsState {
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
             pending_page_submits: Default::default(),
+            pending_page_withdrawals: Default::default(),
+            pending_page_updates: Default::default(),
             board_answer_requests: Default::default(),
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
@@ -316,6 +325,29 @@ pub struct PendingPageSubmit {
     /// Whether `answered_page_ids` already held this page before this click (so a failed submit
     /// only removes it when this click added it).
     pub was_already_answered: bool,
+}
+
+/// An optimistic "Withdraw page" action with its 10-second Undo window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPageWithdrawal {
+    pub id: String,
+    pub title: String,
+    pub at_ms: i64,
+    pub undo_until_ms: i64,
+    pub undo_token: Option<String>,
+    pub toast_id: u64,
+}
+
+/// An optimistic "Ask for changes…" request while the agent revises a Live page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPageUpdate {
+    pub id: String,
+    pub title: String,
+    pub note: String,
+    pub target_title: String,
+    pub target_state: String,
+    pub computer_name: Option<String>,
+    pub requested_at_ms: i64,
 }
 
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
@@ -369,6 +401,18 @@ pub enum PendingBoardChange {
     },
     BeingBuiltDrop {
         id: String,
+    },
+    WithdrawPage {
+        id_lower: String,
+        previous: Option<PendingPageWithdrawal>,
+    },
+    UndoWithdrawPage {
+        id_lower: String,
+        previous: Option<PendingPageWithdrawal>,
+    },
+    RequestPageChanges {
+        id_lower: String,
+        previous: Option<PendingPageUpdate>,
     },
 }
 

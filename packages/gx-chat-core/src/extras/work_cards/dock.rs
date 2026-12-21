@@ -648,6 +648,77 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Soonest back first.
     snoozed_rows.sort_by_key(|(back, _)| *back);
     let snoozed_rows: Vec<Value> = snoozed_rows.into_iter().map(|(_, row)| row).collect();
+    // User-withdrawn Live pages ("Withdraw page"): show in Recent as "Withdrawn · <title>" with
+    // an inline Undo button during the 10-second Undo window.
+    let mut withdrawn_recent_seen = std::collections::BTreeSet::new();
+    let mut newest_withdraw_toast: Option<(u64, i64, String)> = None;
+    let mut note_withdraw_toast = |toast_id: u64, until_ms: i64, page_id: &str| {
+        if until_ms > now_ms {
+            let replace = newest_withdraw_toast
+                .as_ref()
+                .is_none_or(|(_, prev_until, _)| until_ms > *prev_until);
+            if replace {
+                newest_withdraw_toast = Some((toast_id, until_ms, page_id.to_string()));
+            }
+        }
+    };
+    for (lower, pending) in &state.extras.panels.pending_page_withdrawals {
+        if now_ms - pending.at_ms > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        withdrawn_recent_seen.insert(lower.clone());
+        note_withdraw_toast(pending.toast_id, pending.undo_until_ms, &pending.id);
+        let mut row = json!({
+            "key": format!("withdrawn-page:{}", pending.id),
+            "kind": "withdrawnPage",
+            "pageId": pending.id,
+            "title": format!("Withdrawn \u{b7} {}", pending.title),
+            "age": crate::transcript::message_time::age_label(now_ms, pending.at_ms),
+            "at": pending.at_ms,
+        });
+        if pending.undo_until_ms > now_ms {
+            row["undo"] = json!({ "type": "undoWithdrawPage", "id": pending.id });
+            row["undoLabel"] = json!("Undo");
+            row["undoUntilMs"] = json!(pending.undo_until_ms);
+        }
+        answered_rows.push((pending.at_ms, row));
+    }
+    let idx_view = state.session.resource_index.view();
+    let idx_records = idx_view.records();
+    for &idx in idx_view.withdrawn_by_user_indices() {
+        let rec = &idx_records[idx];
+        let lower = rec.id.to_ascii_lowercase();
+        if !withdrawn_recent_seen.insert(lower) {
+            continue;
+        }
+        let at = rec.settled_at_ms.or(rec.at_ms).unwrap_or(now_ms);
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        let undo_until = rec.withdraw_undo_until_ms.filter(|&u| u > now_ms);
+        if let Some(until) = undo_until {
+            // Deterministic toast id derived from page id + expiry so withdrawing from the Live
+            // page window also raises the 10-second Undo toast once in the chat window.
+            let tid = rec.id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            }) ^ (until as u64);
+            note_withdraw_toast(tid, until, &rec.id);
+        }
+        let mut row = json!({
+            "key": format!("withdrawn-page:{}", rec.id),
+            "kind": "withdrawnPage",
+            "pageId": rec.id,
+            "title": format!("Withdrawn \u{b7} {}", rec.title),
+            "age": crate::transcript::message_time::age_label(now_ms, at),
+            "at": at,
+        });
+        if let Some(until) = undo_until {
+            row["undo"] = json!({ "type": "undoWithdrawPage", "id": rec.id });
+            row["undoLabel"] = json!("Undo");
+            row["undoUntilMs"] = json!(until);
+        }
+        answered_rows.push((at, row));
+    }
     // Newest answered first, deduplicated: the last 24 hours (`recent_answers`).
     answered_rows.sort_by(|left, right| right.0.cmp(&left.0));
     let mut seen_answered = std::collections::BTreeSet::new();
@@ -666,24 +737,40 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     let recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
-    // The last Seen, Not needed or Clear Inbox press while it can be undone: each renderer shows
+    // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
     // one small toast per `id` at the bottom of the window, for the time left, with Undo.
-    let undo_toast = state
+    let mark_all_toast = state
         .extras
         .panels
         .last_mark_all_read
         .as_ref()
-        .filter(|undo| undo.expires_at_ms > now_ms)
-        .map(|undo| {
+        .filter(|undo| undo.expires_at_ms > now_ms);
+    let undo_toast = match (newest_withdraw_toast, mark_all_toast) {
+        (Some((tid, until_ms, page_id)), Some(mark_all)) if until_ms >= mark_all.expires_at_ms => {
             json!({
-                "id": undo.id,
-                "label": undo.label,
+                "id": tid,
+                "label": "Page withdrawn",
                 "undoLabel": "Undo",
-                "remainingMs": undo.expires_at_ms - now_ms,
-                "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
+                "remainingMs": until_ms - now_ms,
+                "command": { "type": "undoWithdrawPage", "id": page_id },
             })
-        })
-        .unwrap_or(Value::Null);
+        }
+        (Some((tid, until_ms, page_id)), None) => json!({
+            "id": tid,
+            "label": "Page withdrawn",
+            "undoLabel": "Undo",
+            "remainingMs": until_ms - now_ms,
+            "command": { "type": "undoWithdrawPage", "id": page_id },
+        }),
+        (_, Some(undo)) => json!({
+            "id": undo.id,
+            "label": undo.label,
+            "undoLabel": "Undo",
+            "remainingMs": undo.expires_at_ms - now_ms,
+            "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
+        }),
+        (None, None) => Value::Null,
+    };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     let statuses: Vec<Value> = statuses.into_iter().map(|(_, row)| row).collect();

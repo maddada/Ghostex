@@ -1081,10 +1081,9 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
     let send = Some(&command["question"]["send"])
         .filter(|send| send.is_object())
         .cloned();
-    command["question"]["tag"]
-        .as_str()
-        .filter(|tag| !tag.is_empty() || !item.is_empty() || questions.is_some() || send.is_some())
-        .map(|tag| QuestionReply {
+    let tag = command["question"]["tag"].as_str().unwrap_or_default();
+    (!tag.is_empty() || !item.is_empty() || questions.is_some() || send.is_some()).then(|| {
+        QuestionReply {
             send: send.clone(),
             pill: command["question"]["pill"]
                 .as_str()
@@ -1113,7 +1112,8 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
                             .to_owned(),
                     )
                 }),
-        })
+        }
+    })
 }
 
 /// The pill Reply in chat box puts in the chat box for `question`: what it answers by its title,
@@ -1263,7 +1263,19 @@ impl ReplyPopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let is_page_change = question.as_ref().is_some_and(|q| {
+            q.send
+                .as_ref()
+                .is_some_and(|send| send["type"] == "requestPageChanges")
+        });
         let placeholder = match &question {
+            Some(question) if is_page_change && !question.name.is_empty() => {
+                format!(
+                    "What should change in {}…",
+                    crate::app::screenshot_mode::masked_string(question.name.clone())
+                )
+            }
+            Some(_) if is_page_change => "What should change on this page…".to_string(),
             Some(question) if !question.name.is_empty() => {
                 format!(
                     "Reply about {}…",

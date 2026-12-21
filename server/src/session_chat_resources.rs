@@ -404,6 +404,33 @@ pub(crate) fn mark_entries_withdrawn(
     }
 }
 
+/// Restores a withdrawn Live page entry in `session_chat_resources` back to `"waiting"` when the
+/// user undoes "Withdraw page" within the 10-second Undo window.
+pub(crate) fn restore_withdrawn_page(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) {
+    let mut entries = read_entries(db, project_id, session_id);
+    let mut changed = false;
+    for entry in &mut entries {
+        if entry.kind == "page"
+            && entry.status == "withdrawn"
+            && entry.id.eq_ignore_ascii_case(page_id)
+        {
+            entry.status = "waiting".to_string();
+            entry.withdrawn_by_user = false;
+            entry.withdraw_undo_until_ms = None;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = write_entries(db, project_id, session_id, &entries);
+        invalidate_cache();
+    }
+}
+
 /// Pushes a state frame to the session's open chats, and to its coordinator's when it is a thread
 /// (its pages are listed there).
 fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, session_id: &str) {
@@ -484,6 +511,7 @@ pub(crate) fn frame_index_with_digest(
                 .into_iter()
                 .flatten()
                 .max();
+            crate::visual_pages::hydrate_page_resource_entry(&root_dir, &mut entry);
             entry
         })
         .filter_map(|entry| serde_json::to_value(entry).ok())
@@ -494,7 +522,7 @@ pub(crate) fn frame_index_with_digest(
         .map(str::to_ascii_lowercase)
         .collect();
     entries.extend(
-        thread_pages_with_overlay(db, project_id, session_id, &overlay)
+        thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
             .into_iter()
             .filter(|entry| !is_coordinators_own(entry, &own_ids)),
     );
@@ -515,11 +543,13 @@ pub(crate) fn frame_index_with_digest(
 /// thread. Empty for a session that is no coordinator.
 fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
     let overlay = snapshot_settled_pages_overlay();
-    thread_pages_with_overlay(db, project_id, session_id, &overlay)
+    let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
+    thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
 }
 
 fn thread_pages_with_overlay(
     db: &rusqlite::Connection,
+    root_dir: &std::path::Path,
     project_id: &str,
     session_id: &str,
     overlay: &HashMap<String, (bool, i64)>,
@@ -576,6 +606,7 @@ fn thread_pages_with_overlay(
             .collect();
         for mut entry in entries {
             apply_immediate_page_settlement(&mut entry, overlay, &thread_sent);
+            crate::visual_pages::hydrate_page_resource_entry(root_dir, &mut entry);
             let entry = ResourceEntry {
                 thread: Some(reference.clone()),
                 ..entry

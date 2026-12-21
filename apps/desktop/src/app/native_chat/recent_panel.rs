@@ -32,6 +32,8 @@ const DONE_GREEN: u32 = 0x2fa865;
 pub(super) fn recent_row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::Hsla) {
     if text(row, "kind") == "finished" {
         super::work_cards::status_look("finished", p)
+    } else if text(row, "kind") == "withdrawnPage" || text(row, "status") == "withdrawn" {
+        ("titlebar/file-minus.svg", p.card_muted)
     } else {
         recent_mark(row)
     }

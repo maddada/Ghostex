@@ -90,6 +90,9 @@ pub(crate) fn gate(
             return Some(forbidden(endpoint_path, request_id, message));
         }
     }
+    if let Some(message) = visual_page_user_action_refusal(caller, endpoint_path) {
+        return Some(forbidden(endpoint_path, request_id, message));
+    }
     // Defense-in-depth: enforce accept-all default gating before the early return for
     // Guest/Extension/Anonymous so future allow-list changes cannot accidentally bypass it.
     if let Ok(params) = read_domain_rpc_params(body) {
@@ -623,6 +626,29 @@ CDXC:Coordinators 2026-11-11 DECISION:
 User (Q2272, on GitHub PR #548): gxserver itself refuses an agent that answers a thread's approval card relayed to its coordinator's chat. Until now only the CLI refused it (`refuse_relayed_answer`, and the `agentCaller` mark `coordinators::refuse_agent_answer` reads), so a raw HTTP call or `send-key`/`send-text` into the thread's terminal answered the card around it. The caller decides here, not a mark in the body: your own computer (its owner session, or the token file the desktop app, the GPUI web build and your own terminal use) and your paired phones pass, so your click on the card, in the thread or in the coordinator's chat, still answers it. An agent's session token, another computer's agents, extensions and Collab guests are refused: a relayed answer (`relayedFrom`) always, and while the thread's card waits on you, an approval answer to that thread and any typing or Enter into its terminal. Escape and Ctrl-C still go through (coordinators stop stuck threads that way; they cancel, they never approve). The token file stays allowed because it is how the user's own tools call; an agent that reads that file directly instead of using its session token is the one way left, as for every other owner route.
 SEE-ALSO: server/src/coordinators/relay.rs (`thread_card_waits_on_user`), server/src/ghostex_cli/rpc.rs (`refuse_relayed_answer`), server/src/session_chat_send/answer_http.rs.
 */
+const VISUAL_PAGE_USER_ACTION_ONLY_YOU: &str = "Only the user can withdraw a Live page, undo a withdrawal, or send a user change request. Agents use `ghostex page retire` or `ghostex show --replaces`.";
+
+/// Refuses non-owner callers (`gxs_` session tokens, peers, guests, extensions) from calling the
+/// user-initiated Live page withdraw, undo-withdraw, or change-request RPCs.
+fn visual_page_user_action_refusal(
+    caller: &Principal,
+    endpoint_path: &str,
+) -> Option<&'static str> {
+    if !matches!(
+        endpoint_path,
+        crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT
+            | crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT
+            | crate::visual_pages::REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT
+    ) {
+        return None;
+    }
+    if caller.is_users_own_caller() {
+        None
+    } else {
+        Some(VISUAL_PAGE_USER_ACTION_ONLY_YOU)
+    }
+}
+
 const STANDING_RULE_CONFIRM_ONLY_YOU: &str = "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.";
 
 /// Refuses non-owner callers (`Session`, `Peer`, `Guest`, `Extension`, `Anonymous`, or an agent
