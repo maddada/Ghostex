@@ -10716,7 +10716,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   highlighted in an extension's list. In an editable list, click an item's circle to tick it, use Add
   item, and right-click an item to rename or delete it; the extension sees your
   changes. A project or session in a panel shows its live status and opens on a
-  click. A panel can also hold a small web page of the extension's own (a chart,
+  click. If you allow **Send to a coordinator on click** when installing an extension,
+  **Send review** sends the exact message shown to the listed project's main
+  coordinator. The panel stays open and your draft stays untouched. With only
+  **Open projects and sessions** allowed, **Open draft** adds the message to the
+  chat box for you to send. A panel can also hold a small web page of the extension's own (a chart,
   for example, like Workbench's This week under Focus); it loads when it comes
   on screen and closes after your Project Auto Sleep time once it is out of
   sight. What a panel may do is limited to what you allowed when you installed

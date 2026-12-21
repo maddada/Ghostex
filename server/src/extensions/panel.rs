@@ -1271,7 +1271,11 @@ impl<F: Fn(ExtensionPermission) -> bool> Checker<'_, F> {
             .required_permission()
             .and_then(ExtensionPermission::from_wire)
         {
-            if !(self.allowed)(permission) {
+            // Keep the draft available when only opening chats is allowed.
+            // The device RPC checks the separate send grant on every click.
+            let draft_only = permission == ExtensionPermission::CoordinatorsMessage
+                && (self.allowed)(ExtensionPermission::SessionsOpen);
+            if !(self.allowed)(permission) && !draft_only {
                 return Err(bad(format!(
                     "This action needs the {} permission, which the extension doesn't have.",
                     permission.as_str()

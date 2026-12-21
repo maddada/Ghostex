@@ -69,6 +69,7 @@ fn permission_label(permission: &str) -> &'static str {
         "sessions.read" => "See your sessions",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
+        "coordinators.message" => "Send to a coordinator on click",
         "agents.note" => "Tell new agent sessions about it",
         "views.open" => "Open its view in the side panel",
         _ => "this permission",
@@ -134,6 +135,17 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            PanelAction::MessageCoordinator(message)
+                if message.submit == Some(true) && place.can_submit() =>
+            {
+                let mut params = place.wire();
+                params["baseRevision"] = json!(place.revision);
+                params["blockId"] = json!(block_id);
+                params["itemId"] = json!(item_id);
+                params["messageCoordinator"] = json!(message);
+                params["sendRequestId"] = json!(uuid::Uuid::new_v4().to_string());
+                self.send_native_panel_rpc(params, cx);
+            }
             PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
                 place,
                 &message.project,
@@ -191,15 +203,26 @@ impl GhostexGpuiApp {
 
     fn send_native_panel_rpc(&mut self, params: Value, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |app, cx| {
+            let review = params["messageCoordinator"]["project"]
+                .as_str()
+                .map(str::to_string);
             let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
             if let Err(error) = answer {
                 let _ = app.update(cx, |app, cx| {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Panel didn't update",
+                        if review.is_some() {
+                            "Review couldn't be sent"
+                        } else {
+                            "Panel didn't update"
+                        },
                         &error.message,
                         cx,
                     );
+                });
+            } else if let Some(project) = review {
+                let _ = app.update(cx, |app, cx| {
+                    app.dispatch_gpui_app_modal_toast("success", "Review sent", &project, cx);
                 });
             }
         })
@@ -356,15 +379,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The web build draws no extension panels (CDXC:Extensions 2026-11-14), so no tap gets here.
     #[cfg(ghostex_web)]
     fn add_to_native_panel_coordinator_draft(
         &mut self,
-        _project_id: &str,
-        _session_id: &str,
-        _draft: &str,
-        _cx: &mut gpui::Context<Self>,
+        project_id: &str,
+        session_id: &str,
+        draft: &str,
+        cx: &mut gpui::Context<Self>,
     ) {
+        let session = SessionKey::local(project_id, session_id);
+        self.ensure_native_chat(&session, cx)
+            .update(cx, |view, cx| view.append_prompt(draft, cx));
     }
 
     /// A tap in the sidebar's extension mode, or in the panel below Projects while a mode is

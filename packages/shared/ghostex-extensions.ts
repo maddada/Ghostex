@@ -23,6 +23,7 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'agents.start',
   'agents.message',
   'sessions.message',
+  'coordinators.message',
   'agents.note',
   'views.open',
   /** Script extensions: the draft rides on clicks. */
@@ -299,8 +300,8 @@ export type GhostexPanelAction =
   | { openProject: string }
   | { focusSession: string }
   | { newAgent: { project: string; draft?: string; agent?: string } }
-  /** Opens the project's main coordinator with `draft` added to its chat box, not sent; refused when it has none. */
-  | { messageCoordinator: { project: string; draft: string } }
+  /** Open a draft by default. submit needs coordinators.message and a click on the displayed message. */
+  | { messageCoordinator: { project: string; draft: string; submit?: boolean } }
   | { openUrl: string }
   | { openView: string }
   | { extension: string | { name: string; data?: unknown } };

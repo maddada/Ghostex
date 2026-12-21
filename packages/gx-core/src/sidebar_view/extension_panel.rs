@@ -494,9 +494,12 @@ pub fn panel_ref_hover_texts(
 
 /// Whether the user granted what `action` needs.
 pub fn panel_action_allowed(action: &PanelAction, granted_permissions: &[String]) -> bool {
-    action
-        .required_permission()
-        .is_none_or(|needed| granted_permissions.iter().any(|granted| granted == needed))
+    // Without send permission a click may still open a draft.
+    (action.coordinator_submit().is_some()
+        && granted_permissions.iter().any(|p| p == "sessions.open"))
+        || action
+            .required_permission()
+            .is_none_or(|needed| granted_permissions.iter().any(|granted| granted == needed))
 }
 
 /// The project a `project` item or `openProject` action names: a project id, or a path

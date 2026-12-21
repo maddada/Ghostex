@@ -62,6 +62,7 @@ export interface GhostexBridgeError extends Error {
     | 'agents.start'
     | 'agents.message'
     | 'sessions.message'
+    | 'coordinators.message'
     | 'agents.note'
     | 'views.open'
     | 'composer.read'

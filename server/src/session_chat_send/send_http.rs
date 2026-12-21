@@ -777,7 +777,13 @@ pub(super) async fn send_session_chat_message_attempt(
         &target.session_id,
         &text,
         &image_paths,
-        SessionChatMessageSource::Composer,
+        // Like Send now on a queued prompt, a panel click owns its text independently
+        // of the composer. Even an identical unversioned draft must survive the send.
+        if endpoint_path == crate::extensions::ext_api::PANEL_ACTION_RPC_ENDPOINT {
+            SessionChatMessageSource::ManualQueue
+        } else {
+            SessionChatMessageSource::Composer
+        },
         draft_version.as_ref(),
         interrupt,
     )

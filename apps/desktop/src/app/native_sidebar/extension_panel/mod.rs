@@ -13,6 +13,7 @@
 mod actions;
 mod buttons;
 mod checklist;
+mod coordinator;
 mod dock;
 pub(crate) use dock::ExtensionDockDrag;
 mod empty;

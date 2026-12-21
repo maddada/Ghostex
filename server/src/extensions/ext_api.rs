@@ -44,6 +44,8 @@ use super::{
 };
 use crate::server::{routed_json, AppState, RoutedResponse};
 
+mod coordinator_send;
+
 /// Every route of the scoped extension API starts with this.
 pub(crate) const EXT_API_ROUTE_PREFIX: &str = "/api/ext/v1/";
 /// A panel document is at most 64 KiB; its envelope fits well within this.
@@ -675,6 +677,30 @@ pub(crate) async fn handle_panel_action_rpc(
         Ok(params) => Value::Object(params),
         Err(error) => return error_response(ExtensionError::bad_request(error.message)),
     };
+    // Only the device RPC accepts this built-in action. Never route it through an
+    // extension callback or the extension process's panelAction API.
+    if params.get("messageCoordinator").is_some() {
+        if !caller.is_users_own_caller() {
+            return error_response(forbidden("Only your devices can send from a panel."));
+        }
+        let blocking_state = state.clone();
+        let body = tokio::task::spawn_blocking(move || {
+            coordinator_send::prepare(&blocking_state, &params)
+        })
+        .await;
+        let body = match body {
+            Ok(Ok(body)) => body,
+            Ok(Err(error)) => return error_response(error),
+            Err(_) => return error_response(ExtensionError::internal("Could not read the panel.")),
+        };
+        return crate::session_chat_send::handle_send_session_chat_message_http(
+            &state,
+            endpoint_path,
+            request_id,
+            &body,
+        )
+        .await;
+    }
     let blocking_state = state.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         handle(

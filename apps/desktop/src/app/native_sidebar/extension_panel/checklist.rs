@@ -86,9 +86,34 @@ impl GhostexGpuiApp {
             .w_full()
             .min_w_0()
             .children(items.iter().map(|item| {
-                self.render_native_panel_checklist_item(
-                    block, item, editable, place, appearance, cx,
-                )
+                let mut reviews =
+                    super::coordinator::reviews(item.action.as_ref(), item.menu.as_deref())
+                        .peekable();
+                if reviews.peek().is_none() {
+                    return self.render_native_panel_checklist_item(
+                        block, item, editable, place, appearance, cx,
+                    );
+                }
+                let mut base = item.clone();
+                super::coordinator::without_reviews(&mut base.action, &mut base.menu);
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_native_panel_checklist_item(
+                        block, &base, editable, place, appearance, cx,
+                    ))
+                    .children(reviews.enumerate().map(|(i, action)| {
+                        self.render_panel_review(
+                            format!("ext-review-{}-{}-{}-{i}", place.ui_key(), block.id, item.id),
+                            place,
+                            &block.id,
+                            Some(&item.id),
+                            action,
+                            appearance,
+                            cx,
+                        )
+                    }))
+                    .into_any_element()
             }))
             .children(add_row)
             .into_any_element()
