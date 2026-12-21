@@ -228,7 +228,7 @@ pub struct WorkPill {
     pub reference: String,
     pub title: String,
     pub status: String,
-    /// "In progress", "Waiting", "Finished" (work_cards.rs `status_label`).
+    /// "In progress", "Waiting", "Finished" (work_cards/waiting.rs `status_label`).
     pub status_label: String,
     /// Finished: drawn dimmed.
     pub done: bool,

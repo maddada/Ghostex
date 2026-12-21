@@ -232,7 +232,7 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 ///
 /// CDXC:Coordinators 2026-11-11 DECISION:
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
-/// page name to know how many i need to answer" (gx-chat-core work_cards.rs `page_count`).
+/// page name to know how many i need to answer" (gx-chat-core work_cards/questions.rs `page_count`).
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
     let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;

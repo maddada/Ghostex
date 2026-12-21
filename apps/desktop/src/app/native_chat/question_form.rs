@@ -456,7 +456,7 @@ impl NativeChatView {
         // transcript, and in the popup they left only its title over an empty body (Q2783, a
         // one-click question a work item ask also tagged).
         let in_modal = self.form_in_modal.get();
-        // Asked by a work item too: drawn once, as its ask card (gx-chat-core work_cards.rs
+        // Asked by a work item too: drawn once, as its ask card (gx-chat-core work_cards/cache.rs
         // `card_tags`).
         if form["coveredByCard"] == true && !in_modal {
             return gpui::div().into_any_element();

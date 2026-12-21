@@ -17,7 +17,7 @@
 //! it asks of the user. Chores never show (Q2094). Rows keep the board's group ids (`hold` is
 //! Waiting, `done` Finished) so the renderers' glyphs and colours carry over.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
-//! packages/gx-chat-core/src/extras/work_cards.rs (the same items as cards in the chat).
+//! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
 use serde_json::{json, Map, Value};
 
@@ -430,7 +430,7 @@ fn item_row(
     }
     // Under Needs you with no open question: Done, its one answer ("W7: Done"), given until the
     // coordinator next changes the item (`saidDone`); `answerKey` locks it here and on its dock
-    // row alike (work_cards.rs `done_answer_key`). Thread-wait rows never get a bare Done button.
+    // row alike (work_cards/actions.rs `done_answer_key`). Thread-wait rows never get a bare Done button.
     if let Some(answer_key) = crate::extras::work_cards::done_answer_key(item) {
         row["answers"] = json!([{ "label": "Done", "recommended": false }]);
         row["answerKey"] = json!(answer_key);
@@ -516,7 +516,7 @@ fn ask_row(items: &[&Value], item: &Value, ask: &Value, is_snoozed: bool) -> Val
         "at": text(ask, "askedAt"),
         "answers": answers,
         "answered": text(ask, "answered"),
-        // The item pills that lead the opened card's answers (work_cards.rs `item_pills`), and
+        // The item pills that lead the opened card's answers (work_cards/actions.rs `item_pills`), and
         // what the opened card's line says in place of the item's name they carry: only a snooze.
         "itemPills": crate::extras::work_cards::item_pills(items, item, tag),
         "openLine": snoozed_text,
@@ -688,12 +688,8 @@ fn work_board_inner(work: &Value, state: Option<&crate::state::ChatState>, now_m
             .collect();
         let answered_all_asks = !raw_open_asks.is_empty() && open_asks.is_empty();
         let done_here = state.is_some_and(|chat| {
-            crate::extras::work_cards::done_answer_key(item).is_some_and(|key| {
-                chat.extras
-                    .panels
-                    .board_answer_for(&key, "")
-                    .is_some()
-            })
+            crate::extras::work_cards::done_answer_key(item)
+                .is_some_and(|key| chat.extras.panels.board_answer_for(&key, "").is_some())
         });
         // Against an older remote gxserver that kept `status == "needs"` with `saidDone: true`
         // after the user pressed Done on an item with no open ask or waiting thread, or when the

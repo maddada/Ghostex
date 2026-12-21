@@ -1142,7 +1142,11 @@ async fn h1_door_only_session_cannot_prepare_create_or_open_pair() {
         json!({"version":1,"action":"prepare","expected":"Sh1a"}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "full owner sign-in should work: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "full owner sign-in should work: {body}"
+    );
 
     // Full owner session (mint_owner) also succeeds on prepare.
     let full_owner = state.security.session_tokens.mint_owner("dev-full");
@@ -1153,7 +1157,11 @@ async fn h1_door_only_session_cannot_prepare_create_or_open_pair() {
         json!({"version":1,"action":"prepare","expected":"Sh1a"}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "full owner session should work: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "full owner session should work: {body}"
+    );
 }
 
 #[tokio::test]
@@ -1280,7 +1288,10 @@ async fn h1_main_requires_both_endpoints_saved_with_known_identity() {
         }),
     )
     .await;
-    let first_ids_path = hub.paths.app_state_dir.join("computer-first-server-ids.json");
+    let first_ids_path = hub
+        .paths
+        .app_state_dir
+        .join("computer-first-server-ids.json");
     std::fs::create_dir_all(first_ids_path.parent().unwrap()).unwrap();
     std::fs::write(
         &first_ids_path,
@@ -1337,7 +1348,11 @@ async fn h1_main_requires_both_endpoints_saved_with_known_identity() {
         json!({"version":1,"action":"allow","expected":"Sh1m","id":id,"entry":make_entry(&id)}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "both saved with known identities should succeed: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "both saved with known identities should succeed: {body}"
+    );
 }
 
 #[tokio::test]
@@ -1555,8 +1570,10 @@ async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
         listed["result"]["pairs"].as_array().unwrap().is_empty(),
         "removing endpoint A on Main must remove Hub relay entry: {listed}"
     );
-    assert_eq!(listed["result"]["pendingRemovals"],
-        json!([{"id":id,"servers":["Sh2a","Sh2b"]}]));
+    assert_eq!(
+        listed["result"]["pendingRemovals"],
+        json!([{"id":id,"servers":["Sh2a","Sh2b"]}])
+    );
 }
 
 #[tokio::test]
@@ -1677,12 +1694,20 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         pair: Mutex<Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)>>,
     }
     impl ghostex_pair_route::Handler for MockNode {
-        fn lookup(&self, id: &[u8; 32]) -> Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)> {
+        fn lookup(
+            &self,
+            id: &[u8; 32],
+        ) -> Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)> {
             let guard = self.pair.lock().unwrap();
             let (p, perm) = guard.as_ref()?;
             (p.id == *id).then(|| (p.clone(), perm.clone()))
         }
-        fn handle(&self, _id: &[u8; 32], _sender: &str, request: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+        fn handle(
+            &self,
+            _id: &[u8; 32],
+            _sender: &str,
+            request: Vec<u8>,
+        ) -> anyhow::Result<Vec<u8>> {
             Ok(request)
         }
         fn revoke(
@@ -1696,7 +1721,10 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
                 if p.id == *id {
                     match (kind, perm) {
                         (ghostex_pair_route::RevokeKind::Pair, _)
-                        | (ghostex_pair_route::RevokeKind::Backup, ghostex_pair_route::Permit::Hub) => {
+                        | (
+                            ghostex_pair_route::RevokeKind::Backup,
+                            ghostex_pair_route::Permit::Hub,
+                        ) => {
                             *guard = None;
                             self.connections.close_pair(id);
                         }
@@ -1742,13 +1770,17 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     let b_clone = b_node.clone();
     std::thread::spawn(move || {
         let _ = ghostex_pair_route::listen_with_connections(
-            b_listener, b_clone.clone(), b_clone.connections.clone(),
+            b_listener,
+            b_clone.clone(),
+            b_clone.connections.clone(),
         );
     });
     let h_clone = h_node.clone();
     std::thread::spawn(move || {
         let _ = ghostex_pair_route::listen_with_connections(
-            h_listener, h_clone.clone(), h_clone.connections.clone(),
+            h_listener,
+            h_clone.clone(),
+            h_clone.connections.clone(),
         );
     });
 
@@ -1768,9 +1800,12 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // Save a copy of A's local identity before removal (copied-identity test).
-    let store_path = end_a.paths.root_dir.join("pairing").join("approved-pairs.json");
-    let copied_store: Value =
-        serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    let store_path = end_a
+        .paths
+        .root_dir
+        .join("pairing")
+        .join("approved-pairs.json");
+    let copied_store: Value = serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
     let copied_id: ghostex_pair_route::Identity =
         serde_json::from_value(copied_store["entries"][0]["local"].clone()).unwrap();
 
@@ -1788,7 +1823,10 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     assert!(
         matches!(
             b_node.lookup(&pid),
-            Some((_, ghostex_pair_route::Permit::Endpoint { backup: false, .. }))
+            Some((
+                _,
+                ghostex_pair_route::Permit::Endpoint { backup: false, .. }
+            ))
         ),
         "removeBackup on A must disable backup on B too"
     );
@@ -1809,8 +1847,14 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["peerNotified"], true, "{body}");
     assert_eq!(body["result"]["hubNotified"], true, "{body}");
-    assert!(b_node.lookup(&pid).is_none(), "remove on A must revoke pair on B");
-    assert!(h_node.lookup(&pid).is_none(), "remove on A must revoke pair on Hub");
+    assert!(
+        b_node.lookup(&pid).is_none(),
+        "remove on A must revoke pair on B"
+    );
+    assert!(
+        h_node.lookup(&pid).is_none(),
+        "remove on A must revoke pair on Hub"
+    );
     assert!(
         ghostex_pair_route::exchange(&pair, &copied_id, b"stolen-direct", false).is_err(),
         "copied identity must fail direct after remove on A"
@@ -1818,7 +1862,8 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     let mut backup_only_pair = pair.clone();
     backup_only_pair.ends[1].address.set_port(0);
     assert!(
-        ghostex_pair_route::exchange(&backup_only_pair, &copied_id, b"stolen-backup", true).is_err(),
+        ghostex_pair_route::exchange(&backup_only_pair, &copied_id, b"stolen-backup", true)
+            .is_err(),
         "copied identity must fail backup after remove on A"
     );
 
@@ -1880,7 +1925,8 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_without_memory_lease() {
+async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_without_memory_lease()
+{
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
     let (_dir, end_a) = temp_state("Sh5a");
@@ -1900,7 +1946,10 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
         .unwrap(),
     )
     .unwrap();
-    let first_ids_path = end_a.paths.app_state_dir.join("computer-first-server-ids.json");
+    let first_ids_path = end_a
+        .paths
+        .app_state_dir
+        .join("computer-first-server-ids.json");
     std::fs::create_dir_all(first_ids_path.parent().unwrap()).unwrap();
     std::fs::write(
         &first_ids_path,
@@ -2023,7 +2072,11 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
         .unwrap(),
     )
     .unwrap();
-    let links_path = end_a.paths.root_dir.join("security").join("server-links.json");
+    let links_path = end_a
+        .paths
+        .root_dir
+        .join("security")
+        .join("server-links.json");
     std::fs::create_dir_all(links_path.parent().unwrap()).unwrap();
     std::fs::write(
         &links_path,
@@ -2059,7 +2112,11 @@ async fn h5_corrupt_approved_pairs_file_fails_closed_on_restore() {
     crate::connected_computers::tests::reset();
     let (_dir, state) = temp_state("Sh5c");
 
-    let pair_file = state.paths.root_dir.join("pairing").join("approved-pairs.json");
+    let pair_file = state
+        .paths
+        .root_dir
+        .join("pairing")
+        .join("approved-pairs.json");
     std::fs::create_dir_all(pair_file.parent().unwrap()).unwrap();
     std::fs::write(&pair_file, b"{corrupt approved pairs json").unwrap();
 
@@ -2259,7 +2316,11 @@ async fn private_pair_participant() {
                     params,
                 )
                 .await;
-                assert_eq!(status, StatusCode::OK, "Owner could not manage the pair: {response}");
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "Owner could not manage the pair: {response}"
+                );
                 response["result"].clone()
             }
         };

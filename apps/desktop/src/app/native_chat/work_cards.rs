@@ -1,5 +1,5 @@
 //! A coordinator's work item cards under its replies (`workCards` in the chat core's document,
-//! gx-chat-core extras/work_cards.rs, which holds the user's decision): a card per item the turn
+//! gx-chat-core extras/work_cards/mod.rs, which holds the user's decision): a card per item the turn
 //! changed, with its status, where it stands, who has the ball and how long ago, and a card per
 //! ask with its answer buttons; an item's earlier cards and settled asks fold to one quiet line.
 //! The phone draws the same cards in apps/mobile/app/src/chat/native/cards/WorkCards.tsx.
@@ -189,7 +189,7 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
     // that only waits to be seen, Not needed on a to-do. None sends the agent anything now, and
     // neither shows a toast: Recent's Mark as unread brings them back. This menu (and the phone's swipe) is the only place they
-    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917). A
+    // live: the row has no button of its own for them (gx-chat-core work_cards/questions.rs, Q4917). A
     // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
     if row["dismiss"].is_object() {
         let label = row["dismissLabel"].as_str().unwrap_or("Dismiss");
@@ -886,7 +886,7 @@ impl NativeChatView {
         (motion, turn)
     }
 
-    /// The dock directly on the chat box (gx-chat-core work_cards.rs `dock`, which holds the user's
+    /// The dock directly on the chat box (gx-chat-core work_cards/dock.rs `dock`, which holds the user's
     /// decisions): a header, then one surface of compact rows, what needs him first, then blocked
     /// work and what the newest turn finished; at most `limit` rows, then "N more need you". A row
     /// shows its answer buttons (the recommended one starred); a click on it expands it in place to
@@ -1200,7 +1200,7 @@ impl NativeChatView {
             // CDXC:Coordinators 2026-11-24 DECISION:
             // User: combine Handled and Done into one Recent drawer ordered after Snoozed,
             // newest first, with the same row left inset for all drawers. Since 2026-11-25 it has no
-            // Archive all: it clears itself (gx-chat-core work_cards.rs, Q4915).
+            // Archive all: it clears itself (gx-chat-core work_cards/dock.rs, Q4915).
             // CDXC:Coordinators 2026-11-25 DECISION: User, of the Snoozed and Recent groups: "i
             // wish there was a way to tell that the items under snoozed and recent are part of
             // that group? i wanna still keep the alignment between all tho". They picked Q4969 C
@@ -2069,7 +2069,7 @@ impl NativeChatView {
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
     /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
-    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards.rs) and the line under it saying what it
+    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and the line under it saying what it
     /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
     /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
@@ -4494,7 +4494,7 @@ impl NativeChatView {
         column.into_any_element()
     }
 
-    /// One part of a card's bottom line (`chips` in gx-chat-core work_cards.rs `item_chips`).
+    /// One part of a card's bottom line (`chips` in gx-chat-core work_cards/actions.rs `item_chips`).
     /// A thread of an opened dock row as its agent's logo alone, at the left of the answers' line:
     /// its name (and state) is the tooltip, and a click opens the thread as the line's name did.
     pub(super) fn work_thread_logo(
@@ -4644,8 +4644,7 @@ impl NativeChatView {
     }
 
     /// Everything still running, as one quiet row ("Moving · 7" and their names) that opens to a
-    /// list; a row of the list goes to that item's newest card (gx-chat-core work_cards.rs
-    /// `moving_row`, which holds the user's Q2166).
+    /// list. Each row goes to that item's newest card (Q2166).
     fn work_moving_row(&self, card: &Value, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let s = p.scale;
         let key = text(card, "key");

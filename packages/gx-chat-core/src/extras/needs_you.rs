@@ -13,7 +13,7 @@
 //! session's dock above the chat box with Done and Reply, and a command as a chip the user clicks
 //! to copy; the phone gets the same row in the same change (copy also in the row's long-press
 //! menu), over the air.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/work_cards.rs (`dock_with` adds these rows),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/work_cards/dock.rs (`dock_with` adds these rows),
 //! apps/desktop/src/app/native_chat/work_cards.rs (`dock_row`'s command chip),
 //! apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`'s command chip).
 

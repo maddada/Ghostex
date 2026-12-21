@@ -107,10 +107,9 @@ impl Caller {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
             {
-                if let Some(principal) = session_tokens
-                    .resolve(owner_header)
-                    .or_else(|| session_tokens.resolve_door(owner_header, crate::security::now_ms()))
-                {
+                if let Some(principal) = session_tokens.resolve(owner_header).or_else(|| {
+                    session_tokens.resolve_door(owner_header, crate::security::now_ms())
+                }) {
                     return Self::Principal(principal);
                 }
             }
