@@ -315,6 +315,12 @@ pub fn overall(value: &dyn Fn(&str) -> Value) -> Option<Preset> {
         .find(|preset| matches.iter().all(|area| area.contains(preset)))
 }
 
+/// What the computer and the web say when a hotkey asks for the switch Regular does not offer
+/// (`offers_switch_to_terminal_based`).
+pub const SWITCH_NOT_OFFERED_TITLE: &str = "Regular keeps chats Native";
+pub const SWITCH_NOT_OFFERED_DETAIL: &str =
+    "To switch to Terminal-based, pick Chill or Advanced in Settings > Experience.";
+
 /// Whether a Native chat offers Switch to Terminal-based, read from a settings file's saved keys
 /// (`settings`; a key it does not hold reads as its default). Off only while the whole of
 /// Experience is on Regular, as the Experience row shows it.

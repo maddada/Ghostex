@@ -253,10 +253,16 @@ impl GhostexGpuiApp {
         };
         // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
         // packages/settings-catalog/src/experience.rs): the chat core already drops its rows and
-        // buttons, and a hotkey or menu that still asks does nothing.
+        // buttons, and a hotkey or menu that still asks is told why.
         if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
             crate::shared_settings::shared_sidebar_settings_snapshot().object(),
         ) {
+            self.dispatch_gpui_workspace_action_toast(
+                "info",
+                ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_TITLE,
+                ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_DETAIL,
+                cx,
+            );
             return true;
         }
         let confirmation = if is_working {
