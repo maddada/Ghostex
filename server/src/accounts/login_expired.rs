@@ -274,7 +274,13 @@ fn observe(
         let started_epoch = super::epoch::current(&id);
         let pre_marked_raw = account.login_expired_at.clone();
         let pre_confirmed_raw = account.login_confirmed_at.clone();
-        (registry, id, started_epoch, pre_marked_raw, pre_confirmed_raw)
+        (
+            registry,
+            id,
+            started_epoch,
+            pre_marked_raw,
+            pre_confirmed_raw,
+        )
     };
     let marked_at = millis(pre_marked_raw.as_deref());
     let card = crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)

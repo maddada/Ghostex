@@ -977,8 +977,7 @@ fn read_published_page_summary_with_mode(
             {
                 indexed
             } else {
-                let Some(tags) =
-                    super::questions::stored_page_tags_checked(gxserver_state_dir, id)
+                let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id)
                 else {
                     return PublishedPageSummaryRead::ReadFailed;
                 };

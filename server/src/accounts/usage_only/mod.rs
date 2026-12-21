@@ -476,10 +476,15 @@ pub(crate) fn rows(
         .collect();
     let active: Vec<_> = snapshotted
         .iter()
-        .filter(|(account, _)| !account.user_disabled && (!sidebar_only || account.show_in_titlebar))
+        .filter(|(account, _)| {
+            !account.user_disabled && (!sidebar_only || account.show_in_titlebar)
+        })
         .cloned()
         .collect();
-    let accounts: Vec<_> = snapshotted.into_iter().map(|(account, _)| account).collect();
+    let accounts: Vec<_> = snapshotted
+        .into_iter()
+        .map(|(account, _)| account)
+        .collect();
     let mut now = Vec::new();
     let mut later = Vec::new();
     for (account, started_epoch) in active {

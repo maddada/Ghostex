@@ -297,7 +297,10 @@ pub(super) fn indexed_question_tags(
     }
     let html_path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
     let (len, secs, nanos) = html_fingerprint(&html_path)?;
-    if record.get("indexedHtmlLen").and_then(serde_json::Value::as_u64) != Some(len)
+    if record
+        .get("indexedHtmlLen")
+        .and_then(serde_json::Value::as_u64)
+        != Some(len)
         || record
             .get("indexedHtmlMtimeSecs")
             .and_then(serde_json::Value::as_u64)

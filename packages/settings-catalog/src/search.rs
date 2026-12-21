@@ -164,7 +164,8 @@ pub fn row_matches_exact_name_with<F>(query_words: &[Vec<char>], title: &str, tr
 where
     F: for<'a> Fn(&'a str) -> &'a str,
 {
-    !query_words.is_empty() && (words_of(title) == query_words || words_of(tr(title)) == query_words)
+    !query_words.is_empty()
+        && (words_of(title) == query_words || words_of(tr(title)) == query_words)
 }
 
 /// Result of searching one Settings section.
@@ -333,7 +334,8 @@ mod tests {
 
     #[test]
     fn word_matching_rules_prefix_plural_and_single_typo() {
-        let finds = |query: &str, text: &str| SearchPattern::new(query).matches_with(text, false, &id);
+        let finds =
+            |query: &str, text: &str| SearchPattern::new(query).matches_with(text, false, &id);
         assert!(finds("notif", "Notifications"));
         assert!(finds("notifcations", "Notifications"));
         assert!(finds("spaces", "Go to Space 1"));
@@ -415,24 +417,26 @@ mod tests {
             }
         }
         let pattern = SearchPattern::new("monospace font");
-        let found = general_sections(Platform::MacOs).into_iter().any(|section| {
-            section.settings.into_iter().any(|row| {
-                let option_refs: Vec<&str> = row
-                    .options
-                    .iter()
-                    .flat_map(|o| [o.label.as_str(), o.value.as_str()])
-                    .collect();
-                row.key == "terminalFontFamily"
-                    && item_matches_with(
-                        &pattern,
-                        &row.title,
-                        &row.subtitle,
-                        &option_refs,
-                        &row.keywords,
-                        &id,
-                    )
-            })
-        });
+        let found = general_sections(Platform::MacOs)
+            .into_iter()
+            .any(|section| {
+                section.settings.into_iter().any(|row| {
+                    let option_refs: Vec<&str> = row
+                        .options
+                        .iter()
+                        .flat_map(|o| [o.label.as_str(), o.value.as_str()])
+                        .collect();
+                    row.key == "terminalFontFamily"
+                        && item_matches_with(
+                            &pattern,
+                            &row.title,
+                            &row.subtitle,
+                            &option_refs,
+                            &row.keywords,
+                            &id,
+                        )
+                })
+            });
         assert!(found);
     }
 }
