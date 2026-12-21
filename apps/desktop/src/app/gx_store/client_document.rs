@@ -611,7 +611,9 @@ impl GhostexGpuiApp {
             return;
         }
         D::host(self).push_waits = 0;
-        let (document, revision) = D::host(self).sync.push_started();
+        let Some((document, revision)) = D::host(self).sync.try_start_push() else {
+            return;
+        };
         D::host(self).counters.pushes += 1;
         let params = serde_json::json!({ "state": document });
         let background = cx.background_executor().clone();

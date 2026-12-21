@@ -514,7 +514,7 @@ pub(crate) fn gpui_remote_gxserver_project_path_by_id_from_endpoint(
     let result = gpui_remote_gxserver_rpc_result(
         target,
         endpoint,
-        &serde_json::json!({}),
+        &serde_json::json!({"omitHistory":true,"onlyProjectId":project_id}),
         Duration::from_secs(10),
     )?;
     Ok(result

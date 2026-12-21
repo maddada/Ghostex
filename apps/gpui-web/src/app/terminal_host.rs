@@ -103,6 +103,60 @@ impl GhostexGpuiApp {
         let shows_terminal = open
             .as_ref()
             .is_some_and(|session| self.web_shows_terminal(session));
+        // Keep the drafts and in-flight sends. Pause the same document work a
+        // hidden desktop pane pauses. A terminal viewer can simply reattach.
+        let side = self.web_side_chat_shown().cloned();
+        // Apply the desktop idle and oversized thresholds to clean, hidden
+        // chats. A tab keeps its drafts and any work the server hasn't recorded.
+        self.native_chats.retain(|key, (_, view)| {
+            if Some(key) == open.as_ref()
+                || Some(key) == side.as_ref()
+                || !self.paused_chats.contains(key)
+            {
+                return true;
+            }
+            let view = view.read(cx);
+            let limit = if view.items.len() > 1200
+                || view.runtime.as_ref().is_some_and(|r| r.is_oversized())
+            {
+                60
+            } else {
+                300
+            };
+            !view
+                .last_render
+                .is_some_and(|at| at.elapsed().as_secs() >= limit)
+                || !view.draft.is_empty()
+                || view.holds_unrecorded_send()
+                || view.has_unfinished_composer_uploads()
+        });
+        self.paused_chats
+            .retain(|key| self.native_chats.contains_key(key));
+        for (session, (_, view)) in &self.native_chats {
+            let paused = (Some(session) != open.as_ref() || shows_terminal)
+                && Some(session) != side.as_ref();
+            if paused == self.paused_chats.contains(session) {
+                continue;
+            }
+            if view.read(cx).runtime.is_none() {
+                continue;
+            }
+            if paused {
+                self.paused_chats.insert(session.clone());
+            } else {
+                self.paused_chats.remove(session);
+            }
+            view.update(cx, |view, cx| {
+                if let Some(runtime) = &view.runtime {
+                    runtime.set_paused(paused);
+                }
+                if paused {
+                    view.trim_caches_for_pause(cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        }
         for (session, view) in &self.terminals {
             let state = match open.as_ref() {
                 Some(open) if open == session && shows_terminal => "visible",
@@ -119,5 +173,7 @@ impl GhostexGpuiApp {
                 }
             });
         }
+        self.terminals
+            .retain(|key, _| Some(key) == open.as_ref() || Some(key) == side.as_ref());
     }
 }

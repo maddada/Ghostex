@@ -55,7 +55,7 @@ pub(crate) enum UnifiedCardLine {
 #[derive(Clone, Debug)]
 pub(crate) struct UnifiedShelfView {
     pub(crate) shelf: UnifiedShelf,
-    pub(crate) cards: Vec<UnifiedCard>,
+    pub(crate) cards: Arc<Vec<UnifiedCard>>,
 }
 
 /// One project's header and what sits under it, while Group by Project is on.
@@ -64,7 +64,7 @@ pub(crate) struct UnifiedGroupView {
     pub(crate) repo_key: String,
     pub(crate) label: String,
     /// Pinned then the rest, in the order they last came back to the user.
-    pub(crate) cards: Vec<UnifiedCard>,
+    pub(crate) cards: Arc<Vec<UnifiedCard>>,
     /// Its own Working, Snoozed and Parked; an empty shelf is left out.
     pub(crate) shelves: Vec<UnifiedShelfView>,
     pub(crate) count: usize,
@@ -79,7 +79,7 @@ pub(crate) struct UnifiedGroupView {
 pub(crate) struct UnifiedStatusProjectView {
     pub(crate) repo_key: String,
     pub(crate) label: String,
-    pub(crate) cards: Vec<UnifiedCard>,
+    pub(crate) cards: Arc<Vec<UnifiedCard>>,
 }
 
 /// One group of Group sessions by tags: its header and its cards, or its projects' headings with
@@ -89,7 +89,7 @@ pub(crate) struct UnifiedStatusGroupView {
     pub(crate) head: UnifiedGroupHead,
     /// Top-level cards, one per coordinator tree, never its threads.
     pub(crate) count: usize,
-    pub(crate) cards: Vec<UnifiedCard>,
+    pub(crate) cards: Arc<Vec<UnifiedCard>>,
     pub(crate) projects: Vec<UnifiedStatusProjectView>,
 }
 
@@ -107,9 +107,9 @@ impl UnifiedStatusGroupView {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UnifiedSidebarSnapshot {
     /// Sessions never sent a message that hold unsent text, newest first, above everything.
-    pub(crate) drafts: Vec<UnifiedCard>,
+    pub(crate) drafts: Arc<Vec<UnifiedCard>>,
     /// Pinned then the rest, in the order they last came back to the user.
-    pub(crate) list: Vec<UnifiedCard>,
+    pub(crate) list: Arc<Vec<UnifiedCard>>,
     /// Working, Snoozed and Parked, in that order; an empty shelf is left out.
     pub(crate) shelves: Vec<UnifiedShelfView>,
     /// While Group by Project is on, the whole list; `list` and `shelves` are empty then.
@@ -117,9 +117,9 @@ pub(crate) struct UnifiedSidebarSnapshot {
     /// While Group sessions by tags is on: the pinned cards above the groups, then
     /// `status_groups`, then `ungrouped` (cards no enabled entry applies to, unheaded), then
     /// `shelves` (Snoozed and Parked). `list` and `groups` are empty then.
-    pub(crate) pinned: Vec<UnifiedCard>,
+    pub(crate) pinned: Arc<Vec<UnifiedCard>>,
     pub(crate) status_groups: Vec<UnifiedStatusGroupView>,
-    pub(crate) ungrouped: Vec<UnifiedCard>,
+    pub(crate) ungrouped: Arc<Vec<UnifiedCard>>,
     pub(crate) options: UnifiedFilterOptions,
     pub(crate) filter: UnifiedFilter,
     /// Sessions before the filter.
@@ -155,7 +155,7 @@ impl UnifiedSidebarSnapshot {
     pub(crate) fn has_running_timer(&self) -> bool {
         self.drafts
             .iter()
-            .chain(&self.list)
+            .chain(self.list.iter())
             .chain(self.shelves.iter().flat_map(|shelf| shelf.cards.iter()))
             .chain(self.groups.iter().flat_map(|group| {
                 group
@@ -163,13 +163,13 @@ impl UnifiedSidebarSnapshot {
                     .iter()
                     .chain(group.shelves.iter().flat_map(|shelf| shelf.cards.iter()))
             }))
-            .chain(&self.pinned)
+            .chain(self.pinned.iter())
             .chain(
                 self.status_groups
                     .iter()
                     .flat_map(UnifiedStatusGroupView::all_cards),
             )
-            .chain(&self.ungrouped)
+            .chain(self.ungrouped.iter())
             .any(|card| {
                 card.status == Some(UnifiedStatus::Working)
                     || card.row.timing.quota_resets_at_ms.is_some()

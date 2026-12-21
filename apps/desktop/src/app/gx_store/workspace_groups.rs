@@ -617,7 +617,10 @@ impl GhostexGpuiApp {
     }
 
     fn gx_store_push_workspace_groups(&mut self, cx: &mut gpui::Context<Self>) {
-        let (document, revision) = self.gx_store.workspace_groups.sync.push_started();
+        let Some((document, revision)) = self.gx_store.workspace_groups.sync.try_start_push()
+        else {
+            return;
+        };
         self.gx_store.workspace_groups.counters.pushes += 1;
         let params = serde_json::json!({ "state": document });
         let background = cx.background_executor().clone();

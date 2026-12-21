@@ -40,22 +40,26 @@ fn parse_closed_at(value: &Value) -> i64 {
 
 /// `sortRecentProjects`: open first, then newest, then by title.
 fn sort_projects(projects: &mut [&Value]) {
-    projects.sort_by(|left, right| {
-        let open = is_open(right).cmp(&is_open(left));
-        if open != std::cmp::Ordering::Equal {
-            return open;
-        }
-        let stamp = |project: &Value| {
-            parse_closed_at(if is_open(project) {
-                &project["updatedAt"]
+    let mut keyed: Vec<_> = projects
+        .iter()
+        .map(|&p| {
+            let open = is_open(p);
+            let stamp = parse_closed_at(if open {
+                &p["updatedAt"]
             } else {
-                &project["recentClosedAt"]
-            })
-        };
-        stamp(right)
-            .cmp(&stamp(left))
-            .then_with(|| locale_compare(text(left, "title"), text(right, "title")))
+                &p["recentClosedAt"]
+            });
+            (open, stamp, p)
+        })
+        .collect();
+    keyed.sort_by(|l, r| {
+        r.0.cmp(&l.0)
+            .then_with(|| r.1.cmp(&l.1))
+            .then_with(|| locale_compare(text(l.2, "title"), text(r.2, "title")))
     });
+    for (slot, (_, _, project)) in projects.iter_mut().zip(keyed) {
+        *slot = project;
+    }
 }
 
 /// `filterRecentProjects`: every term of the query in the title or the path.

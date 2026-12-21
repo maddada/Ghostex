@@ -63,6 +63,7 @@ pub struct ChatCore {
     /// Whether `parts.items` is the projection's current list, so a publish the projection did not
     /// rebuild for can keep it instead of copying and comparing every row again.
     parts_items_current: bool,
+    parts_object_counter: u64,
     /// The document parts kept with their inputs, reused by every assembly while those hold.
     assemble_cache: crate::document::AssembleCache,
     /// A hidden chat's held-back rebuild ([`HiddenRebuild`]).
@@ -691,7 +692,26 @@ impl ChatCore {
         // row by row on every publish was most of a keystroke's cost on a long chat.
         let keep_items =
             !rebuilt && self.parts_items_current && !self.state.transcript_view.items.is_empty();
-        let parts = if keep_items {
+        // No projection and no new pending/deferred objects: the rail and row
+        // identities are identical. Only the side viewer and detail panel can move.
+        let reuse =
+            keep_items && self.parts_object_counter == self.state.messages.deferred_object_counter;
+        let parts = if reuse {
+            let subagent_items = crate::extras::subagent_rows(&self.state, &self.context);
+            let row_details = crate::transcript::row_details(&self.state, &self.context);
+            if self.published_once
+                && document == self.document
+                && subagent_items == self.parts.subagent_items
+                && row_details == self.parts.row_details
+            {
+                return;
+            }
+            FrameParts {
+                subagent_items,
+                row_details,
+                ..std::mem::take(&mut self.parts)
+            }
+        } else if keep_items {
             let items = std::mem::take(&mut self.parts.items);
             frame_parts_with_items(&self.state, &self.context, items)
         } else {
@@ -707,7 +727,8 @@ impl ChatCore {
         // the row details still ship whenever they change, on their own channels.
         let document_moved = !self.published_once || document != self.document;
         // Compared only when the answer matters: a rebuild publishes whatever the parts say.
-        let parts_unchanged = !document_moved
+        let parts_unchanged = !reuse
+            && !document_moved
             && !rebuilt
             && if keep_items {
                 parts.item_identities == self.parts.item_identities
@@ -725,6 +746,7 @@ impl ChatCore {
         }
         self.document = document;
         self.parts = parts;
+        self.parts_object_counter = self.state.messages.deferred_object_counter;
         self.parts_items_current = !self.state.transcript_view.items.is_empty();
         if std::mem::take(&mut self.state.transcript_view.projection_rebuilt) {
             self.state.transcript_view.projection_revision += 1;

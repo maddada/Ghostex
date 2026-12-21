@@ -184,6 +184,7 @@ pub(crate) const WEEKDAYS: [&str; 7] = [
 #[derive(Clone, Debug)]
 pub(crate) struct AutomationDraft {
     pub(crate) id: Option<String>,
+    new_id: String,
     pub(crate) created_at: Option<String>,
     pub(crate) agent_id: String,
     pub(crate) cron_expression: String,
@@ -228,6 +229,7 @@ impl AutomationDraft {
     pub(crate) fn new(agent_id: String, project_id: String, can_use_worktrees: bool) -> Self {
         Self {
             id: None,
+            new_id: format!("automation-{}", uuid::Uuid::new_v4()),
             created_at: None,
             agent_id,
             cron_expression: "*/15 * * * *".to_string(),
@@ -528,7 +530,7 @@ impl AutomationDraft {
             "id": self
                 .id
                 .clone()
-                .unwrap_or_else(|| format!("automation-{}", uuid::Uuid::new_v4())),
+                .unwrap_or_else(||self.new_id.clone()),
             "name": name,
             "projectIds": [project_id],
             "prompt": prompt,

@@ -692,17 +692,22 @@ pub(crate) fn chat_find_query(query: &str, chat_match: &Value) -> Option<String>
         return None;
     }
     let snippet = chat_match["snippet"].as_str().unwrap_or("");
-    let snippet_lower = snippet.to_lowercase().replace(['\u{2018}', '\u{2019}'], "'");
+    let snippet_lower = snippet
+        .to_lowercase()
+        .replace(['\u{2018}', '\u{2019}'], "'");
     let highlight_slice = || -> Option<String> {
-        chat_match["highlights"].as_array()?.iter().find_map(|range| {
-            let start = range.get(0)?.as_u64()? as usize;
-            let end = range.get(1)?.as_u64()? as usize;
-            (start < end
-                && end <= snippet.len()
-                && snippet.is_char_boundary(start)
-                && snippet.is_char_boundary(end))
-            .then(|| snippet[start..end].to_string())
-        })
+        chat_match["highlights"]
+            .as_array()?
+            .iter()
+            .find_map(|range| {
+                let start = range.get(0)?.as_u64()? as usize;
+                let end = range.get(1)?.as_u64()? as usize;
+                (start < end
+                    && end <= snippet.len()
+                    && snippet.is_char_boundary(start)
+                    && snippet.is_char_boundary(end))
+                .then(|| snippet[start..end].to_string())
+            })
     };
     let joined = words.join(" ");
     if words.len() == 1 {
@@ -947,21 +952,21 @@ pub(crate) fn visible_items<'a>(
                 && (!external_only || session["externalSession"].as_bool().unwrap_or(false))
         })
         .collect();
-    let mut closed = filter_previous(previous, query, &state.tag_filters, &catalog, chat_search);
-    closed.sort_by(|(left, _), (right, _)| {
-        timestamp_of(&right["closedAt"])
-            .cmp(&timestamp_of(&left["closedAt"]))
-            .then_with(|| {
-                locale_compare(
-                    left["historyId"].as_str().unwrap_or(""),
-                    right["historyId"].as_str().unwrap_or(""),
-                )
-            })
+    let mut closed = filter_previous(previous, query, &state.tag_filters, &catalog, chat_search)
+        .into_iter()
+        .map(|(row, matched)| (timestamp_of(&row["closedAt"]), row, matched))
+        .collect::<Vec<_>>();
+    closed.sort_by(|l, r| {
+        r.0.cmp(&l.0).then_with(|| {
+            locale_compare(
+                l.1["historyId"].as_str().unwrap_or(""),
+                r.1["historyId"].as_str().unwrap_or(""),
+            )
+        })
     });
     let has_filters = has_tag_filters || !state.project_id.is_empty() || external_only;
     let cutoff = state.history_anchor_ms - state.history_window_count * SESSIONS_VISIBLE_WINDOW_MS;
-    for (session, title_matched) in closed {
-        let closed_at = timestamp_of(&session["closedAt"]);
+    for (closed_at, session, title_matched) in closed {
         let chat_match = chat_search
             .then(|| session.get("chatMatch").filter(|found| found.is_object()))
             .flatten();

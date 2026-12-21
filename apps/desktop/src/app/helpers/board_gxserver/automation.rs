@@ -94,12 +94,12 @@ pub(crate) fn gpui_list_gxserver_domain_projects(
         Some(target) => gpui_remote_gxserver_rpc_result(
             target,
             "/api/listProjects",
-            &serde_json::json!({}),
+            &serde_json::json!({"omitHistory":true}),
             Duration::from_secs(30),
         )?,
         None => gpui_gxserver_rpc_result(
             "/api/listProjects",
-            &serde_json::json!({}),
+            &serde_json::json!({"omitHistory":true}),
             Duration::from_secs(30),
         )?,
     };
@@ -281,6 +281,7 @@ pub(crate) fn gpui_project_board_automation_result(
             serde_json::Value::Bool(gpui_automation_remove_worktree_from_payload(request)),
         );
     }
+    params.insert("activeTargetsOnly".into(), serde_json::Value::Bool(true));
     let state = gpui_automation_rpc_automation_state(
         remote_target.as_ref(),
         endpoint,
@@ -292,62 +293,67 @@ pub(crate) fn gpui_project_board_automation_result(
 pub(crate) fn gpui_automation_all_projects_state(
     scope: &GpuiAutomationBoardScope,
 ) -> Result<serde_json::Value, String> {
-    /*
-    macOS `createAllProjectGxserverAutomationsBridgeState` parity for a client
-    with no native project registry: aggregate per-project gxserver automation
-    states across the daemon's registered target projects. Agents come from the
-    per-project states (the daemon builds them from the same HUD source macOS
-    seeds from), and per-project read failures skip that project like the
-    macOS `Promise.allSettled` walk.
-    */
+    // A shared overview on current servers. An older server returns its usual
+    // single-project state, so keep the per-project fallback for it.
     // CDXC:GBots 2026-11-09 DECISION: User: "pls fully hide gbots if disabled in experimental under extensions". While GBots are off their routines stay out of All projects; a GBot's folder is marked `launchSettings.gbotsBotId` (server/src/gbots/project.rs).
     let gbots_on = crate::app::native_sidebar::gbots_rows::gbots_on();
-    let target_projects: Vec<(String, String)> = gpui_list_gxserver_domain_projects(None)?
-        .iter()
-        .filter(|project| gbots_on || !project["launchSettings"]["gbotsBotId"].is_string())
-        .filter(|project| {
-            let project_id = project
-                .get("projectId")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let path = project
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            project_id != GPUI_QUICK_AUTOMATIONS_PROJECT_ID
-                && !path.trim().is_empty()
-                && project
-                    .get("isRecentProject")
-                    .and_then(serde_json::Value::as_bool)
-                    != Some(true)
-                && project
-                    .get("visibility")
+    let mut overview = gpui_automation_rpc_automation_state(
+        None,
+        "/api/readAutomationState",
+        &serde_json::json!({"overview":true,"includeGBots":gbots_on}),
+    )?;
+    let states = if let Some(rows) = overview
+        .get_mut("projectStates")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        std::mem::take(rows)
+    } else {
+        let target_projects: Vec<(String, String)> = gpui_list_gxserver_domain_projects(None)?
+            .iter()
+            .filter(|project| gbots_on || !project["launchSettings"]["gbotsBotId"].is_string())
+            .filter(|project| {
+                let project_id = project
+                    .get("projectId")
                     .and_then(serde_json::Value::as_str)
-                    != Some("hidden")
-                && project
-                    .get("systemKind")
+                    .unwrap_or_default();
+                let path = project
+                    .get("path")
                     .and_then(serde_json::Value::as_str)
-                    != Some("remoteAttachCarrier")
-        })
-        .filter_map(|project| {
-            let project_id = project
-                .get("projectId")
-                .and_then(serde_json::Value::as_str)?;
-            let path = project.get("path").and_then(serde_json::Value::as_str)?;
-            Some((project_id.to_string(), path.to_string()))
-        })
-        .collect();
-    let states: Vec<serde_json::Value> = target_projects
-        .iter()
-        .filter_map(|(project_id, path)| {
-            gpui_automation_rpc_automation_state(
-                None,
-                "/api/readAutomationState",
-                &serde_json::json!({ "projectId": project_id, "projectPath": path }),
-            )
-            .ok()
-        })
-        .collect();
+                    .unwrap_or_default();
+                project_id != GPUI_QUICK_AUTOMATIONS_PROJECT_ID
+                    && !path.trim().is_empty()
+                    && project
+                        .get("isRecentProject")
+                        .and_then(serde_json::Value::as_bool)
+                        != Some(true)
+                    && project
+                        .get("visibility")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("hidden")
+                    && project
+                        .get("systemKind")
+                        .and_then(serde_json::Value::as_str)
+                        != Some("remoteAttachCarrier")
+            })
+            .filter_map(|project| {
+                let project_id = project
+                    .get("projectId")
+                    .and_then(serde_json::Value::as_str)?;
+                let path = project.get("path").and_then(serde_json::Value::as_str)?;
+                Some((project_id.to_string(), path.to_string()))
+            })
+            .collect();
+        target_projects
+            .iter()
+            .map(|(project_id, path)| {
+                gpui_automation_rpc_automation_state(
+                    None,
+                    "/api/readAutomationState",
+                    &serde_json::json!({ "projectId": project_id, "projectPath": path }),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let mut agents: Vec<serde_json::Value> = Vec::new();
     let mut seen_agent_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut automations: Vec<serde_json::Value> = Vec::new();
@@ -410,23 +416,7 @@ pub(crate) fn gpui_automation_all_projects_state(
     let first_state = states.first();
     let projects = first_state
         .and_then(|state| state.get("projects").cloned())
-        .unwrap_or_else(|| {
-            serde_json::Value::Array(
-                target_projects
-                    .iter()
-                    .map(|(project_id, path)| {
-                        serde_json::json!({
-                            "canUseWorktrees": false,
-                            "label": path.rsplit('/').next().unwrap_or(project_id),
-                            "path": path,
-                            "projectId": project_id,
-                            "worktreeUnavailableReason":
-                                "Open the project Automate view to use worktree mode.",
-                        })
-                    })
-                    .collect(),
-            )
-        });
+        .unwrap_or_else(|| serde_json::json!([]));
     Ok(serde_json::json!({
         "agents": agents,
         "automations": automations,

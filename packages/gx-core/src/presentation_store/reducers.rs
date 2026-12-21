@@ -67,8 +67,15 @@ pub(super) fn upsert_session(
         (Some(previous), Some(current)) => tab_listing(previous) != tab_listing(current),
         _ => false,
     };
+    let moved = previous.as_ref().is_none_or(|previous| {
+        previous.group_id != group_id
+            || loaded
+                .sessions
+                .get(&project_id, &session_id)
+                .is_none_or(|current| previous.sort_key != current.sort_key)
+    });
     let mut order_changed =
-        loaded.rebuild_group_session_ids(&project_id, &group_id) || listing_changed;
+        (moved && loaded.rebuild_group_session_ids(&project_id, &group_id)) || listing_changed;
     if let Some(previous) = previous.filter(|previous| previous.group_id != group_id) {
         order_changed |= loaded.rebuild_group_session_ids(&project_id, &previous.group_id);
     }

@@ -413,9 +413,13 @@ impl GhostexGpuiApp {
 
 /// `listGpuiProjectBoardDomainProjects`: fresh, so other clients' link writes are visible.
 pub(super) async fn list_projects(context: &BoardContext) -> BoardResult<Vec<Value>> {
-    let response = gx_rpc(context.gxserver_target()?, "/api/listProjects", json!({}))
-        .await
-        .map_err(|error| error.message)?;
+    let response = gx_rpc(
+        context.gxserver_target()?,
+        "/api/listProjects",
+        json!({"omitHistory":true}),
+    )
+    .await
+    .map_err(|error| error.message)?;
     Ok(response
         .get("projects")
         .and_then(Value::as_array)

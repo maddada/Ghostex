@@ -314,6 +314,7 @@ pub(crate) fn gpui_sidebar_command_mutation_params(
     write: &GpuiSidebarCommandMetadataWrite,
 ) -> serde_json::Value {
     let mut params = serde_json::Map::new();
+    params.insert("confirmationOnly".into(), serde_json::Value::Bool(true));
     params.insert(
         "target".to_string(),
         serde_json::Value::String(write.scope().mutation_target().to_string()),

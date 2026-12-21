@@ -158,7 +158,7 @@ impl GhostexGpuiApp {
                             return gpui_remote_gxserver_rpc_result(
                                 &target,
                                 "/api/listProjects",
-                                &serde_json::json!({}),
+                                &serde_json::json!({"checkOnly":true}),
                                 CHECK_TIMEOUT,
                             )
                             .is_ok();

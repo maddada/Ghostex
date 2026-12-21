@@ -38,9 +38,12 @@ pub(crate) fn list_projects(
     endpoint: &Endpoint,
     auth_token: &str,
     compress: bool,
-) -> Result<Vec<Value>, String> {
-    let body = serde_json::to_string(&RpcRequest::new(json!({})))
-        .map_err(|error| format!("could not encode the request: {error}"))?;
+    known: Option<&str>,
+) -> Result<Option<(Vec<Value>, Option<String>)>, String> {
+    let body = serde_json::to_string(&RpcRequest::new(
+        json!({"omitHistory":true,"includeProjectsRevision":true,"knownProjectsRevision":known}),
+    ))
+    .map_err(|error| format!("could not encode the request: {error}"))?;
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
     ghostex_paths::loopback_owner::check_host_port(&endpoint.host, endpoint.port)
         .map_err(|error| error.to_string())?;
@@ -100,8 +103,19 @@ pub(crate) fn list_projects(
         )),
         // `get_mut`, never `result["projects"]`: indexing a result that is not an object panics.
         Ok(RpcResponse::Success(mut success)) => {
+            let revision = success
+                .result
+                .get("projectsRevision")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if known.is_some()
+                && revision.as_deref() == known
+                && success.result.get("projectsCurrent") == Some(&Value::Bool(true))
+            {
+                return Ok(None);
+            }
             match success.result.get_mut("projects").map(Value::take) {
-                Some(Value::Array(projects)) => Ok(projects),
+                Some(Value::Array(projects)) => Ok(Some((projects, revision))),
                 Some(_) => Err("`projects` in the response is not a list".to_string()),
                 None => Err("the response has no `projects` list".to_string()),
             }

@@ -968,7 +968,9 @@ fn apply_read_result(
     let moved = side_state_moves(state, read.lifecycle.as_ref(), true, &read.state)
         || carries_new_agents(read);
     apply_draft_agent_carriage(state, read);
+    let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);
+    state.messages.snapshot = Some(folded);
     if moved || before != FrameIdentity::capture(state) {
         state.core.request_render();
     }

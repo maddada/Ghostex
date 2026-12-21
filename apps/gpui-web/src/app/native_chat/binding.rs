@@ -12,7 +12,8 @@ impl GhostexGpuiApp {
         if let Some((_, view)) = self.native_chats.get(session) {
             return view.clone();
         }
-        let shell_session_id = TerminalSessionId(self.native_chats.len() as u64 + 1);
+        self.next_chat_id += 1;
+        let shell_session_id = TerminalSessionId(self.next_chat_id);
         // A Cloud Box session's chat talks to the box's own gxserver (`gx_store/cloud_boxes.rs`).
         let machine_id = session
             .machine

@@ -837,7 +837,7 @@ impl GhostexGpuiApp {
     /// laid out or prepainted on every scroll or 1-second timer tick.
     pub(super) fn render_native_unified_card_list(
         &self,
-        cards: &[UnifiedCard],
+        cards: &std::sync::Arc<Vec<UnifiedCard>>,
         slim_shelf: Option<ghostex_gx_core::unified_sidebar::UnifiedShelf>,
         hud: &Value,
         appearance: &SidebarAppearance,
@@ -848,7 +848,7 @@ impl GhostexGpuiApp {
         }
         if cards.len() <= 10 {
             let mut col = gpui_component::v_flex().w_full();
-            for card in cards {
+            for card in cards.iter() {
                 col = col.child(match slim_shelf {
                     Some(shelf) => {
                         self.render_native_unified_slim_row(card, shelf, hud, appearance, cx)
@@ -859,7 +859,7 @@ impl GhostexGpuiApp {
             return col.into_any_element();
         }
         let scale = appearance.scale;
-        let cards_rc: std::rc::Rc<[UnifiedCard]> = cards.to_vec().into();
+        let cards_rc = cards.clone();
         let one_line = one_line_cards(hud);
         let heights: std::rc::Rc<[f32]> = cards_rc
             .iter()
