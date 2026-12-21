@@ -119,6 +119,8 @@ impl NativeChatView {
                 gpui::svg()
                     .path(if stop {
                         "titlebar/player-stop.svg"
+                    } else if self.snapshot["sendWillQueue"] == true {
+                        "titlebar/clock.svg"
                     } else {
                         "titlebar/arrow-up.svg"
                     })
@@ -161,6 +163,8 @@ impl NativeChatView {
                 label
             };
             (label.into(), String::new())
+        } else if self.snapshot["sendWillQueue"] == true {
+            ("Queue".into(), chord(super::keyboard::send_shortcut()))
         } else {
             ("Send".into(), chord(super::keyboard::send_shortcut()))
         };
@@ -264,6 +268,8 @@ impl NativeChatView {
                 gpui::svg()
                     .path(if stop {
                         "titlebar/player-stop.svg"
+                    } else if self.snapshot["sendWillQueue"] == true {
+                        "titlebar/clock.svg"
                     } else {
                         "titlebar/arrow-up.svg"
                     })

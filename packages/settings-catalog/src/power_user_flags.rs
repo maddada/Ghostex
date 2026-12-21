@@ -103,6 +103,7 @@ pub const PAGES: &[PageFlags] = &[
             "workItemTopics",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
+            "chatQueueWhileWorking",
             "chatInboxReplyArrow",
             "markedHandoversStyle",
             "markedHandoversEmoji",
@@ -379,6 +380,10 @@ pub fn level_is_advanced(value: &dyn Fn(&str) -> Value) -> bool {
     value(LEVEL_KEY).as_str() == Some("advanced")
 }
 
+// CDXC:Settings 2026-12-21 DECISION: Q2195, Queue while working stays hidden outside
+// Advanced, even when it or another Chat flag has changed. Keep the saved choice in effect.
+const ADVANCED_ONLY: &str = "chatQueueWhileWorking";
+
 /// Whether page `page` shows its Power User Flags section: on Advanced, or while one of its flags
 /// differs from its default (`is_modified`) and its row exists on `platform` (`read` gives another
 /// setting's saved value as text, for rows another setting hides; `availability::row_hidden`).
@@ -393,7 +398,8 @@ pub fn page_shown(
 ) -> bool {
     advanced
         || keys_of(page).iter().any(|key| {
-            is_modified(key)
+            *key != ADVANCED_ONLY
+                && is_modified(key)
                 && !availability::row_hidden(platform, key, read)
                 && !(*key == PROMPT_AGENT_SETTING_KEY
                     && read(PROMPT_AGENT_SETTING_KEY) == read(DEFAULT_AGENT_SETTING_KEY))
@@ -412,8 +418,14 @@ pub fn hidden_keys(
     }
     PAGES
         .iter()
-        .filter(|flags| !page_shown(flags.page, false, platform, is_modified, read))
-        .flat_map(|flags| flags.keys.iter().copied())
+        .flat_map(|flags| {
+            let hidden = !page_shown(flags.page, false, platform, is_modified, read);
+            flags
+                .keys
+                .iter()
+                .copied()
+                .filter(move |key| hidden || *key == ADVANCED_ONLY)
+        })
         .collect()
 }
 

@@ -146,6 +146,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "title command",
             "background command",
         ],
+        "chatQueueWhileWorking" => &[
+            "busy",
+            "enter",
+            "follow-up",
+            "wait for idle",
+            "steer",
+            "next turn",
+        ],
         "chatPageOpenTarget" | "chatAnswersWaitForIdle" => {
             &["ghostex page", "gx page", "inline html"]
         }

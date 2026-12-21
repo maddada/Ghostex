@@ -71,18 +71,28 @@ impl NativeChatView {
             && !self.draft.trim().is_empty()
             && self.snapshot["queue"]["capabilities"]["canQueue"] == true;
         let working = self.snapshot["working"] == true;
+        let queues = self.snapshot["sendWillQueue"] == true;
+        let shortcut = chord(super::keyboard::send_shortcut());
         vec![
             SendPopupRow {
-                label: "Send",
+                label: if queues { "Send now" } else { "Send" },
                 icon: "titlebar/arrow-up.svg",
-                keys: chord(super::keyboard::send_shortcut()),
+                keys: if queues {
+                    String::new()
+                } else {
+                    shortcut.clone()
+                },
                 enabled: can_send,
-                mode: "send",
+                mode: if queues { "sendNow" } else { "send" },
             },
             SendPopupRow {
                 label: "Queue",
                 icon: "titlebar/clock.svg",
-                keys: if super::keyboard::tab_queues() {
+                keys: if queues && super::keyboard::tab_queues() {
+                    format!("{shortcut} / {}", chord("tab"))
+                } else if queues {
+                    shortcut
+                } else if super::keyboard::tab_queues() {
                     chord("tab")
                 } else {
                     "Hold".to_owned()

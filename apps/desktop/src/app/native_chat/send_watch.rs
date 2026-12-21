@@ -243,7 +243,11 @@ impl NativeChatView {
         use ghostex_gx_chat_core::composer::delivery::{
             SentRow, sent_row, sent_row_on_its_way, sent_row_state,
         };
-        if action["type"] != "send" {
+        if action["type"] != "send"
+            || (self.snapshot["sendWillQueue"] == true
+                && action["sendNow"] != true
+                && action["interrupt"] != true)
+        {
             return None;
         }
         let text = action["text"]

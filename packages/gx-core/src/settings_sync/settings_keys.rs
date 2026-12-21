@@ -100,6 +100,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "grokBotSends",
     "chatPageKeepOpen",
     "chatEnterSends",
+    "chatQueueWhileWorking",
     "chatAutoList",
     "workItemTopics",
     "agentSignIns",

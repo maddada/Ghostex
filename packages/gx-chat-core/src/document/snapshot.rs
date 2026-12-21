@@ -160,6 +160,9 @@ pub struct Document {
     /// chat box says so in a small note.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft_kept_on_device: bool,
+    /// The default action for the current draft. Send now remains available in the menu.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_will_queue: bool,
     /// Why sending is blocked, or `null` when it is not.
     pub send_blocked_reason: Option<String>,
     /// Why a message sent now would wait in the chat instead of going at once (an account or mode
