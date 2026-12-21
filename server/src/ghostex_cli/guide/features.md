@@ -3736,8 +3736,14 @@ Code and Grok Build, Back to composer (the arrow left of the play button, also i
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it
-never takes a queued message back. Prompts you explicitly
-queue stay in the list above the input. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
+never takes a queued message back. To queue follow-ups by default, choose Settings > Experience >
+Advanced, then turn on **Queue while working** under Settings > Chat > Power User Flags
+(`chatQueueWhileWorking`, off by default). On the phone, choose Advanced in Experience and open
+Settings > Advanced > Chat. The choice syncs and stays in effect if you change Experience.
+While the agent works, the Send arrow becomes a clock. Click it or use your usual send shortcut
+to queue a message for the next turn. For immediate delivery choose **Send now** by right-clicking
+the clock or holding it on the phone. Idle sends, form answers and side chats keep their usual behavior.
+Queued prompts stay in the list above the input. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
 Settings > Chat Box > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
 placeholder and Send's popup stop naming Tab. Settings > Chat Box > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same. This also applies when reopening the chat
 or continuing on another device. A message that has waited about a minute says why under it, for

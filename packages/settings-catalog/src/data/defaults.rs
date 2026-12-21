@@ -785,6 +785,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
     // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words on the Branch changed card, off by

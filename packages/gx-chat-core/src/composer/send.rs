@@ -65,6 +65,21 @@ pub enum SendPhase {
     ParkDraft,
 }
 
+/// CDXC:SessionChat 2026-12-21 DECISION: Q2195, only the ordinary Send button and
+/// shortcut wait for a busy agent. Use the same decision for the preview and submission.
+/// Do not gate on can_queue here: submission_steps must refuse an unavailable queue.
+pub(super) fn ordinary_send_queues(state: &ChatState, text: &str, has_images: bool) -> bool {
+    state.core.queue_while_working
+        && crate::session::working::is_working(state)
+        && !state.composer.clear_armed
+        && !state.composer.compact_prompt_open
+        && !crate::questions::page_import::is_exported_answers(text)
+        // Line-leading commands (including /side and /btw) keep their agent-specific handling.
+        && matches!(classify_send(text, &[], None), SendClassification::Chat)
+        && (has_images || state.composer.attachment_slots.iter().any(|slot| slot.hold.is_none())
+            || crate::questions::inline_answers::typed_answers(state, text).is_none())
+}
+
 /// `send`, `queue` and `compact`, which are one arm in the TypeScript.
 ///
 /// `interrupt` is interrupt and send (Ctrl+Enter, the Send menu, the phone's More actions); see
@@ -652,13 +667,16 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         SendPhase::QueueText => {
             let send_request_id = submission.send_request_id.clone();
             let version = version.filter(|_| !submission.draft_unsaved);
+            let mut params = json!({ "text": queued_text, "draftVersion": version });
+            if !submission.image_paths.is_empty() {
+                params["imagePaths"] = json!(submission.image_paths);
+            }
             if hold_for_gate(state, context) {
                 return Vec::new();
             }
             let request_id = state.core.allocate_request_id();
             wait_request(state, request_id);
             crate::composer::delivery::call_left(state, context);
-            let mut params = json!({ "text": queued_text, "draftVersion": version });
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
             }

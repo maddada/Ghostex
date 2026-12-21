@@ -253,6 +253,12 @@ pub(super) fn chat_settings() -> ChatSettings {
         session_details: Some(true),
         send_on_pick: object.get("chatSendOnPick").and_then(Value::as_bool),
         branch_changed_card: object.get("chatBranchChangedCard").and_then(Value::as_bool),
+        queue_while_working: Some(
+            object
+                .get("chatQueueWhileWorking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
         answers_wait_for_idle: object
             .get("chatAnswersWaitForIdle")
             .and_then(Value::as_bool),

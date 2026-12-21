@@ -724,6 +724,9 @@ fn settings_moved(
             .send_on_pick
             .is_some_and(|enabled| enabled != state.core.send_on_pick_enabled)
         || settings
+            .queue_while_working
+            .is_some_and(|on| on != state.core.queue_while_working)
+        || settings
             .branch_changed_card
             .is_some_and(|enabled| enabled != state.core.branch_changed_card_enabled)
         || settings

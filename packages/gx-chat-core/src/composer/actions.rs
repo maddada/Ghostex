@@ -712,18 +712,30 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
             return effects;
         }
     }
+    let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
+    let mode = match action.kind {
+        ActionKind::Queue => SubmissionMode::Queue,
+        ActionKind::Compact => SubmissionMode::Compact,
+        _ if !interrupt
+            && action.param("sendNow") != Some(&Value::Bool(true))
+            && crate::composer::send::ordinary_send_queues(
+                state,
+                text_param(action),
+                !image_paths.is_empty(),
+            ) =>
+        {
+            SubmissionMode::Queue
+        }
+        _ => SubmissionMode::Send,
+    };
     let effects = crate::composer::send::begin_named(
         state,
         context,
-        match action.kind {
-            ActionKind::Queue => SubmissionMode::Queue,
-            ActionKind::Compact => SubmissionMode::Compact,
-            _ => SubmissionMode::Send,
-        },
+        mode,
         text_param(action),
         draft_version(action),
         image_paths,
-        action.param("interrupt").and_then(Value::as_bool) == Some(true),
+        interrupt,
         action
             .param("caret")
             .and_then(Value::as_u64)
@@ -762,6 +774,11 @@ fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             || crate::composer::slash_commands::slash_query(&state.composer.suggestions.text)
                 .is_some());
 
+    if crate::composer::send::ordinary_send_queues(state, &state.composer.text, false)
+        != crate::composer::send::ordinary_send_queues(state, text, false)
+    {
+        state.core.request_publish();
+    }
     track_draft_attachments(state, text);
     crate::composer::draft_sync::edited(state, text, action.param("draftVersion"), context);
     let from_history = action.param("history") == Some(&Value::Bool(true));

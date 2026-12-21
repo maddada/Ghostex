@@ -132,6 +132,8 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
 
     let card_visible = notice_visible(state);
     let choice_pending = terminal_choice_pending(state, notice.as_ref());
+    into.send_will_queue =
+        crate::composer::send::ordinary_send_queues(state, &composer.text, false);
     into.send_blocked_reason = send_refused(state);
     into.send_hold_reason = send_hold(state);
     into.send_held = crate::composer::delivery::held_words(state);
@@ -307,7 +309,9 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
         .filter_map(|(index, submission)| {
             let text = crate::session::appended_notes::without_system_blocks(&submission.text)
                 .unwrap_or_else(|| submission.text.trim().to_string());
-            if text.is_empty() || queued.iter().any(|row| row.text.trim() == text) {
+            if (text.is_empty() && submission.image_paths.is_empty())
+                || queued.iter().any(|row| row.text.trim() == text)
+            {
                 return None;
             }
             let key = submission
@@ -320,8 +324,11 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                         .map(|version| version.draft_id.clone())
                 })
                 .unwrap_or_else(|| index.to_string());
+            let (images, pictures_label) = queue_row_pictures(&submission.image_paths);
             Some(QueuedPrompt {
                 id: format!("{QUEUEING_PROMPT_ID_PREFIX}{key}"),
+                images,
+                pictures_label,
                 preview: queue_row_preview(&text),
                 text,
                 state: "queued".to_string(),

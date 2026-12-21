@@ -78,6 +78,8 @@ pub struct CoreState {
     pub branch_changed_card_enabled: bool,
     /// Form and page answers use the old queue-until-idle path when enabled.
     pub answers_wait_for_idle: bool,
+    /// Ordinary sends use the queue during a running turn.
+    pub queue_while_working: bool,
     /// The Show all effort levels setting (`orchestratorAllEfforts`), from the chat settings or the
     /// latest read; off by default, which narrows an orchestrator's effort pickers.
     pub all_orchestrator_efforts_enabled: bool,

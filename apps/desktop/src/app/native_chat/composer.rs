@@ -50,13 +50,16 @@ impl NativeChatView {
         self.submit(if queued { "queue" } else { "send" }, window, cx);
     }
 
-    /// `mode` is `send`, `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
+    /// `mode` is `send`, `sendNow` (the explicit menu override), `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
     /// marks to stop the agent's running turn first).
     ///
     /// CDXC:Drafts 2026-11-25 WHY:
     /// GitHub #754: Enter on a new coordinator's first message sent the guide line plus the typed words under the revision the typed words were already saved at, and gxserver refuses one revision saved with two texts ("Two editors changed the same draft revision"), so the message was not sent. That text goes as the draft's next revision, as the core does for text it rewrites (`composer/send.rs`).
     pub(crate) fn submit(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let requested = mode;
+        let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
+            "sendNow" => ("send", false),
             "interrupt" => ("send", true),
             mode => (mode, false),
         };
@@ -69,7 +72,6 @@ impl NativeChatView {
                 || self.attachments_on_their_way()
                 || (self.draft_coordinator_mode && mode == "send");
             if has_content {
-                let requested = if interrupt { "interrupt" } else { mode };
                 self.held_send = Some(requested.to_owned());
                 cx.notify();
             }
@@ -85,7 +87,6 @@ impl NativeChatView {
         }
         // A paste whose clipboard is still being read: the message waits for its tile
         // (composer_attach.rs).
-        let requested = if interrupt { "interrupt" } else { mode };
         if self.hold_send_for_attachments(requested, cx) {
             return;
         }
@@ -122,7 +123,7 @@ impl NativeChatView {
             return;
         }
         // Long chats whose prompt cache expired offer to compact first (compact_prompt.rs, Q4396).
-        if self.hold_compact_before_send(mode, interrupt, cx) {
+        if requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
             return;
         }
         let next_id = match crate::app::helpers::gpui_random_uuid_string() {
@@ -175,6 +176,9 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
+        if send_now {
+            submission["sendNow"] = json!(true);
+        }
         // The pictures still on their way go where the caret is, as a paste that lands writes
         // them (packages/gx-chat-core/src/composer/attaching.rs).
         if pictures {
@@ -203,7 +207,9 @@ impl NativeChatView {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.emit(super::state::NativeChatEvent::DraftState(true));
-        self.follow_tail_for_send(mode);
+        if send_now || interrupt || self.snapshot["sendWillQueue"] != true {
+            self.follow_tail_for_send(mode);
+        }
         if let Some(target) = pending_target
             && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
         {

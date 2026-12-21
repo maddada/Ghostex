@@ -357,6 +357,9 @@ pub struct ChatSettings {
     /// Whether answers wait for the agent's turn to end; the phone learns this from each read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_wait_for_idle: Option<bool>,
+    /// Global Send preference, independent of form answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_while_working: Option<bool>,
     /// The Show all effort levels setting (`orchestratorAllEfforts`), the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_orchestrator_efforts: Option<bool>,

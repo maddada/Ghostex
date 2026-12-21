@@ -177,6 +177,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(wait) = settings.answers_wait_for_idle {
                 state.core.answers_wait_for_idle = wait;
             }
+            if let Some(wait) = settings.queue_while_working {
+                state.core.queue_while_working = wait;
+            }
             if let Some(all_efforts) = settings.all_orchestrator_efforts {
                 state.core.all_orchestrator_efforts_enabled = all_efforts;
             }
@@ -362,6 +365,9 @@ pub fn boot_read(
         }
         if let Some(wait) = settings.answers_wait_for_idle {
             state.core.answers_wait_for_idle = wait;
+        }
+        if let Some(wait) = settings.queue_while_working {
+            state.core.queue_while_working = wait;
         }
         if let Some(all_efforts) = settings.all_orchestrator_efforts {
             state.core.all_orchestrator_efforts_enabled = all_efforts;

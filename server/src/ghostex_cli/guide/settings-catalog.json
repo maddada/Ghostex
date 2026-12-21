@@ -271,6 +271,19 @@
       "agentWritable": true
     },
     {
+      "key": "chatQueueWhileWorking",
+      "title": "Queue while working",
+      "subtitle": "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatAnswersWaitForIdle",
       "title": "Send form answers",
       "subtitle": "Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn.",
