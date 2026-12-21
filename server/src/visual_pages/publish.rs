@@ -972,13 +972,23 @@ fn read_published_page_summary_with_mode(
     }
     let tags = match tags_mode {
         TagsReadMode::Checked => {
-            let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id)
-            else {
-                return PublishedPageSummaryRead::ReadFailed;
-            };
-            tags
+            if let Some(indexed) =
+                super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+            {
+                indexed
+            } else {
+                let Some(tags) =
+                    super::questions::stored_page_tags_checked(gxserver_state_dir, id)
+                else {
+                    return PublishedPageSummaryRead::ReadFailed;
+                };
+                tags
+            }
         }
-        TagsReadMode::BestEffort => super::questions::stored_page_tags(gxserver_state_dir, id),
+        TagsReadMode::BestEffort => {
+            super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+                .unwrap_or_else(|| super::questions::stored_page_tags(gxserver_state_dir, id))
+        }
         TagsReadMode::Skip => Vec::new(),
     };
     let title = record
