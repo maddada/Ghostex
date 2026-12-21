@@ -274,3 +274,45 @@ fn invalid_surface_values_do_not_create_persisted_launch_surface_defaults() {
         Some(&json!("invalid"))
     );
 }
+
+#[test]
+fn metadata_reads_skip_histories_keep_agents_and_follow_transaction_boundaries() {
+    let (temp, db) = open_test_database();
+    let repo = DomainRepository::new(&db, "S7k");
+    let project = repo
+        .create_project(
+            json!({"name":"Original","path":temp.path()})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    let id = project["projectId"].as_str().unwrap();
+    let metadata = repo.list_projects_without_session_history().unwrap();
+    assert_eq!(metadata[0]["name"], "Original");
+    assert_eq!(metadata[0]["customAgents"], project["customAgents"]);
+    assert!(metadata[0].get("previousSessionHistory").is_none());
+    let tx = db.unchecked_transaction().unwrap();
+    tx.execute("UPDATE projects SET name='Draft'", []).unwrap();
+    assert_eq!(
+        repo.list_projects_without_session_history().unwrap()[0]["name"],
+        "Draft"
+    );
+    tx.rollback().unwrap();
+    assert_eq!(
+        repo.list_projects_without_session_history().unwrap()[0]["name"],
+        "Original"
+    );
+    db.execute(
+        "UPDATE projects SET name='Saved', previousSessionHistoryJson='broken'",
+        [],
+    )
+    .unwrap();
+    let rows = serde_json::to_value(repo.list_projects_slim_result().unwrap()).unwrap();
+    assert_eq!(rows["projects"][0]["name"], "Saved");
+    assert!(rows["projects"][0].get("customAgents").is_none());
+    assert_eq!(
+        repo.first_project_metadata().unwrap().unwrap()["projectId"],
+        id
+    );
+    assert!(repo.list_projects().is_err());
+}

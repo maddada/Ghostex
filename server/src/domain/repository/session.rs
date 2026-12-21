@@ -471,8 +471,23 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn update_session_order(&self, params: &Map<String, Value>) -> DomainResult<Vec<Value>> {
+        let tx = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let sessions = self.update_session_order_in_transaction(params, |_, _| Ok(()))?;
+        tx.commit().map_err(sql_error)?;
+        Ok(sessions)
+    }
+    pub(crate) fn update_session_order_in_transaction(
+        &self,
+        params: &Map<String, Value>,
+        mut changed: impl FnMut(&str, &str) -> DomainResult<()>,
+    ) -> DomainResult<Vec<Value>> {
+        debug_assert!(!self.db.is_autocommit());
         let project_id = read_project_id(params)?;
-        if self.get_project(&project_id)?.is_none() {
+        if self
+            .get_project_without_session_history(&project_id)?
+            .is_none()
+        {
             return Err(DomainStateError::not_found(format!(
                 "Project {project_id} does not exist."
             )));
@@ -483,50 +498,36 @@ impl<'a> DomainRepository<'a> {
         CDXC:Sessions 2026-06-22-05:50:
         updateSessionOrder is one manual sidebar-order write in TypeScript gxserver. If a later session ID is missing or SQLite rejects a row, earlier sidebarOrder and updatedAt writes must roll back instead of leaving a partially reordered sidebar.
         */
-        self.db
-            .execute_batch("BEGIN IMMEDIATE TRANSACTION")
-            .map_err(sql_error)?;
-        let result = (|| -> DomainResult<Vec<Value>> {
-            let mut sessions = Vec::new();
-            for (index, session_id) in session_ids.iter().enumerate() {
-                let current = self.get_session(&project_id, session_id)?.ok_or_else(|| {
-                    DomainStateError::not_found(format!(
-                        "Session {project_id}/{session_id} does not exist."
-                    ))
-                })?;
-                let sidebar_order = ((index + 1) * 1000) as i64;
-                let mut update = Map::new();
-                update.insert("projectId".to_string(), Value::String(project_id.clone()));
-                update.insert("sessionId".to_string(), Value::String(session_id.clone()));
-                update.insert(
-                    "sidebarOrder".to_string(),
-                    Value::Number(serde_json::Number::from(sidebar_order)),
-                );
-                let session = merge_session_update(&self.server_id, current, &updated_at, &update)?;
-                self.db
+        let mut sessions = Vec::new();
+        for (index, session_id) in session_ids.iter().enumerate() {
+            let current = self.get_session(&project_id, session_id)?.ok_or_else(|| {
+                DomainStateError::not_found(format!(
+                    "Session {project_id}/{session_id} does not exist."
+                ))
+            })?;
+            let sidebar_order = ((index + 1) * 1000) as i64;
+            if current["sidebarOrder"].as_f64() == Some(sidebar_order as f64) {
+                sessions.push(current);
+                continue;
+            }
+            let mut update = Map::new();
+            update.insert("projectId".to_string(), Value::String(project_id.clone()));
+            update.insert("sessionId".to_string(), Value::String(session_id.clone()));
+            update.insert(
+                "sidebarOrder".to_string(),
+                Value::Number(serde_json::Number::from(sidebar_order)),
+            );
+            let session = merge_session_update(&self.server_id, current, &updated_at, &update)?;
+            self.db
                     .execute(
                         "UPDATE sessions SET updatedAt = ?3, sidebarOrder = ?4 WHERE projectId = ?1 AND sessionId = ?2",
                         params![project_id, session_id, updated_at, sidebar_order],
                     )
                     .map_err(sql_error)?;
-                sessions.push(session);
-            }
-            Ok(sessions)
-        })();
-        match result {
-            Ok(sessions) => {
-                if let Err(error) = self.db.execute_batch("COMMIT") {
-                    let _ = self.db.execute_batch("ROLLBACK");
-                    return Err(sql_error(error));
-                }
-                note_sessions_written();
-                Ok(sessions)
-            }
-            Err(error) => {
-                let _ = self.db.execute_batch("ROLLBACK");
-                Err(error)
-            }
+            changed(&project_id, session_id)?;
+            sessions.push(session);
         }
+        Ok(sessions)
     }
 
     /*
@@ -1004,6 +1005,31 @@ impl<'a> DomainRepository<'a> {
         rows.into_iter()
             .map(|row| session_from_row(&self.server_id, row))
             .collect()
+    }
+
+    /// One ordered read for the selected projects, including missing and unknown rows.
+    pub(crate) fn open_sessions_by_project(
+        &self,
+        ids: &[&str],
+    ) -> DomainResult<std::collections::HashMap<String, Vec<Value>>> {
+        let mut grouped = std::collections::HashMap::<String, Vec<Value>>::new();
+        if ids.is_empty() {
+            return Ok(grouped);
+        }
+        let mut stmt = self.db.prepare_cached(
+            "SELECT * FROM sessions WHERE projectId IN (SELECT value FROM json_each(?1))
+             AND lifecycleState IN ('running','sleeping','missing','unknown') ORDER BY projectId, updatedAt DESC, sessionId",
+        ).map_err(sql_error)?;
+        let rows = stmt
+            .query_map([serde_json::json!(ids).to_string()], session_row_from_sql)
+            .map_err(sql_error)?;
+        for row in rows {
+            let row = session_from_row(&self.server_id, row.map_err(sql_error)?)?;
+            if let Some(id) = row["projectId"].as_str() {
+                grouped.entry(id.to_owned()).or_default().push(row);
+            }
+        }
+        Ok(grouped)
     }
 
     /// Full session rows narrowed to one durable `lifecycleState`. The stored

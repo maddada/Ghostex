@@ -100,19 +100,28 @@ pub(crate) fn run_session_links_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository.try_with_projects(|projects| {
+    repository.try_with_project_metadata(|projects| {
         let projects_by_id: HashMap<String, &Value> = projects
             .iter()
             .filter_map(|project| Some((project.get("projectId")?.as_str()?.to_string(), project)))
             .collect();
-        let mut sessions = Vec::new();
-        for project_id in projects_by_id.keys() {
-            sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-        }
+        let mut sessions = repository.list_sessions_excluding_stopped(None)?;
+        sessions.retain(|row| {
+            row["projectId"]
+                .as_str()
+                .is_some_and(|id| projects_by_id.contains_key(id))
+        });
 
         // Each project's Linear key, remembered for the projection like work mode does for its own.
+        let occupied: HashSet<&str> = sessions
+            .iter()
+            .filter_map(|s| s["projectId"].as_str())
+            .collect();
         let mut linear_keys: HashMap<u64, String> = HashMap::new();
         for (project_id, project) in &projects_by_id {
+            if !occupied.contains(project_id.as_str()) {
+                continue;
+            }
             let workspace_id = crate::workspaces::stored_project_workspace_id(project);
             let key = linear_api_key(&state.paths, Some(project_id), workspace_id);
             let fingerprint = key.as_deref().map(linear_key_fingerprint);
@@ -316,10 +325,12 @@ pub(crate) fn run_session_links_refresh_once(
         )?;
 
         // Re-read: the stored links may have changed above.
-        let mut sessions = Vec::new();
-        for project_id in projects_by_id.keys() {
-            sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-        }
+        let mut sessions = repository.list_sessions_excluding_stopped(None)?;
+        sessions.retain(|row| {
+            row["projectId"]
+                .as_str()
+                .is_some_and(|id| projects_by_id.contains_key(id))
+        });
         refresh_link_caches(
             state,
             &projects_by_id,
@@ -334,10 +345,12 @@ pub(crate) fn run_session_links_refresh_once(
         );
         // Who watches what, for the "Watched in …" line of the sessions that only share a PR. Read
         // after Watch, which may have stopped watching a merged one.
-        let mut watched_now = Vec::new();
-        for project_id in projects_by_id.keys() {
-            watched_now.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-        }
+        let mut watched_now = repository.list_sessions_excluding_stopped(None)?;
+        watched_now.retain(|row| {
+            row["projectId"]
+                .as_str()
+                .is_some_and(|id| projects_by_id.contains_key(id))
+        });
         crate::session_links::remember_session_link_watchers(&watched_now);
         let sessions = watched_now;
 
@@ -376,6 +389,9 @@ pub(crate) fn run_session_links_refresh_once(
                 continue;
             };
             let snapshot = session_links_read_snapshot(&links);
+            if snapshot == stored_session_links(session).read {
+                continue;
+            }
             // Read again right before writing, so a pin or a removal made meanwhile is kept.
             let current = repository
                 .get_session(&project_id, &session_id)?

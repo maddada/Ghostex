@@ -37,10 +37,10 @@ pub(crate) fn epoch() -> u64 {
 }
 
 /// A composed index with the epoch it was read at and a digest of its content.
-type CachedIndex = (u64, Arc<Vec<Value>>, u64);
+type CachedIndex = (Arc<Vec<Value>>, u64, HashSet<(String, String)>);
 
 /// Frames read the index for each snapshot; the composed index (a coordinator's own entries plus
-/// its threads' pages) is cached until the next write anywhere.
+/// its threads' pages) is cached until one of its source rows changes.
 fn cache() -> &'static Mutex<HashMap<(String, String), CachedIndex>> {
     static CACHE: OnceLock<Mutex<HashMap<(String, String), CachedIndex>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
@@ -112,7 +112,11 @@ fn write_entries(
             chrono::Utc::now().to_rfc3339(),
         ],
     )?;
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut cache) = cache().lock() {
+        EPOCH.fetch_add(1, Ordering::Relaxed);
+        let key = (project_id.to_owned(), session_id.to_owned());
+        cache.retain(|owner, (_, _, threads)| owner != &key && !threads.contains(&key));
+    }
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     Ok(())
 }
@@ -120,7 +124,10 @@ fn write_entries(
 /// Invalidates the in-memory `frame_index` cache when seen/opened timestamps change without a full
 /// transcript re-write (W172).
 pub(crate) fn invalidate_cache() {
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut cache) = cache().lock() {
+        EPOCH.fetch_add(1, Ordering::Relaxed);
+        cache.clear();
+    }
 }
 
 const SETTLED_PAGES_LIMIT: usize = 2_000;
@@ -427,7 +434,6 @@ pub(crate) fn restore_withdrawn_page(
     }
     if changed {
         let _ = write_entries(db, project_id, session_id, &entries);
-        invalidate_cache();
     }
 }
 
@@ -467,14 +473,12 @@ pub(crate) fn frame_index_with_digest(
 ) -> (Arc<Vec<Value>>, u64) {
     let epoch = epoch();
     let key = (project_id.to_string(), session_id.to_string());
-    if let Some((at, index, digest)) = cache()
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-    {
-        if at == epoch {
-            return (index, digest);
-        }
+    if let Some(hit) = cache().lock().ok().and_then(|cache| {
+        cache
+            .get(&key)
+            .map(|(index, digest, _)| (index.clone(), *digest))
+    }) {
+        return hit;
     }
     let settled_map =
         crate::session_chat_open_questions::read_settled_timestamps(db, project_id, session_id);
@@ -521,10 +525,18 @@ pub(crate) fn frame_index_with_digest(
         .filter_map(|entry| entry.get("id").and_then(Value::as_str))
         .map(str::to_ascii_lowercase)
         .collect();
+    let mut sources = HashSet::new();
     entries.extend(
-        thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
-            .into_iter()
-            .filter(|entry| !is_coordinators_own(entry, &own_ids)),
+        thread_pages_with_overlay(
+            db,
+            &root_dir,
+            project_id,
+            session_id,
+            &overlay,
+            &mut sources,
+        )
+        .into_iter()
+        .filter(|entry| !is_coordinators_own(entry, &own_ids)),
     );
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -534,7 +546,9 @@ pub(crate) fn frame_index_with_digest(
     let digest = hasher.finish();
     let index = Arc::new(entries);
     if let Ok(mut cache) = cache().lock() {
-        cache.insert(key, (epoch, index.clone(), digest));
+        if epoch == self::epoch() && db.is_autocommit() {
+            cache.insert(key, (index.clone(), digest, sources));
+        }
     }
     (index, digest)
 }
@@ -544,7 +558,14 @@ pub(crate) fn frame_index_with_digest(
 fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
     let overlay = snapshot_settled_pages_overlay();
     let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
-    thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
+    thread_pages_with_overlay(
+        db,
+        &root_dir,
+        project_id,
+        session_id,
+        &overlay,
+        &mut HashSet::new(),
+    )
 }
 
 fn thread_pages_with_overlay(
@@ -553,6 +574,7 @@ fn thread_pages_with_overlay(
     project_id: &str,
     session_id: &str,
     overlay: &HashMap<String, (bool, i64)>,
+    sources: &mut HashSet<(String, String)>,
 ) -> Vec<Value> {
     let Ok(threads) = crate::coordinators::list_threads_for(db, project_id, session_id) else {
         return Vec::new();
@@ -560,6 +582,7 @@ fn thread_pages_with_overlay(
     let repository = DomainRepository::new(db, "");
     let mut pages = Vec::new();
     for thread in threads {
+        sources.insert((thread.project_id.clone(), thread.session_id.clone()));
         let text: Option<String> = db
             .query_row(
                 "SELECT pagesJson FROM session_chat_resources WHERE projectId = ?1 AND sessionId = ?2",
@@ -679,7 +702,7 @@ fn is_forwarded_unpasted(entry: &ResourceEntry, forwarded: &HashSet<String>) -> 
 /// Marks every composed index stale, for a change that is not a write to the table (a thread's
 /// page forwarded to its coordinator, which leaves the coordinator's index).
 pub(crate) fn mark_changed() {
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+    invalidate_cache();
 }
 
 /// When each session was last checked for a missing index, so a long poll that reads the chat every

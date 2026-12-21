@@ -290,7 +290,7 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
     let now = chrono::Utc::now();
     let now_ms = now.timestamp_millis();
     let now_iso = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let parked = repository.try_with_projects(|projects| {
+    let parked = repository.try_with_project_metadata(|projects| {
         let projects_by_id: std::collections::HashMap<&str, &Value> = projects
             .iter()
             .filter_map(|project| Some((project.get("projectId")?.as_str()?, project)))
@@ -327,16 +327,19 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
             rules,
             now_ms,
             &now_iso,
-            is_coordinator_or_thread(&db, project_id, session_id),
+            false,
             merged,
             used_at_ms,
         ) else {
             continue;
         };
+        if is_coordinator_or_thread(&db,project_id,session_id){continue;}
         let mut update = Map::new();
         update.insert("projectId".to_string(), json!(project_id));
         update.insert("sessionId".to_string(), json!(session_id));
         update.insert("isParked".to_string(), Value::Bool(true));
+        let tx = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         repository.update_session(&update)?;
         let activity_at = auto_park_activity_ms(&session, &now_iso, used_at_ms)
             .map(crate::session_status::iso_from_ms)
@@ -365,6 +368,7 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
             rusqlite::params![record.to_string(), project_id, session_id],
         )
         .map_err(db_error)?;
+        tx.commit().map_err(db_error)?;
         schedule_presentation_session_delta(state, &db, &repository, project_id, session_id)?;
         let asleep = session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping");
         parked.push((project_id.to_string(), session_id.to_string(), asleep));

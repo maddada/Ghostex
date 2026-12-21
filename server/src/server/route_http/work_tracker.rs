@@ -112,7 +112,7 @@ fn read_work_tracker(
         ),
         None => {
             let project = resolve_work_mode_project(repository, params)?;
-            let projects = repository.list_projects()?;
+            let projects = repository.list_projects_without_session_history()?;
             (
                 project_workspace_id(&workspaces, &project, &projects),
                 project

@@ -868,7 +868,7 @@ pub(crate) fn resume_session_chat_follower(
     session_id: &str,
     limit: usize,
     new_subscriber: bool,
-    position: (i64, i64),
+    position: Option<(i64, i64)>,
     announce: impl FnOnce(i64),
     send: impl FnMut(Value),
     register: impl FnOnce(),
@@ -883,10 +883,11 @@ pub(crate) fn resume_session_chat_follower(
     if !task_alive || limit > entry.limit {
         return false;
     }
-    if !entry
-        .stream
-        .resume(position.0, position.1, announce, send, register)
-    {
+    let delivered = match position {
+        Some((epoch, seq)) => entry.stream.resume(epoch, seq, announce, send, register),
+        None => new_subscriber && entry.stream.join(send, register),
+    };
+    if !delivered {
         return false;
     }
     if new_subscriber {

@@ -72,6 +72,17 @@ pub(crate) fn record_work_mode_baseline_at_startup(state: &Arc<AppState>) {
     if let Ok(mut published) = published_titles().lock() {
         *published = Some(titles);
     }
+    let ids = projects
+        .iter()
+        .filter(|p| {
+            (titles || project_work_mode(p))
+                && crate::presentation::should_include_presentation_project(p)
+        })
+        .filter_map(|p| p["projectId"].as_str())
+        .collect::<Vec<_>>();
+    let Ok(mut grouped) = repository.open_sessions_by_project(&ids) else {
+        return;
+    };
     let mut sessions = Vec::new();
     if let Ok(mut published) = published_linear_projects().lock() {
         for project in &projects {
@@ -85,7 +96,7 @@ pub(crate) fn record_work_mode_baseline_at_startup(state: &Arc<AppState>) {
             if (titles || project_work_mode(project))
                 && crate::presentation::should_include_presentation_project(project)
             {
-                if let Ok(open) = repository.list_sessions_excluding_stopped(Some(project_id)) {
+                if let Some(open) = grouped.remove(project_id) {
                     sessions.extend(open.into_iter().map(|session| (project, session)));
                 }
             }
@@ -118,7 +129,7 @@ pub(crate) fn run_work_mode_refresh_once(state: &Arc<AppState>) -> Result<(), Do
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository.try_with_projects(|all_projects| {
+    repository.try_with_project_metadata(|all_projects| {
         refresh_issues_workflow_setup(&state.paths, all_projects);
 
         // What changed is kept only once its delta has gone out (below), so a failed one is sent
@@ -166,12 +177,15 @@ pub(crate) fn run_work_mode_refresh_once(state: &Arc<AppState>) -> Result<(), Do
                         .is_some_and(|id| linear_changed.iter().any(|(changed, _)| changed == id))
             })
             .collect();
-        let mut sessions = Vec::new();
-        for project in &projects {
-            if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
-                sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-            }
-        }
+        let ids = projects
+            .iter()
+            .filter_map(|p| p["projectId"].as_str())
+            .collect::<Vec<_>>();
+        let mut grouped = repository.open_sessions_by_project(&ids)?;
+        let sessions = ids
+            .into_iter()
+            .flat_map(|id| grouped.remove(id).unwrap_or_default())
+            .collect::<Vec<_>>();
         // Only projects with Issues Workflow on are refreshed (it filters them itself).
         refresh_work_caches(&state.paths, all_projects, &sessions);
 
@@ -359,4 +373,12 @@ pub(crate) fn log_work_mode_refresh_failure(state: &AppState, message: &str) {
         error: Some(message.to_string()),
         details: None,
     });
+}
+
+pub(crate) fn forget_published_projects(ids: &std::collections::HashSet<String>) {
+    if !ids.is_empty() {
+        if let Ok(mut published) = published_work().lock() {
+            published.retain(|(id, _), _| !ids.contains(id));
+        }
+    }
 }

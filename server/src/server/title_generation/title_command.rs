@@ -153,10 +153,8 @@ pub(crate) struct ResolvedBackgroundAgent {
 pub(crate) fn enabled_background_agents(state: &AppState) -> Option<Vec<String>> {
     let db = open_gxserver_database(&state.paths).ok()?;
     let project = DomainRepository::new(&db, state.metadata.server_id.as_str())
-        .list_projects()
-        .ok()?
-        .into_iter()
-        .next()?;
+        .first_project_metadata()
+        .ok()??;
     let icons = crate::agents::enabled_agent_icons(&project);
     let mut enabled = Vec::new();
     for icon in icons {

@@ -34,8 +34,9 @@ pub(super) fn read_local_spaces(
 ) -> Result<LocalSpacesRead, DomainStateError> {
     let collections = read_sidebar_project_collections(db)?;
     let spaces = read_sidebar_spaces(db)?;
-    let keys = DomainRepository::new(db, server_id)
-        .with_projects(|projects| repo_keys(projects, entries, KeyBy::RepositoryAndFolder))?;
+    let keys = DomainRepository::new(db, server_id).with_project_metadata(|projects| {
+        repo_keys(projects, entries, KeyBy::RepositoryAndFolder)
+    })?;
     Ok(LocalSpacesRead {
         repos: keys.repos,
         remotes_probed: keys.remotes_probed,
@@ -53,7 +54,7 @@ pub(super) fn project_repo_keys(
     key_by: KeyBy,
 ) -> Result<RepoKeys, DomainStateError> {
     DomainRepository::new(db, server_id)
-        .with_projects(|projects| repo_keys(projects, entries, key_by))
+        .with_project_metadata(|projects| repo_keys(projects, entries, key_by))
 }
 
 /// What a synced project key names.

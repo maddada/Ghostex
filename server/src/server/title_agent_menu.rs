@@ -102,9 +102,9 @@ fn saved_pick(params: &Map<String, Value>) -> Option<StandalonePick> {
 fn providers(state: &AppState) -> Vec<ModelPickerProvider> {
     let enabled = open_gxserver_database(&state.paths).ok().and_then(|db| {
         DomainRepository::new(&db, state.metadata.server_id.as_str())
-            .list_projects()
+            .first_project_metadata()
             .ok()
-            .and_then(|projects| projects.into_iter().next())
+            .flatten()
             .map(|project| crate::agents::enabled_agent_icons(&project))
     });
     MODEL_MENU_PROVIDERS

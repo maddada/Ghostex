@@ -435,6 +435,59 @@ pub(crate) fn removed_ids(session: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Load the question and page lists for one queue frame together, using
+/// the same read transaction and expiry instant for both snooze fields.
+pub(crate) struct FrameLists {
+    pub later: Vec<String>,
+    pub until: Value,
+    pub reminded: Vec<String>,
+    pub removed: Vec<String>,
+    pub starred: Vec<String>,
+    pub opened: Vec<String>,
+    pub pings: Vec<String>,
+}
+pub(crate) fn frame_lists(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> FrameLists {
+    let runtime: Value = db
+        .prepare_cached(
+            "SELECT runtimeSettingsJson FROM sessions WHERE projectId=?1 AND sessionId=?2",
+        )
+        .ok()
+        .and_then(|mut q| {
+            q.query_row([project_id, session_id], |r| r.get::<_, String>(0))
+                .ok()
+        })
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let list =
+        |key: &str| serde_json::from_value::<Vec<String>>(runtime[key].clone()).unwrap_or_default();
+    let mut later = list(LATER_KEY);
+    let expired = expired(Some(&runtime[LATER_UNTIL_KEY]));
+    later.retain(|id| !expired.contains(id));
+    let now = now_ms();
+    let until = Value::Object(
+        runtime[LATER_UNTIL_KEY]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(id, at)| later.contains(id) && at.as_i64().is_some_and(|at| at > now))
+            .map(|(id, at)| (id.clone(), at.clone()))
+            .collect(),
+    );
+    FrameLists {
+        later,
+        until,
+        reminded: list(REMINDED_KEY),
+        removed: list(REMOVED_KEY),
+        starred: list(STARRED_KEY),
+        opened: list(OPENED_KEY),
+        pings: list(READ_PINGS_KEY),
+    }
+}
+
 /// [`later_ids`] read straight from the database, for the chat's frames (`laterQuestionIds`).
 pub(crate) fn read_later_ids(
     db: &rusqlite::Connection,

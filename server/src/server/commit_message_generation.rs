@@ -30,25 +30,13 @@ pub(crate) async fn handle_create_pull_request_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = {
-        let db = match open_gxserver_database(&state.paths) {
-            Ok(db) => db,
-            Err(error) => {
-                return domain_error_response(
-                    endpoint_path,
-                    request_id,
-                    DomainStateError {
-                        code: "internalError",
-                        message: format!("SQLite gxserver state error: {error}"),
-                    },
-                );
-            }
-        };
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        match repository.list_projects() {
-            Ok(projects) => projects,
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
-        }
+    let projects = match crate::server::blocking_section(|| {
+        crate::project_git_state::operation_projects(state, &params, &endpoint_path)
+    })
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     match create_pull_request_for_project(&params, projects).await {
         Ok(result) => routed_json(
@@ -87,9 +75,11 @@ pub(crate) async fn generate_commit_message_for_project(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let project = repository.get_project(&project_id)?.ok_or_else(|| {
-            DomainStateError::not_found(format!("Project {project_id} does not exist."))
-        })?;
+        let project = repository
+            .get_project_without_session_history(&project_id)?
+            .ok_or_else(|| {
+                DomainStateError::not_found(format!("Project {project_id} does not exist."))
+            })?;
         let project_path = project
             .get("path")
             .and_then(Value::as_str)
@@ -97,7 +87,7 @@ pub(crate) async fn generate_commit_message_for_project(
             .filter(|path| !path.is_empty())
             .ok_or_else(|| DomainStateError::bad_request("Project has no filesystem path."))?
             .to_string();
-        let projects = repository.list_projects()?;
+        let projects = vec![project.clone()];
         let settings = read_agent_settings(&db)?;
         /*
         CDXC:Build 2026-06-24-20:22:

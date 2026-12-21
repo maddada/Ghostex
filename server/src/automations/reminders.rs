@@ -186,6 +186,9 @@ pub(super) fn add_reminder(
             "A reminder's message is limited to {REMINDER_MAX_MESSAGE_CHARS} characters."
         )));
     }
+    // Number allocation and the pending limit must see the same committed queue.
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
     let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::not_found("That session was not found."))?;
@@ -261,6 +264,7 @@ pub(super) fn add_reminder(
         ],
     )
     .map_err(sql_error)?;
+    tx.commit().map_err(sql_error)?;
     Ok(record)
 }
 
@@ -343,7 +347,6 @@ impl AutomationRuntime {
         for reminder in due {
             match self.deliver_reminder(repository, db, &reminder) {
                 Ok((session_project_id, session_id)) => {
-                    settle_reminder(db, &reminder.id, "sent", Some(&session_id), None)?;
                     self.publish_chat_queue(&session_project_id, &session_id);
                 }
                 Err(error) => {
@@ -361,6 +364,28 @@ impl AutomationRuntime {
         Ok(())
     }
 
+    fn queue_reminder(
+        db: &Connection,
+        reminder: &ReminderRecord,
+        project_id: &str,
+        session_id: &str,
+        prompt: &str,
+        startup: bool,
+    ) -> Result<(), DomainStateError> {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let pending: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reminders WHERE reminderId=?1 AND status='pending')",
+            [&reminder.id], |r| r.get(0),
+        ).map_err(sql_error)?;
+        if pending {
+            crate::session_chat_queue::enqueue_session_chat_prompt(
+                db, project_id, session_id, prompt, startup,
+            )?;
+            settle_reminder(db, &reminder.id, "sent", Some(session_id), None)?;
+        }
+        tx.commit().map_err(sql_error)
+    }
     fn deliver_reminder(
         &self,
         repository: &DomainRepository<'_>,
@@ -379,8 +404,9 @@ impl AutomationRuntime {
         )
         .filter(|s| s.same_server)
         {
-            crate::session_chat_queue::enqueue_session_chat_prompt(
+            Self::queue_reminder(
                 db,
+                reminder,
                 &succ.project_id,
                 &succ.session_id,
                 &prompt,
@@ -413,13 +439,7 @@ impl AutomationRuntime {
             }
         }
         if let Some((project_id, session_id)) = target {
-            crate::session_chat_queue::enqueue_session_chat_prompt(
-                db,
-                &project_id,
-                &session_id,
-                &prompt,
-                false,
-            )?;
+            Self::queue_reminder(db, reminder, &project_id, &session_id, &prompt, false)?;
             return Ok((project_id, session_id));
         }
         let (Some(agent_id), Some(agent_session_id)) =
@@ -462,13 +482,7 @@ impl AutomationRuntime {
         )?;
         let project_id = required_value_text(&session, "projectId")?;
         let session_id = required_value_text(&session, "sessionId")?;
-        crate::session_chat_queue::enqueue_session_chat_prompt(
-            db,
-            &project_id,
-            &session_id,
-            &prompt,
-            true,
-        )?;
+        Self::queue_reminder(db, reminder, &project_id, &session_id, &prompt, true)?;
         Ok((project_id, session_id))
     }
 }
@@ -608,5 +622,62 @@ fn parse_reminder_time(
                 local((now.date_naive() + Duration::days(1)).and_time(time))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        paths::get_gxserver_paths,
+        storage::{initialize_gxserver_storage, open_gxserver_database},
+    };
+
+    #[test]
+    fn reminder_and_queued_prompt_commit_together_and_retry_only_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = get_gxserver_paths(Some(temp.path().to_owned()));
+        initialize_gxserver_storage(&paths).unwrap();
+        let db = open_gxserver_database(&paths).unwrap();
+        let repository = DomainRepository::new(&db, "S7k");
+        let project = repository
+            .create_project(
+                json!({"name":"Reminders","path":temp.path()})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        let pid = project["projectId"].as_str().unwrap();
+        let session = repository
+            .create_session(
+                json!({"projectId":pid,"title":"Test"}).as_object().unwrap(),
+                false,
+            )
+            .unwrap();
+        let sid = session["sessionId"].as_str().unwrap();
+        let reminder = add_reminder(&db, &repository, pid, sid, "Check", Utc::now()).unwrap();
+        let deliver =
+            || AutomationRuntime::queue_reminder(&db, &reminder, pid, sid, "Check", false);
+        let status = || {
+            db.query_row(
+                "SELECT status, (SELECT COUNT(*) FROM session_chat_queued_prompts)
+             FROM agent_reminders WHERE reminderId = ?1",
+                [&reminder.id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+
+        db.execute_batch(
+            "CREATE TRIGGER fail_settle BEFORE UPDATE OF status ON agent_reminders
+             BEGIN SELECT RAISE(ABORT, 'failed receipt'); END;",
+        )
+        .unwrap();
+        assert!(deliver().is_err());
+        assert_eq!(status(), ("pending".into(), 0));
+        db.execute_batch("DROP TRIGGER fail_settle").unwrap();
+        deliver().unwrap();
+        deliver().unwrap();
+        assert_eq!(status(), ("sent".into(), 1));
     }
 }

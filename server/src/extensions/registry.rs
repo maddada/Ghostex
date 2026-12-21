@@ -131,16 +131,16 @@ impl ExtensionRegistry {
     }
 
     pub(crate) fn list(&self) -> ExtensionResult<Vec<InstalledExtension>> {
-        let _guard = self.lock()?;
         self.scan_installed()
     }
 
     pub(crate) fn catalog(&self) -> ExtensionResult<ExtensionCatalogSnapshot> {
-        let _guard = self.lock()?;
+        let mut recent = self
+            .recent_catalog
+            .lock()
+            .map_err(|_| ExtensionError::internal("Extension catalog cache lock is poisoned."))?;
         let snapshot = fetch_catalog(&self.extensions_dir)?;
-        if let Ok(mut recent) = self.recent_catalog.lock() {
-            *recent = Some((Instant::now(), snapshot.clone()));
-        }
+        *recent = Some((Instant::now(), snapshot.clone()));
         Ok(snapshot)
     }
 
@@ -217,8 +217,8 @@ impl ExtensionRegistry {
         approval: Option<&ExtensionInstallApproval>,
     ) -> ExtensionResult<InstalledExtension> {
         validate_extension_id(id)?;
+        let snapshot = self.catalog()?;
         let _guard = self.lock()?;
-        let snapshot = fetch_catalog(&self.extensions_dir)?;
         let entry = snapshot
             .catalog
             .extensions

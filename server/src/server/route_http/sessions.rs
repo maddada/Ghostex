@@ -553,16 +553,14 @@ pub(super) async fn route_sessions_http(
                     caller.is_user_device(),
                     global_accept_all_enabled,
                 )?;
-                let session = repository.update_session(&params)?;
-                let project_id = value_text(&session, "projectId")?;
-                let session_id = value_text(&session, "sessionId")?;
-                schedule_presentation_session_delta(
-                    &state,
-                    db,
-                    repository,
-                    &project_id,
-                    &session_id,
-                )?;
+                let (session, project_id, session_id) = presentation_write(&state, db, |events| {
+                    let session = repository.update_session(&params)?;
+                    let project_id = value_text(&session, "projectId")?;
+                    let session_id = value_text(&session, "sessionId")?;
+                    queue_session_change(events, repository, &project_id, &session_id)?;
+                    Ok((session, project_id, session_id))
+                })?;
+                session_change_committed(&state, repository, &project_id, &session_id);
                 Ok(json!({ "session": session }))
             },
         ).await,
@@ -572,18 +570,11 @@ pub(super) async fn route_sessions_http(
             request_id,
             &body_json,
             |repository, db, params, _| {
-                let sessions = repository.update_session_order(params)?;
-                for session in &sessions {
-                    let project_id = value_text(session, "projectId")?;
-                    let session_id = value_text(session, "sessionId")?;
-                    schedule_presentation_session_delta(
-                        &state,
-                        db,
-                        repository,
-                        &project_id,
-                        &session_id,
-                    )?;
-                }
+                let sessions = presentation_write(&state, db, |events| {
+                    repository.update_session_order_in_transaction(params, |pid, sid| {
+                        queue_session_change(events, repository, pid, sid)
+                    })
+                })?;
                 Ok(moved_result("sessions", Value::Array(sessions)))
             },
         ).await,
@@ -688,6 +679,9 @@ pub(super) async fn route_sessions_http(
                 enum SnapshotHttpResponse {
                     Shared { snapshot: Arc<Value> },
                     Owned(Value),
+                }
+                if slim_payloads::wants(params,"projectsOnly"){
+                    return Ok(SnapshotHttpResponse::Owned(json!({"snapshot":crate::presentation::open_project_inventory(repository)?})));
                 }
 
                 /*
@@ -998,6 +992,7 @@ pub(super) async fn route_sessions_http(
                         for (project_id, session_id) in
                             crate::coordinators::refresh_coordinator_panels(db, repository)
                         {
+                            schedule_presentation_session_delta(&state,db,repository,&project_id,&session_id)?;
                             republish_session_chat(&state, &project_id, &session_id);
                         }
                     }
@@ -1637,6 +1632,15 @@ pub(super) async fn route_sessions_http(
                         // conversations are left out (CDXC:AgentDataAccess 2026-11-29).
                         let outside_chats =
                             crate::agent_data_access::outside_chats_allowed(&worker_state.paths);
+                        if params.get("exactSession") == Some(&Value::Bool(true)) {
+                            return list_previous_sessions_with_chat_matches(
+                                db,
+                                server_id,
+                                params,
+                                &[],
+                                outside_chats,
+                            );
+                        }
                         if outside_chats {
                             crate::external_sessions::discover_before_listing(
                                 db,

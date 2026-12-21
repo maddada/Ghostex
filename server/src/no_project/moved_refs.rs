@@ -65,14 +65,14 @@ pub(crate) fn load(db: &Connection) {
 }
 
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and
-/// adds each one's old ref to its `movedFromRefs`. Runs after the move's transaction committed.
+/// adds each one's old ref to its `movedFromRefs`. Publish the map with load only after commit.
 pub(crate) fn record(
     db: &Connection,
     server_id: &str,
     from: &str,
     to: &str,
     moved: &[(String, String)],
-) {
+) -> rusqlite::Result<()> {
     let mut all = read_stored(db);
     for (old_id, new_id) in moved {
         let old = (from.to_string(), old_id.clone());
@@ -85,7 +85,7 @@ pub(crate) fn record(
         }
         all.insert(old, new);
         let old_ref = format!("{server_id}:{from}:{old_id}");
-        let _ = db.execute(
+        db.execute(
             "UPDATE sessions SET runtimeSettingsJson = json_set(
                  CASE WHEN json_valid(runtimeSettingsJson) THEN runtimeSettingsJson ELSE '{}' END,
                  '$.movedFromRefs',
@@ -94,7 +94,7 @@ pub(crate) fn record(
                      '$[#]', ?1))
              WHERE projectId = ?2 AND sessionId = ?3",
             params![old_ref, to, new_id],
-        );
+        )?;
     }
     // A session moved back to where it was (home_threads.rs) leaves no ref pointing at itself.
     all.retain(|from, to| from != to);
@@ -107,7 +107,7 @@ pub(crate) fn record(
             )
         })
         .collect();
-    let _ = db.execute(
+    db.execute(
         "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
         params![
@@ -115,10 +115,11 @@ pub(crate) fn record(
             Value::Object(stored).to_string(),
             crate::coordinators::now_iso()
         ],
-    );
-    if let Ok(mut moves) = moves().write() {
-        *moves = all;
+    )?;
+    if db.is_autocommit() {
+        load(db);
     }
+    Ok(())
 }
 
 /// Points a request's old `projectId` + `sessionId` pairs (and `<x>ProjectId` + `<x>SessionId`,
@@ -222,7 +223,7 @@ pub(crate) fn backfill(db: &Connection, server_id: &str, no_project_id: &str) {
         if known.contains_key(&old) || session_exists(&old.0, &old.1) {
             continue;
         }
-        record(
+        let _ = record(
             db,
             server_id,
             &old.0,

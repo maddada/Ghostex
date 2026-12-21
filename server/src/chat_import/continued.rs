@@ -81,20 +81,22 @@ pub(crate) fn begin(
 ) -> Result<Option<String>, DomainStateError> {
     let db =
         open_gxserver_database(&state.paths).map_err(|error| bad_request(error.to_string()))?;
-    // Read and write under one writer reservation, so two quick sends hand over once.
-    let transaction = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
-        .map_err(|error| bad_request(error.to_string()))?;
-    let repository = DomainRepository::new(&transaction, state.metadata.server_id.as_str());
+    // Per-chat exclusion protects the handoff files. Export without a
+    // SQLite write reservation, then verify the source again before saving.
+    static HANDOFFS: std::sync::OnceLock<[std::sync::Mutex<()>; 32]> = std::sync::OnceLock::new();
+    let slot = session_id
+        .bytes()
+        .fold(0usize, |v, c| v.wrapping_mul(31).wrapping_add(c as usize))
+        % 32;
+    let _guard = HANDOFFS.get_or_init(Default::default)[slot]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Some(session) = repository.get_session(project_id, session_id)? else {
         return Ok(None);
     };
     if !super::is_read_only_import(&session) {
-        return Ok(lead_in_again(
-            &transaction,
-            project_id,
-            session_id,
-            &session,
-        ));
+        return Ok(lead_in_again(&db, project_id, session_id, &session));
     }
     let cwd = read_session_text(&session, "cwd").or_else(|| {
         repository
@@ -143,7 +145,19 @@ pub(crate) fn begin(
     )
     .map_err(|error| bad_request(error.to_string()))?;
 
-    let mut runtime: Map<String, Value> = session
+    let transaction = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
+        .map_err(|e| bad_request(e.to_string()))?;
+    let Some(current) = repository.get_session(project_id, session_id)? else {
+        return Ok(None);
+    };
+    if !super::is_read_only_import(&current)
+        || read_runtime_text(&current, "agentSessionPath").as_deref() != Some(history.as_str())
+    {
+        return Err(bad_request(
+            "The chat changed while preparing the handoff. Try again.".to_string(),
+        ));
+    }
+    let mut runtime: Map<String, Value> = current
         .get("runtimeSettings")
         .and_then(Value::as_object)
         .cloned()

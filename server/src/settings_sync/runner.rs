@@ -190,7 +190,10 @@ fn exchange_peer(
                             .peers
                             .entry(computer.server_id.clone())
                             .or_default();
-                        record.last_sync_ms = now_ms();
+                        let now = now_ms();
+                        if now.abs_diff(record.last_sync_ms) >= 60_000 {
+                            record.last_sync_ms = now;
+                        }
                         record.refused = None;
                         Ok(())
                     });

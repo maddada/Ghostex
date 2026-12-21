@@ -365,7 +365,7 @@ pub fn read_presentation_snapshot(
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
     let mut background_sessions = std::collections::HashSet::new();
-    let mut snapshot = repository.with_projects(|projects| {
+    let mut snapshot = repository.with_project_metadata(|projects| {
         let supervisor_projects: std::collections::HashSet<&str> = projects
             .iter()
             .filter(|project| crate::autopilot::is_supervisor_project(project))
@@ -439,7 +439,7 @@ pub fn read_sessions_only_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let mut background_sessions = std::collections::HashSet::new();
-    let mut snapshot = repository.with_projects(|projects| {
+    let mut snapshot = repository.with_project_metadata(|projects| {
         let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
         for session in sessions {
             sessions_by_project
@@ -536,6 +536,44 @@ pub fn list_previous_sessions_with_chat_matches(
     outside_chats: bool,
 ) -> Result<Value, DomainStateError> {
     let repository = DomainRepository::new(db, server_id);
+    // A restore asks for one closed ID. Always consult the complete lineage graph
+    // because an active descendant can supersede this row. With imports disabled,
+    // preserve the filtered lineage when outside rows actually exist.
+    if params.get("exactSession") == Some(&Value::Bool(true)) {
+        if let (Some(project), Some(id)) = (
+            params.get("projectId").and_then(Value::as_str),
+            params.get("query").and_then(Value::as_str),
+        ) {
+            if outside_chats
+                || !db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions
+                     WHERE json_extract(runtimeSettingsJson, '$.externalSession') = 1)",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap_or(true)
+            {
+                let rows = repository.get_session(project, id)?.into_iter().collect();
+                let families = read_session_fork_families(db, server_id)?;
+                let mut exact = params.clone();
+                exact.insert("includeActive".into(), json!(false));
+                exact.insert("includePrevious".into(), json!(true));
+                let mut result = repository.try_with_project_metadata(|projects| {
+                    search_previous_with_families(
+                        projects,
+                        rows,
+                        &exact,
+                        &[],
+                        &|_| false,
+                        &families,
+                    )
+                })?;
+                result["projects"] = json!([]);
+                return Ok(result);
+            }
+        }
+    }
     let mut sessions = repository.list_session_search_rows()?;
     if !outside_chats {
         sessions.retain(|session| !crate::agent_data_access::is_imported_session(session));
@@ -579,7 +617,7 @@ pub fn list_previous_sessions_with_chat_matches(
         .cloned()
         .collect::<Vec<_>>();
     let chat_matches = chat_matches.as_slice();
-    let (project_options, mut result) = repository.try_with_projects(|projects| {
+    let (project_options, mut result) = repository.try_with_project_metadata(|projects| {
         let project_options = {
             let session_project_ids = sessions
                 .iter()
@@ -660,6 +698,16 @@ pub fn build_presentation_session_delta(
     project_id: &str,
     session_id: &str,
 ) -> Result<Value, DomainStateError> {
+    session_delta_with_families(db, repository, project_id, session_id, &mut None)
+}
+
+pub(crate) fn session_delta_with_families(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    families: &mut Option<Arc<SessionForkFamilies>>,
+) -> Result<Value, DomainStateError> {
     // The session projection reads the project's settings, never its restorable session history
     // (the 130 KB column only `domainProject` in a project delta carries).
     let project = repository.get_project_without_session_history(project_id)?;
@@ -731,8 +779,11 @@ pub fn build_presentation_session_delta(
     snapshot and delta share the lineage-revision cache in fork_family_cache.
     */
     if let Some(output) = presentation_session.as_object_mut() {
-        read_session_fork_families(db, &repository.server_id)?
-            .insert_fork_fields(session_id, output);
+        let families = match families {
+            Some(families) => families,
+            slot => slot.insert(read_session_fork_families(db, &repository.server_id)?),
+        };
+        families.insert_fork_fields(session_id, output);
     }
     Ok(json!({
         "session": presentation_session,
@@ -748,6 +799,15 @@ pub(crate) fn presentation_revision_write_generation() -> u64 {
 }
 
 pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainStateError> {
+    reserve_presentation_revisions(db, 1)
+}
+
+/// Last revision in a contiguous batch of ordinary client events.
+pub(crate) fn reserve_presentation_revisions(
+    db: &Connection,
+    count: i64,
+) -> Result<i64, DomainStateError> {
+    debug_assert!(count > 0);
     /*
     Independent request connections must allocate distinct revisions. A single
     UPSERT statement holds SQLite's writer serialization through the increment
@@ -759,17 +819,17 @@ pub fn increment_presentation_revision(db: &Connection) -> Result<i64, DomainSta
         .query_row(
             r#"
         INSERT INTO metadata (key, value, updatedAt)
-        VALUES (?1, '2', ?2)
+        VALUES (?1, 1 + ?3, ?2)
         ON CONFLICT(key) DO UPDATE SET
           value = CASE
             WHEN CAST(metadata.value AS INTEGER) > 0
-              THEN CAST(metadata.value AS INTEGER) + 1
-            ELSE 2
+              THEN CAST(metadata.value AS INTEGER) + ?3
+            ELSE 1 + ?3
           END,
           updatedAt = excluded.updatedAt
         RETURNING CAST(value AS INTEGER)
         "#,
-            rusqlite::params!["presentationRevision", now_iso()],
+            rusqlite::params!["presentationRevision", now_iso(), count],
             |row| row.get::<_, i64>(0),
         )
         .map_err(|error| DomainStateError {
@@ -826,6 +886,40 @@ pub(crate) fn project_snapshot(
 /// `project_snapshot` with the fork families supplied by the caller, for the
 /// case where `sessions` is a presentation-scoped subset of the registry the
 /// families were derived from.
+/// Recent Projects needs the same visibility and stopped-session cap as the sidebar,
+/// but none of the per-chat decorations, transcripts or coordinator state.
+pub(crate) fn open_project_inventory(
+    repository: &DomainRepository<'_>,
+) -> Result<Value, DomainStateError> {
+    let mut by_project: HashMap<String, Vec<Value>> = HashMap::new();
+    for session in repository.list_presentation_sessions()? {
+        if let Some(id) = string_field(&session, "projectId") {
+            by_project.entry(id).or_default().push(session);
+        }
+    }
+    repository.with_project_metadata(|projects| {
+        let mut visible: Vec<_> = projects
+            .iter()
+            .filter(|p| should_include_presentation_project(p))
+            .collect();
+        visible.sort_by_cached_key(|p| project_sort_key(p));
+        let mounts = crate::project_folder_mounts::mounts();
+        let projects: Vec<Value> = visible
+            .into_iter()
+            .map(|p| {
+                let mut row = project_presentation_project_with_mounts(p, mounts.as_deref());
+                let id = string_field(p, "projectId").unwrap_or_default();
+                row["sessionCount"] = json!(by_project
+                    .remove(&id)
+                    .map(select_presentation_sessions)
+                    .map_or(0, |sessions| sessions.len()));
+                row
+            })
+            .collect();
+        json!({"projects":projects})
+    })
+}
+
 pub(crate) fn project_snapshot_with_families(
     projects: &[Value],
     sessions: Vec<Value>,

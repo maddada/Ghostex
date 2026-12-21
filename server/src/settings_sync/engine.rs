@@ -453,7 +453,7 @@ impl Engine<'_> {
         }
         let names: BTreeMap<String, String> =
             crate::domain::DomainRepository::new(self.db, &self.server_id)
-                .list_projects()?
+                .list_projects_without_session_history()?
                 .iter()
                 .filter_map(|project| {
                     Some((

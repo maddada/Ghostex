@@ -26,7 +26,7 @@ use crate::{
     },
 };
 
-use super::super::work_mode_sync::{publish_project_work_mode_change, spawn_work_mode_refresh};
+use super::super::work_mode_sync::spawn_work_mode_refresh;
 use super::*;
 
 const WORKSPACE_WRITE_REFUSED: &str = "Only the user can change workspaces: in Settings > Workspaces, on your phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes can't modify workspaces).";
@@ -227,24 +227,24 @@ pub(super) async fn route_workspaces_http(
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
-                    let (workspaces, workspace_id) = {
-                        let _event_sequence = lock_presentation_event_sequence(&state)?;
+                    let (workspaces, workspace_id) = presentation_write(&state, db, |events| {
                         let current = read_sidebar_workspaces(db)?;
                         let workspace_id = required_workspace(&current, params)?;
                         let next = delete_workspace_in(&current, &workspace_id)?;
                         let workspaces = write_sidebar_workspaces(db, &next)?;
-                        broadcast_workspaces(&state, db, &workspaces)?;
+                        if crate::workspaces::workspaces_feature_enabled() {
+                            events.push(json!({"type":"sidebarWorkspacesChanged","sidebarWorkspaces":workspaces}));
+                        }
                         if let Some(spaces) =
                             rehome_sidebar_spaces_for_workspaces(db, Some(&workspace_id), &[])?
                         {
-                            broadcast_spaces(&state, db, spaces)?;
+                            queue_spaces(&state, events, spaces);
                         }
-                        (workspaces, workspace_id)
-                    };
-                    // Its projects fall back to the default workspace and take its default.
-                    let changed =
-                        reapply_workspace_defaults(repository, &workspaces, DEFAULT_WORKSPACE_ID)?;
-                    publish_projects(&state, db, repository, &changed)?;
+                        let changed =
+                            reapply_workspace_defaults(repository, &workspaces, DEFAULT_WORKSPACE_ID)?;
+                        queue_workspace_projects(events, repository, &changed)?;
+                        Ok((workspaces, workspace_id))
+                    })?;
                     let _ = store_linear_api_key(
                         &state.paths,
                         LinearKeyScope::Workspace(&workspace_id),
@@ -364,31 +364,35 @@ pub(super) async fn route_workspaces_http(
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
-                    let project_id = match required_text(params, "projectId") {
-                        Ok(project_id) => project_id,
-                        // `ghostex workspace move-project` names the project by id, name or folder.
-                        Err(error) => match params.get("project").and_then(Value::as_str) {
-                            Some(reference) => resolve_project_reference(repository, reference)?,
-                            None => return Err(error),
-                        },
-                    };
-                    let workspaces = read_sidebar_workspaces(db)?;
-                    let workspace_id = required_workspace(&workspaces, params)?;
-                    let changed = move_project_to_workspace(
-                        repository,
-                        &workspaces,
-                        &project_id,
-                        &workspace_id,
-                    )?;
-                    if !changed.is_empty() {
-                        leave_old_workspace_groups(&state, db, &changed)?;
-                    }
-                    publish_projects(&state, db, repository, &changed)?;
-                    Ok(json!({
-                        "projectId": project_id,
-                        "workspaceId": workspace_id,
-                        "movedProjectIds": changed,
-                    }))
+                    presentation_write(&state, db, |events| {
+                        let project_id = match required_text(params, "projectId") {
+                            Ok(project_id) => project_id,
+                            // `ghostex workspace move-project` names the project by id, name or folder.
+                            Err(error) => match params.get("project").and_then(Value::as_str) {
+                                Some(reference) => {
+                                    resolve_project_reference(repository, reference)?
+                                }
+                                None => return Err(error),
+                            },
+                        };
+                        let workspaces = read_sidebar_workspaces(db)?;
+                        let workspace_id = required_workspace(&workspaces, params)?;
+                        let changed = move_project_to_workspace(
+                            repository,
+                            &workspaces,
+                            &project_id,
+                            &workspace_id,
+                        )?;
+                        if !changed.is_empty() {
+                            leave_old_workspace_groups(&state, db, &changed, events)?;
+                        }
+                        queue_workspace_projects(events, repository, &changed)?;
+                        Ok(json!({
+                            "projectId": project_id,
+                            "workspaceId": workspace_id,
+                            "movedProjectIds": changed,
+                        }))
+                    })
                 },
             )
             .await;
@@ -501,8 +505,8 @@ fn leave_old_workspace_groups(
     state: &AppState,
     db: &rusqlite::Connection,
     moved_project_ids: &[String],
+    events: &mut PresentationBatch,
 ) -> Result<(), DomainStateError> {
-    let _event_sequence = lock_presentation_event_sequence(state)?;
     let previous_collections = read_sidebar_project_collections(db)?;
     let mut next = previous_collections.clone();
     if let Some(collections) = next.get_mut("collections").and_then(Value::as_object_mut) {
@@ -522,31 +526,52 @@ fn leave_old_workspace_groups(
         let mut params = Map::new();
         params.insert("state".to_string(), next);
         let collections = update_sidebar_project_collections(db, &params)?;
-        let revision = increment_presentation_revision(db)?;
-        state.event_hub.broadcast(json!({
-            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-            "revision": revision,
-            "serverId": state.metadata.server_id.clone(),
-            "sidebarProjectCollections": collections.clone(),
-            "type": "sidebarProjectCollectionsChanged",
-        }));
-        broadcast_pruned_sidebar_spaces(state, db, &previous_collections, &collections)?;
+        events.push(json!({"type":"sidebarProjectCollectionsChanged","sidebarProjectCollections":collections}));
+        if let Some(spaces) = crate::sidebar_spaces::prune_sidebar_spaces_for_collections(
+            db,
+            &previous_collections,
+            &collections,
+        )? {
+            queue_spaces(state, events, spaces);
+        }
     }
     if let Some(spaces) = rehome_sidebar_spaces_for_workspaces(db, None, moved_project_ids)? {
-        broadcast_spaces(state, db, spaces)?;
+        queue_spaces(state, events, spaces);
     }
     Ok(())
 }
 
-/// Publishes each changed project and its sessions (their cards follow the project's Work mode).
-fn publish_projects(
-    state: &AppState,
-    db: &rusqlite::Connection,
+fn queue_spaces(state: &AppState, events: &mut PresentationBatch, spaces: Value) {
+    events.push(json!({"type":"sidebarSpacesChanged","sidebarSpaces":spaces,"sidebarSpacesEnabled":crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths)}));
+}
+
+fn queue_workspace_projects(
+    events: &mut PresentationBatch,
     repository: &DomainRepository<'_>,
-    project_ids: &[String],
+    ids: &[String],
 ) -> Result<(), DomainStateError> {
-    for project_id in project_ids {
-        publish_project_work_mode_change(state, db, repository, project_id)?;
+    events.work_mode_changes.extend(ids.iter().cloned());
+    let mut changed = std::collections::HashSet::new();
+    for id in ids {
+        let Some(project) = repository.get_project_without_session_history(id)? else {
+            continue;
+        };
+        if !crate::presentation::should_include_presentation_project(&project) {
+            continue;
+        }
+        changed.insert(id.as_str());
+        queue_project_change(events, repository, id)?;
+    }
+    if !changed.is_empty() {
+        for session in repository.list_presentation_sessions()? {
+            if let (Some(id), Some(sid)) =
+                (session["projectId"].as_str(), session["sessionId"].as_str())
+            {
+                if changed.contains(id) {
+                    queue_session_change(events, repository, id, sid)?;
+                }
+            }
+        }
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::ids::create_project_id;
 
 /// Every `projects` column `project_row_without_session_history_from_sql` reads.
-const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt, extraFoldersJson";
+pub(super) const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt, extraFoldersJson";
 
 pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 
@@ -399,16 +399,54 @@ impl<'a> DomainRepository<'a> {
         Ok(read(&self.list_projects()?))
     }
 
-    /// Fallible variant of [`Self::with_projects`] for background loops that borrow the cached
-    /// project slice without deep-cloning `Vec<Value>`.
-    pub(crate) fn try_with_projects<R>(
+    pub(crate) fn with_project_metadata<R>(
+        &self,
+        read: impl FnOnce(&[Value]) -> R,
+    ) -> DomainResult<R> {
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
+            return Ok(read(&set.projects));
+        }
+        Ok(read(&self.read_projects_without_session_history()?))
+    }
+
+    pub(crate) fn try_with_project_metadata<R>(
         &self,
         read: impl FnOnce(&[Value]) -> DomainResult<R>,
     ) -> DomainResult<R> {
-        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
-            return read(&set.projects);
+        self.with_project_metadata(read)?
+    }
+
+    pub(crate) fn first_project_metadata(&self) -> DomainResult<Option<Value>> {
+        let row = self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY} FROM projects
+             ORDER BY updatedAt DESC, projectId ASC LIMIT 1"
+            ))
+            .map_err(sql_error)?
+            .query_row([], project_row_without_session_history_from_sql)
+            .optional()
+            .map_err(sql_error)?;
+        row.map(project_from_row).transpose()
+    }
+
+    pub(crate) fn project_metadata_result(
+        &self,
+        only: Option<&str>,
+    ) -> DomainResult<super::ListProjectsResult> {
+        use super::ListProjectsResult;
+        if let Some(id) = only {
+            return Ok(ListProjectsResult::Read(
+                self.get_project_without_session_history(id)?
+                    .into_iter()
+                    .collect(),
+            ));
         }
-        read(&self.list_projects()?)
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
+            return Ok(ListProjectsResult::Cached(set));
+        }
+        self.read_projects_without_session_history()
+            .map(ListProjectsResult::Read)
     }
 
     /// `/api/listProjects`' result without copying the cached set (`ListProjectsResult`).
@@ -422,11 +460,11 @@ impl<'a> DomainRepository<'a> {
     /// Opt-in slim `/api/listProjects` result dropping `customAgents`, `customAgentOrder`, and
     /// `previousSessionHistory`, cached per `projectsRevision`.
     pub(crate) fn list_projects_slim_result(&self) -> DomainResult<super::ListProjectsResult> {
-        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
             return Ok(super::ListProjectsResult::CachedSlim(set));
         }
         let projects = self
-            .list_projects()?
+            .list_projects_without_session_history()?
             .into_iter()
             .map(|project| super::project_cache::slim_project(&project))
             .collect();
@@ -439,23 +477,14 @@ impl<'a> DomainRepository<'a> {
     /// CDXC:StateSync 2026-10-23 WHY:
     /// A project's restorable session history is its largest column (130 KB on the machine this was profiled on), and every full read parsed it, including the session deltas and the sidebar HUD reads that only want the project's settings. The history is still part of `get_project`/`list_projects`, which updates, trusted titles and the presentation's domain projects need.
     pub fn list_projects_without_session_history(&self) -> DomainResult<Vec<Value>> {
-        self.read_projects_without_session_history(true)
+        self.with_project_metadata(|rows| rows.to_vec())
     }
 
-    /// The HUD often runs just after an edit invalidated the project cache. Don't rebuild
-    /// the full history of every closed project for a reader that never needs it.
     pub(crate) fn sidebar_projects(&self) -> DomainResult<Vec<Value>> {
-        self.read_projects_without_session_history(false)
+        self.list_projects_without_session_history()
     }
 
-    fn read_projects_without_session_history(&self, build_cache: bool) -> DomainResult<Vec<Value>> {
-        if let Some(set) = super::project_cache::cached_projects(self.db, build_cache) {
-            return Ok(set
-                .projects
-                .iter()
-                .map(super::project_cache::without_session_history)
-                .collect());
-        }
+    fn read_projects_without_session_history(&self) -> DomainResult<Vec<Value>> {
         let mut statement = self
             .db
             .prepare_cached(&format!(
@@ -476,7 +505,9 @@ impl<'a> DomainRepository<'a> {
         &self,
         project_id: &str,
     ) -> DomainResult<Option<Value>> {
-        if let Some(set) = super::project_cache::cached_projects(self.db, false) {
+        if let Some(set) = super::project_cache::existing_metadata(self.db)
+            .or_else(|| super::project_cache::cached_projects(self.db, false))
+        {
             return Ok(set
                 .get(project_id)
                 .map(super::project_cache::without_session_history));
@@ -508,36 +539,7 @@ impl<'a> DomainRepository<'a> {
         session ownership while excluding them from every active or recent
         project list clients render.
         */
-        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
-            return self.recent_projects_from_set(&set.projects);
-        }
-        let mut statement = self
-            .db
-            .prepare(
-                r#"
-                SELECT * FROM projects
-                WHERE isRecentProject = 1
-                  AND path IS NOT NULL
-                  AND trim(path) <> ''
-                  AND visibility <> 'hidden'
-                  AND (systemKind IS NULL OR systemKind <> 'remoteAttachCarrier')
-                ORDER BY recentClosedAt DESC, updatedAt DESC, projectId ASC
-                "#,
-            )
-            .map_err(sql_error)?;
-        let rows = statement
-            .query_map([], project_row_from_sql)
-            .map_err(sql_error)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
-        rows.into_iter()
-            .map(|row| {
-                let project_id = row.project_id.clone();
-                let session_count = self.count_project_sessions(&project_id)?;
-                project_from_row(row)
-                    .and_then(|project| recent_project_from_project(&project, session_count))
-            })
-            .collect()
+        self.try_with_project_metadata(|rows| self.recent_projects_from_set(rows))
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
@@ -676,17 +678,6 @@ impl<'a> DomainRepository<'a> {
             )));
         }
         self.remove_project(project_id)
-    }
-
-    fn count_project_sessions(&self, project_id: &str) -> DomainResult<usize> {
-        self.db
-            .query_row(
-                "SELECT COUNT(*) FROM sessions WHERE projectId = ?1",
-                [project_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|count| count.max(0) as usize)
-            .map_err(sql_error)
     }
 
     pub fn add_project_path(&self, params: &Map<String, Value>) -> DomainResult<Value> {

@@ -64,24 +64,20 @@ pub(crate) fn load_work_projects(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let all_projects = repository.list_projects()?;
+    let all_projects = repository.list_projects_without_session_history()?;
     let workspaces = crate::workspaces::read_sidebar_workspaces(&db)?;
     let credentials = Arc::new(WorkCredentials::new(&state.paths));
+    let selected = all_projects
+        .iter()
+        .filter(|p| project_work_mode(p))
+        .filter_map(|p| Some((p["projectId"].as_str()?, p)))
+        .filter(|(id, _)| wanted.is_none_or(|w| w.iter().any(|p| p == id)))
+        .collect::<Vec<_>>();
+    let mut grouped = repository
+        .open_sessions_by_project(&selected.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
     let mut projects = Vec::new();
-    for project in all_projects.iter().cloned() {
-        if !project_work_mode(&project) {
-            continue;
-        }
-        let Some(project_id) = project
-            .get("projectId")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        else {
-            continue;
-        };
-        if wanted.is_some_and(|wanted| !wanted.contains(&project_id)) {
-            continue;
-        }
+    for (id, project) in selected {
+        let project_id = id.to_string();
         let path = project
             .get("path")
             .and_then(Value::as_str)
@@ -94,7 +90,7 @@ pub(crate) fn load_work_projects(
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .unwrap_or_else(|| project_id.clone()),
-            sessions: repository.list_sessions_excluding_stopped(Some(&project_id))?,
+            sessions: grouped.remove(id).unwrap_or_default(),
             credentials: credentials.clone(),
             repo: path.as_deref().and_then(work_repo_of),
             workspace_id: crate::workspaces::project_workspace_id(
@@ -105,7 +101,7 @@ pub(crate) fn load_work_projects(
             tracker: project_work_tracker(&state.paths, &workspaces, &project, &all_projects),
             path,
             project_id,
-            project,
+            project: project.clone(),
         });
     }
     Ok(projects)

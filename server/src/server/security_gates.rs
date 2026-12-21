@@ -381,12 +381,16 @@ fn agent_row_change_refusal(
         return Some(AGENT_ROW_USER_ONLY_MESSAGE);
     };
     let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if sidebar {
+        return repo
+            .with_project_metadata(|projects| {
+                crate::sidebar_hud::sidebar_agent_row_refusal(projects, params)
+            })
+            .unwrap_or(Some(AGENT_ROW_USER_ONLY_MESSAGE));
+    }
     let Ok(projects) = repo.list_projects_without_session_history() else {
         return Some(AGENT_ROW_USER_ONLY_MESSAGE);
     };
-    if sidebar {
-        return crate::sidebar_hud::sidebar_agent_row_refusal(&projects, params);
-    }
     let project = if endpoint_path == "/api/updateProject" {
         let stored = params
             .get("projectId")
@@ -976,24 +980,24 @@ fn accept_all_default_raise_refused(
                 return false;
             }
             let global_enabled = global_accept_all_enabled_in_shared_settings(&state.paths);
-            let projects = crate::storage::open_gxserver_database(&state.paths)
+            let raises = crate::storage::open_gxserver_database(&state.paths)
                 .ok()
                 .and_then(|db| {
                     let repo = crate::domain::DomainRepository::new(
                         &db,
                         state.metadata.server_id.as_str(),
                     );
-                    repo.list_projects_without_session_history().ok()
+                    repo.with_project_metadata(|projects| {
+                        crate::sidebar_hud::sidebar_hud_mutation_raises_accept_all(
+                            projects,
+                            params,
+                            global_enabled,
+                        )
+                    })
+                    .ok()
                 });
-            let Some(projects) = projects else {
-                // Fail closed if SQLite is unreadable when mutating agent accept-all settings.
-                return true;
-            };
-            crate::sidebar_hud::sidebar_hud_mutation_raises_accept_all(
-                &projects,
-                params,
-                global_enabled,
-            )
+            // Fail closed on an unreadable project registry.
+            raises.unwrap_or(true)
         }
         _ => false,
     }

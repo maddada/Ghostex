@@ -255,22 +255,28 @@ pub(crate) fn registered_project_paths(state: &AppState) -> HashMap<String, Stri
     registered_project_paths_for(&state.paths, state.metadata.server_id.as_str())
 }
 
-fn registered_project_paths_for(paths: &GxserverPaths, server_id: &str) -> HashMap<String, String> {
+fn registered_project_paths_for(
+    paths: &GxserverPaths,
+    _server_id: &str,
+) -> HashMap<String, String> {
     let Ok(db) = open_gxserver_database(paths) else {
         return HashMap::new();
     };
-    let Ok(projects) = DomainRepository::new(&db, server_id).list_projects() else {
-        return HashMap::new();
-    };
-    projects
-        .iter()
-        .filter(|project| project.get("visibility").and_then(Value::as_str) != Some("hidden"))
-        .filter_map(|project| {
-            let path = project.get("path").and_then(Value::as_str)?;
-            let id = project.get("projectId").and_then(Value::as_str)?;
-            Some((trim_path_text(path), id.to_string()))
-        })
+    visible_project_paths(&db)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(path, id)| (trim_path_text(&path), id))
         .collect()
+}
+
+pub(crate) fn visible_project_paths(
+    db: &rusqlite::Connection,
+) -> Result<Vec<(String, String)>, rusqlite::Error> {
+    let mut stmt = db.prepare_cached(
+        "SELECT path, projectId FROM projects WHERE path IS NOT NULL AND visibility IS NOT 'hidden' ORDER BY updatedAt DESC,projectId ASC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
 }
 
 fn trim_path_text(path: &str) -> String {
@@ -284,8 +290,11 @@ fn trim_path_text(path: &str) -> String {
 
 /// Adds `git`, `branch`, `language` and `projectId` to each listed folder, within the time
 /// budget; a network folder gets only `projectId`.
-pub(crate) fn add_entry_details(result: &mut Value, parent: &Path, state: &AppState) {
-    let registered = registered_project_paths(state);
+pub(crate) fn add_entry_details(result: &mut Value, parent: &Path, paths: &[(String, String)]) {
+    let registered: HashMap<_, _> = paths
+        .iter()
+        .map(|(path, id)| (trim_path_text(path), id.clone()))
+        .collect();
     let network = is_network_filesystem(parent);
     let started = Instant::now();
     let mut partial = network;

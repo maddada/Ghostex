@@ -49,9 +49,9 @@ pub(super) fn catalog() -> Option<AgentModelCatalog> {
 /// every project stores), that Ghostex can start without asking.
 fn providers(repository: &DomainRepository<'_>) -> Vec<ModelPickerProvider> {
     let enabled = repository
-        .list_projects()
+        .first_project_metadata()
         .ok()
-        .and_then(|projects| projects.into_iter().next())
+        .flatten()
         .map(|project| crate::agents::enabled_agent_icons(&project));
     MODEL_MENU_PROVIDERS
         .into_iter()

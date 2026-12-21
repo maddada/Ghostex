@@ -74,6 +74,29 @@ impl DerefMut for GxserverDatabase {
     }
 }
 
+impl GxserverDatabase {
+    /// Release the cache holds between completed units of a long-lived job.
+    /// The SQLite commit hook itself runs too early to make rows visible.
+    pub(crate) fn finish_committed_writes(&self) {
+        if !self.is_autocommit() {
+            return;
+        }
+        self.release_marks();
+    }
+
+    fn release_marks(&self) {
+        if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_work_items_write_finished();
+        }
+        if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_coordinator_threads_write_finished();
+        }
+        if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+            crate::domain::note_sessions_written();
+        }
+    }
+}
+
 impl Drop for GxserverDatabase {
     fn drop(&mut self) {
         // A turn in the busy queue this thread still holds ends with its connection.
@@ -107,15 +130,7 @@ impl Drop for GxserverDatabase {
         }
         // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
         // Bump generations strictly post-commit and release active-writer holds.
-        if self.work_items_dirty.swap(false, Ordering::AcqRel) {
-            crate::coordinators::note_work_items_write_finished();
-        }
-        if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
-            crate::coordinators::note_coordinator_threads_write_finished();
-        }
-        if self.sessions_dirty.swap(false, Ordering::AcqRel) {
-            crate::domain::note_sessions_written();
-        }
+        self.release_marks();
         let now = Instant::now();
         let pooled = PooledConnection {
             connection,
