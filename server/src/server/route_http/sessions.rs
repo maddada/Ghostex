@@ -1073,7 +1073,10 @@ pub(super) async fn route_sessions_http(
                         db,
                         repository,
                         params,
-                        caller.is_users_own_caller(),
+                        // Dispatch admits a peer here only for a verified user card action.
+                        caller.is_users_own_caller()
+                            || (path == crate::connected_computers::BOARD_ENDPOINT
+                                && matches!(caller, Principal::Peer { .. })),
                     )
                 },
             ).await;

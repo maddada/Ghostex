@@ -156,6 +156,41 @@ pub(crate) fn is_peer_allowed(path: &str) -> bool {
     PEER_ALLOWED_ENDPOINTS.contains(&path)
 }
 
+// CDXC:Coordinators 2026-12-21 WHY: The v1 Suggestion reply and v2 Work cards
+// share coordinatorBoard with commands and board administration. Keep it off the
+// agent list. Only a verified user click may travel with the relay's own mark.
+pub(crate) const BOARD_ENDPOINT: &str = "/api/coordinatorBoard";
+pub(super) const BOARD_USER_HEADER: &str = "x-ghostex-relayed-board-user";
+
+pub(crate) fn marked_board_request(path: &str, headers: &axum::http::HeaderMap) -> bool {
+    path == BOARD_ENDPOINT
+        && headers
+            .get(BOARD_USER_HEADER)
+            .is_some_and(|v| v.as_bytes() == b"1")
+}
+
+pub(crate) fn board_action(body: &serde_json::Value) -> bool {
+    matches!(
+        body.pointer("/params/op")
+            .and_then(serde_json::Value::as_str),
+        Some(
+            "reply"
+                | "do"
+                | "answer"
+                | "cancel"
+                | "seen"
+                | "restore"
+                | "done"
+                | "drop"
+                | "snooze"
+                | "unsnooze"
+                | "move"
+                | "tag"
+                | "beingBuiltDrop"
+        )
+    )
+}
+
 #[cfg(test)]
 mod scope_tests {
     use super::*;
