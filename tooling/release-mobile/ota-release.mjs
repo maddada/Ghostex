@@ -67,7 +67,14 @@ function run(command, args, { capture = true } = {}) {
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const options = { platform: 'both', dryRun: false, force: false, urgent: false, skipLocalTests: false, positional: [] };
+  const options = {
+    platform: 'both',
+    dryRun: false,
+    force: false,
+    urgent: false,
+    skipLocalTests: false,
+    positional: [],
+  };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--dry-run') options.dryRun = true;
@@ -233,7 +240,10 @@ async function check(options) {
   if (options.urgent) console.log('Urgency:       urgent (phones show the header Update pill immediately)');
   if (options.planOut) {
     mkdirSync(path.dirname(path.resolve(options.planOut)), { recursive: true });
-    writeFileSync(options.planOut, `${JSON.stringify({ ...plan, whatsNew, urgent: Boolean(options.urgent) }, null, 2)}\n`);
+    writeFileSync(
+      options.planOut,
+      `${JSON.stringify({ ...plan, whatsNew, urgent: Boolean(options.urgent) }, null, 2)}\n`
+    );
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${plan.version}\n`);
 }
