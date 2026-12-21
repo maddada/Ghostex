@@ -20,10 +20,15 @@ pub(crate) enum AgentsHubTarget {
     Takeover,
 }
 
+/// The tab the Hub opens on when nothing asks for another.
+///
+/// CDXC:AgentLauncher 2026-12-21 WHY: it opened on MDs, which lists only `~/.agents/*.md` and the agents' own home CLAUDE.md and AGENTS.md, so on most computers the first screen was empty. Skills is the first tab and almost never empty.
+const AGENTS_HUB_FIRST_TAB: AgentsHubTab = AgentsHubTab::Skills;
+
 impl GhostexGpuiApp {
     /// Opens the Hub for the `agentsHub` modal's open message. `initialTab` picks the first tab
-    /// (the React host never sent it, so the Hub opens on MDs as the React one did), and
-    /// `initialAgent` an Agent Sync agent whose card to show.
+    /// (Skills when it is missing, see [`AGENTS_HUB_FIRST_TAB`]), and `initialAgent` an Agent Sync
+    /// agent whose card to show.
     pub(crate) fn open_gpui_agents_hub_modal(
         &mut self,
         message: &serde_json::Value,
@@ -33,7 +38,7 @@ impl GhostexGpuiApp {
             .get("initialTab")
             .and_then(serde_json::Value::as_str)
             .and_then(AgentsHubTab::from_id)
-            .unwrap_or(AgentsHubTab::Mds);
+            .unwrap_or(AGENTS_HUB_FIRST_TAB);
         let config = AgentsHubModalConfig {
             palette: self.gpui_native_panel_palette(),
             initial_tab,
@@ -82,7 +87,7 @@ impl GhostexGpuiApp {
         }
         let config = AgentsHubModalConfig {
             palette: self.gpui_native_panel_palette(),
-            initial_tab: AgentsHubTab::Mds,
+            initial_tab: AGENTS_HUB_FIRST_TAB,
             initial_skill: None,
             initial_skill_path: None,
             initial_agent: None,
