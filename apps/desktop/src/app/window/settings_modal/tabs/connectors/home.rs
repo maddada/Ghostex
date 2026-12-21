@@ -116,23 +116,24 @@ impl ConnectorsTab {
                 .map_error
                 .clone()
                 .unwrap_or_else(|| "Reading your connectors…".to_string());
-            if let Some(section) = settings_section(
+            // Sign-ins started from Connect app, Approvals and Sign-ins come from the connectors
+            // read, which works without the map.
+            let connectors = self.connectors.clone();
+            let workspaces = super::data::workspaces(connectors.as_ref());
+            let mut rows = vec![settings_note_row(
                 p,
-                "Shared with all agents",
-                None,
-                None,
-                vec![settings_note_row(
-                    p,
-                    crate::app::screenshot_mode::masked_string(line),
-                )],
-            ) {
+                crate::app::screenshot_mode::masked_string(line),
+            )];
+            for workspace in &workspaces {
+                let id = text(workspace, "workspaceId");
+                rows.extend(self.pending_rows(p, &id, &["servers", "composio-apps"], cx));
+            }
+            if let Some(section) = settings_section(p, "Shared with all agents", None, None, rows) {
                 sections.push(("map".to_string(), section));
             }
-            // Approvals and Sign-ins come from the connectors read, which works without the map.
-            let connectors = self.connectors.clone();
-            for workspace in super::data::workspaces(connectors.as_ref()) {
-                let id = text(&workspace, "workspaceId");
-                if let Some(section) = self.approvals_section(p, &workspace, cx) {
+            for workspace in &workspaces {
+                let id = text(workspace, "workspaceId");
+                if let Some(section) = self.approvals_section(p, workspace, cx) {
                     sections.push((format!("{id}-approvals"), section));
                 }
             }

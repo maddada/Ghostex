@@ -176,28 +176,35 @@ impl ConnectorsTab {
         catalog: &[Value],
         cx: &mut Context<Self>,
     ) -> (SettingsDialogSpec, Vec<AnyElement>, Vec<AnyElement>) {
-        // The apps the dialog's workspace already shares.
-        let shared: Vec<String> = self
+        // The dialog's workspace's map rows, to tell whether each app's own way is connected.
+        let rows_by_service: Vec<Value> = self
             .connect
             .as_ref()
             .and_then(|dialog| self.map_workspace(&dialog.workspace))
-            .map(|workspace| {
-                list(&workspace, "rows")
-                    .iter()
-                    .filter(|row| flag(row, "inHub"))
-                    .map(|row| text(row, "service"))
-                    .collect()
-            })
+            .map(|workspace| list(&workspace, "rows"))
             .unwrap_or_default();
         let rows: Vec<AnyElement> = catalog
             .iter()
             .map(|service| {
                 let id = text(service, "id");
                 let pick = id.clone();
-                let added = shared.contains(&id);
-                // A service's own server can hold a second account ("Linear · clients"), so a
-                // shared one still offers Add another; the other ways hold one per workspace.
-                let another = added && text(service, "path") == "server";
+                let path = text(service, "path");
+                let row = rows_by_service
+                    .iter()
+                    .find(|row| text(row, "service") == id);
+                // Added means the way this dialog connects it is there (Executor sharing Gmail
+                // leaves Gmail's Composio connection to make). A service's own server can hold a
+                // second account ("Linear · clients"), so a connected one offers Add another.
+                let has = |key: &str| row.is_some_and(|row| !list(row, key).is_empty());
+                let added = match path.as_str() {
+                    "server" => has("connectionIds"),
+                    "composio" | "slack" => has("composioApps"),
+                    "gh" => row.is_some_and(|row| {
+                        list(row, "sources").iter().any(|source| source == "gh")
+                    }),
+                    _ => false,
+                };
+                let another = added && path == "server";
                 let control = if added && !another {
                     super::look::trailing(p, "Added")
                 } else {
