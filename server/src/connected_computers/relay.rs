@@ -282,7 +282,18 @@ pub(crate) async fn relay(
         }
         return answer_here(&call, caller, body, &request_id).await;
     }
-    if !relay_forwards(forwarded) {
+    let board = forwarded == super::BOARD_ENDPOINT;
+    if board {
+        // The shared token file is also readable by local tools. Require a real
+        // app session or paired device, even when no session header was supplied.
+        if !matches!(caller, Principal::Owner { .. } | Principal::Device { .. }) {
+            return call.refuse(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Ghostex couldn't verify your identity. Reopen the card and try again.".into(),
+            );
+        }
+    } else if !relay_forwards(forwarded) {
         return call.refuse(
             StatusCode::FORBIDDEN,
             "forbidden",
@@ -326,6 +337,13 @@ pub(crate) async fn relay(
             );
         }
     };
+    if board && !forwarded_body(&bytes).is_ok_and(|body| super::board_action(&body)) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "This action needs a full connection to the other computer.".into(),
+        );
+    }
     // Whose thread a session is only this computer knows (thread_scope.rs).
     let refused = {
         let db = crate::storage::open_gxserver_database(paths).ok();
@@ -413,7 +431,11 @@ pub(crate) async fn relay(
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
-    let user_header = relayed_user_header(forwarded, caller, user_send);
+    let user_header = if board {
+        Some(super::scope::BOARD_USER_HEADER)
+    } else {
+        relayed_user_header(forwarded, caller, user_send)
+    };
     let protocol = header_text(&headers, GXSERVER_PROTOCOL_HEADER);
     let content_type = header_text(&headers, header::CONTENT_TYPE.as_str());
     let url = format!("{}{forwarded}", computer.base_url);
@@ -480,6 +502,31 @@ pub(crate) async fn relay(
             request_id,
         ),
         Ok(Ok(Ok((status, content_type, body)))) => {
+            // A rejected peer token isn't a failed sign-in on this desktop.
+            if board && status == 401 {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Reconnect the other computer and try again.".into(),
+                    request_id,
+                );
+            }
+            // Older peers reject the route with an agent-only explanation.
+            if board
+                && matches!(status, 403 | 404)
+                && serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| {
+                    v["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains(super::BOARD_ENDPOINT))
+                })
+            {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Update Ghostex on the other computer or connect to it directly to change this card.".into(),
+                    request_id,
+                );
+            }
             if let Some(log) = as_user_log {
                 log.record(relayed_send_outcome(&name, status, &body));
             }

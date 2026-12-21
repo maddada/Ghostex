@@ -36,7 +36,10 @@ pub(super) async fn handle_peer_http_request(
         .strip_prefix(computer::PEER)
         .and_then(computer::split)
         .is_some_and(|(_, path)| computer::allowed(&method, path).is_some());
+    let board = method == Method::POST
+        && crate::connected_computers::marked_board_request(&path, request.headers());
     if !page
+        && !board
         && (!is_peer_allowed(&path)
             || !(method == Method::POST || (method == Method::GET && path == "/api/health/server")))
     {
