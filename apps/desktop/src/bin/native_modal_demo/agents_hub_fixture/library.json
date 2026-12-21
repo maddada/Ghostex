@@ -1,0 +1,552 @@
+{
+ "generatedAt": "2026-12-21T02:16:22.668780216+00:00",
+ "project": {
+  "path": "/home/me/dev/my-app",
+  "name": "my-app"
+ },
+ "agents": [
+  {
+   "id": "claude",
+   "syncId": "claude-code",
+   "name": "Claude",
+   "icon": "claude",
+   "canTurnOff": true
+  },
+  {
+   "id": "codex",
+   "syncId": "codex",
+   "name": "Codex",
+   "icon": "codex",
+   "canTurnOff": true
+  },
+  {
+   "id": "cursor",
+   "syncId": "cursor",
+   "name": "Cursor",
+   "icon": "cursor-cli",
+   "canTurnOff": false
+  },
+  {
+   "id": "opencode",
+   "syncId": "opencode",
+   "name": "OpenCode",
+   "icon": "opencode",
+   "canTurnOff": false
+  },
+  {
+   "id": "pi",
+   "syncId": "pi",
+   "name": "Pi",
+   "icon": "pi",
+   "canTurnOff": false
+  },
+  {
+   "id": "hermes",
+   "syncId": "hermes-agent",
+   "name": "Hermes",
+   "icon": "hermes-agent",
+   "canTurnOff": false
+  },
+  {
+   "id": "grok",
+   "syncId": "grok",
+   "name": "Grok Build",
+   "icon": "grok-build",
+   "canTurnOff": false
+  }
+ ],
+ "attention": [
+  {
+   "id": "claudeSkipsAgentsMd:/home/me/dev/my-app",
+   "kind": "claudeSkipsAgentsMd",
+   "title": "Claude skips AGENTS.md here",
+   "detail": "This project has a CLAUDE.md, so Claude reads only that. Add one line to it and Claude reads both.",
+   "agentId": "claude",
+   "action": "addClaudeImport",
+   "actionLabel": "Fix"
+  }
+ ],
+ "instructions": {
+  "project": [
+   {
+    "path": "/home/me/dev/my-app/AGENTS.md",
+    "name": "AGENTS.md",
+    "folder": "",
+    "readers": [
+     "codex",
+     "cursor",
+     "opencode",
+     "pi"
+    ],
+    "modifiedMs": 1797817960623
+   },
+   {
+    "path": "/home/me/dev/my-app/CLAUDE.md",
+    "name": "CLAUDE.md",
+    "folder": "",
+    "readers": [
+     "claude"
+    ],
+    "modifiedMs": 1797819043794
+   }
+  ],
+  "folders": [
+   {
+    "path": "/home/me/dev/my-app/apps/mobile/AGENTS.md",
+    "name": "AGENTS.md",
+    "folder": "apps/mobile",
+    "readers": [
+     "claude",
+     "codex",
+     "cursor",
+     "opencode",
+     "pi"
+    ],
+    "modifiedMs": 1797817960624
+   },
+   {
+    "path": "/home/me/dev/my-app/server/docs/AGENTS.md",
+    "name": "AGENTS.md",
+    "folder": "server/docs",
+    "readers": [
+     "claude",
+     "codex",
+     "cursor",
+     "opencode",
+     "pi"
+    ],
+    "modifiedMs": 1797817960624
+   }
+  ],
+  "everyProject": {
+   "path": "/home/me/.agents/main.md",
+   "exists": true,
+   "readers": [
+    "claude",
+    "codex",
+    "cursor",
+    "opencode",
+    "pi"
+   ],
+   "notReading": [],
+   "modifiedMs": 1797819036770
+  }
+ },
+ "skills": [
+  {
+   "name": "amazon-bedrock",
+   "description": "Builds generative AI applications on Amazon Bedrock. Covers model invocation (Converse API, InvokeModel), RAG with Knowledge Bases, Bedrock Agents, Guardrails, and AgentCore (including the Harness managed agent loop). Applies when invoking models, setting up Knowledge Bases, deploying to AgentCore, migrating/porting/converting a Bedrock Agent (including inline agents) to an AgentCore Harness, troubleshooting Bedrock errors (ThrottlingException, AccessDeniedException), or choosing Bedrock models (Claude, Llama, Nova, Titan). Also for KB migration to Managed, prompt caching, quota and throttling diagnosis, cost tracking, migrating between Claude model generations, chunking strategies, and Bedrock model selection. Covers AgentCore Payments (x402, microtransactions, Payment Manager, Connector, Instrument, Coinbase CDP, Stripe Privy, paid endpoints, agent payments). NOT for custom model training, Rekognition, or Comprehend. For SageMaker model discovery, customization, or endpoints, use aws-ai-ml.",
+   "scope": "shared",
+   "skillFile": "/home/me/.agents/skills/amazon-bedrock/SKILL.md",
+   "mode": "auto",
+   "agents": [
+    {
+     "agentId": "claude",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/amazon-bedrock/SKILL.md"
+    },
+    {
+     "agentId": "codex",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/amazon-bedrock/SKILL.md"
+    },
+    {
+     "agentId": "cursor",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/amazon-bedrock/SKILL.md"
+    },
+    {
+     "agentId": "opencode",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/amazon-bedrock/SKILL.md"
+    },
+    {
+     "agentId": "pi",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.pi/agent/skills/amazon-bedrock/SKILL.md"
+    },
+    {
+     "agentId": "grok",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/amazon-bedrock/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  },
+  {
+   "name": "artifact-emulator",
+   "description": "See a page, slide deck or design canvas artifact you made, close to how a person will see it: open its files in the real artifact viewer inside this session, then screenshot it and read its console errors with a short Playwright script. Use it when the person asks to see or check how it looks, or when the artifact type's own instructions tell you to check. Where a type's instructions say not to check unless asked, they win. Never a step before saving or publishing, nor a routine after every save. Not for web apps or pages that are not artifacts. Only where your shell runs in Anthropic's cloud (a cloud session, or a chat that has a shell): where it cannot run, its script stops with a one-line reason. Only you see the result.",
+   "scope": "agent",
+   "skillFile": "/home/me/.claude/skills/.trash/1796699888451-2473048-707fade80faf2382b944c6b5ede254b0-xRh8Tz/artifact-emulator/SKILL.md",
+   "mode": "auto",
+   "agents": [
+    {
+     "agentId": "grok",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/.trash/1796699888451-2473048-707fade80faf2382b944c6b5ede254b0-xRh8Tz/artifact-emulator/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  },
+  {
+   "name": "aws-ai-ml",
+   "description": "Selects, deploys, and customizes AI models on Amazon SageMaker. Training or Processing jobs, fine-tuning (SFT/DPO/RLVR/RLAIF), model selection, dataset preparation, evaluation, SageMaker or Bedrock deployment, inference optimization and endpoint diagnostics. Covers the full lifecycle from planning through production. Use when fine-tuning models on SageMaker, choosing which base model to customize, fine-tune, or deploy from SageMaker JumpStart or Hub, SageMakerPublicHub, or the SageMaker public model catalog, transforming or validating training data, evaluating model quality, deploying or optimizing endpoints, configuring IAM/S3 for training, or managing SageMaker Managed MLflow. Use for endpoint health, failures, latency, logs, metrics, errors. Covers Serverless Model Customization, Nova and OSS deployment paths, and PySDK v3. NOT for Ground Truth labeling, Feature Store, or general-purpose AWS infrastructure.",
+   "scope": "shared",
+   "skillFile": "/home/me/.agents/skills/aws-ai-ml/SKILL.md",
+   "mode": "auto",
+   "agents": [
+    {
+     "agentId": "claude",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/aws-ai-ml/SKILL.md"
+    },
+    {
+     "agentId": "codex",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-ai-ml/SKILL.md"
+    },
+    {
+     "agentId": "cursor",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-ai-ml/SKILL.md"
+    },
+    {
+     "agentId": "opencode",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/aws-ai-ml/SKILL.md",
+     "folderOf": "claude"
+    },
+    {
+     "agentId": "pi",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.pi/agent/skills/aws-ai-ml/SKILL.md"
+    },
+    {
+     "agentId": "grok",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-ai-ml/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  },
+  {
+   "name": "aws-iam",
+   "description": "Provides verified corrections for IAM behaviors that AI agents frequently get wrong \u2014 policy evaluation edge cases, trust policy gotchas, STS session limits, Organizations quirks, and SAML/MFA specifics. Also provides structured workflows for IAM role management and baseline policy generation from application source code or a Terraform plan JSON. Covers condition operator safety (ForAnyValue/ForAllValues with Null checks), bucket policy deny patterns (VPC endpoint restrictions, org paths), confused deputy protection, and service role creation for AWS services (Glue, CloudTrail, Lambda, ECS, etc.) with aws:SourceAccount/aws:SourceArn trust conditions. Applies when creating IAM roles, writing IAM or bucket policies, generating policies from application source code or a Terraform plan JSON, working with STS, Organizations, or condition operators, or any task needing a service or execution role. Does not cover non-IAM authorization like Cognito user-pool policies or app-level RBAC.",
+   "scope": "shared",
+   "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md",
+   "mode": "auto",
+   "agents": [
+    {
+     "agentId": "claude",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/aws-iam/SKILL.md"
+    },
+    {
+     "agentId": "codex",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+    },
+    {
+     "agentId": "cursor",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+    },
+    {
+     "agentId": "opencode",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.claude/skills/aws-iam/SKILL.md",
+     "folderOf": "claude"
+    },
+    {
+     "agentId": "pi",
+     "copy": "own",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.pi/agent/skills/aws-iam/SKILL.md"
+    },
+    {
+     "agentId": "grok",
+     "copy": "shared",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  },
+  {
+   "name": "deploy-notes",
+   "description": "How we deploy my-app.",
+   "scope": "project",
+   "skillFile": "/home/me/dev/my-app/.claude/skills/deploy-notes/SKILL.md",
+   "mode": "auto",
+   "agents": [
+    {
+     "agentId": "claude",
+     "copy": "project",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/dev/my-app/.claude/skills/deploy-notes/SKILL.md"
+    },
+    {
+     "agentId": "codex",
+     "copy": "project",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/dev/my-app/.agents/skills/deploy-notes/SKILL.md"
+    },
+    {
+     "agentId": "cursor",
+     "copy": "project",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/dev/my-app/.agents/skills/deploy-notes/SKILL.md"
+    },
+    {
+     "agentId": "opencode",
+     "copy": "project",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/dev/my-app/.claude/skills/deploy-notes/SKILL.md"
+    },
+    {
+     "agentId": "pi",
+     "copy": "project",
+     "differs": false,
+     "mode": "auto",
+     "skillFile": "/home/me/dev/my-app/.agents/skills/deploy-notes/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  },
+  {
+   "name": "release",
+   "description": "Bump the version, write the changelog and publish a release.",
+   "scope": "project",
+   "skillFile": "/home/me/dev/my-app/.claude/skills/release/SKILL.md",
+   "mode": "typed",
+   "agents": [
+    {
+     "agentId": "claude",
+     "copy": "project",
+     "differs": false,
+     "mode": "typed",
+     "skillFile": "/home/me/dev/my-app/.claude/skills/release/SKILL.md"
+    },
+    {
+     "agentId": "cursor",
+     "copy": "project",
+     "differs": false,
+     "mode": "typed",
+     "skillFile": "/home/me/dev/my-app/.claude/skills/release/SKILL.md"
+    },
+    {
+     "agentId": "opencode",
+     "copy": "project",
+     "differs": false,
+     "mode": "typed",
+     "skillFile": "/home/me/dev/my-app/.claude/skills/release/SKILL.md"
+    }
+   ],
+   "ghostex": false
+  }
+ ],
+ "builtIn": [
+  {
+   "agentId": "claude",
+   "skills": [
+    {
+     "name": "android-widget-builder",
+     "description": "Makes, changes or fixes a Home Screen widget for the Claude app on Android. On Android (a tool, loaded or deferred, has alarm_create_v0 in its name) \\\"make me a widget\\\" means this: ALWAYS load it before any other skill, tool or question, never iphone-widget-builder, artifact-design or show_widget, for any \\\"widget\\\", new or theirs, whatever it shows (Gmail, the weather, a countdown, a scoreboard, a game), also if memory, preferences or its type name an iPhone. Elsewhere only if their message or the artifact's type names Android. Never on an iPhone (the mobile app with no such tool). Not if they ask for an iPhone widget, a web page, app code, a mockup or another app's widget, or ask about widgets. Load it alone, before any web search.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/android-widget-builder/SKILL.md"
+    },
+    {
+     "name": "built-in-browser",
+     "description": "Read this skill before the first step that uses the built-in browser, the browser pane inside the Claude desktop app (also called the in-app browser, the browser pane, Claude's browser, or \\\"your own browser\\\"), whose tools are named mcp__Claude_Browser__* when the session runs in the desktop app and mcp__remote-devices__Claude_Browser__* when a cloud session is linked to the person's computer; before those tools are turned on there may be a single enable__mcp__remote-devices__Claude_Browser tool instead. It covers the pane's persistent sign-ins, tabs and preview_start, reading pages as text, site approvals, what the pane cannot open, and what to do when it cannot be reached. It is not for Claude in Chrome (mcp__claude-in-chrome__* tools), which has its own skill, and it does not decide which browser to use.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/built-in-browser/SKILL.md"
+    }
+   ]
+  },
+  {
+   "agentId": "codex",
+   "skills": [
+    {
+     "name": "create-statusline",
+     "description": "Build and enable a custom MCP statusline for the Codex CLI. Use when someone wants a provider that displays information in the terminal footer.",
+     "plugin": null,
+     "skillFile": "/home/me/.codex/skills/.system/create-statusline/SKILL.md"
+    },
+    {
+     "name": "imagegen",
+     "description": "Generate or edit raster images when the task benefits from AI-created bitmap visuals such as photos, illustrations, textures, sprites, mockups, or transparent-background cutouts. Use when Codex should create a brand-new image, transform an existing image, or derive visual variants from references, and the output should be a bitmap asset rather than repo-native code or vector. Do not use when the task is better handled by editing existing SVG/vector/code-native assets, extending an established icon or logo system, or building the visual directly in HTML/CSS/canvas.",
+     "plugin": null,
+     "skillFile": "/home/me/.codex/skills/.system/imagegen/SKILL.md"
+    }
+   ]
+  },
+  {
+   "agentId": "cursor",
+   "skills": [
+    {
+     "name": "android-widget-builder",
+     "description": "Makes, changes or fixes a Home Screen widget for the Claude app on Android. On Android (a tool, loaded or deferred, has alarm_create_v0 in its name) \\\"make me a widget\\\" means this: ALWAYS load it before any other skill, tool or question, never iphone-widget-builder, artifact-design or show_widget, for any \\\"widget\\\", new or theirs, whatever it shows (Gmail, the weather, a countdown, a scoreboard, a game), also if memory, preferences or its type name an iPhone. Elsewhere only if their message or the artifact's type names Android. Never on an iPhone (the mobile app with no such tool). Not if they ask for an iPhone widget, a web page, app code, a mockup or another app's widget, or ask about widgets. Load it alone, before any web search.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/android-widget-builder/SKILL.md"
+    },
+    {
+     "name": "built-in-browser",
+     "description": "Read this skill before the first step that uses the built-in browser, the browser pane inside the Claude desktop app (also called the in-app browser, the browser pane, Claude's browser, or \\\"your own browser\\\"), whose tools are named mcp__Claude_Browser__* when the session runs in the desktop app and mcp__remote-devices__Claude_Browser__* when a cloud session is linked to the person's computer; before those tools are turned on there may be a single enable__mcp__remote-devices__Claude_Browser tool instead. It covers the pane's persistent sign-ins, tabs and preview_start, reading pages as text, site approvals, what the pane cannot open, and what to do when it cannot be reached. It is not for Claude in Chrome (mcp__claude-in-chrome__* tools), which has its own skill, and it does not decide which browser to use.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/built-in-browser/SKILL.md"
+    }
+   ]
+  },
+  {
+   "agentId": "opencode",
+   "skills": [
+    {
+     "name": "android-widget-builder",
+     "description": "Makes, changes or fixes a Home Screen widget for the Claude app on Android. On Android (a tool, loaded or deferred, has alarm_create_v0 in its name) \\\"make me a widget\\\" means this: ALWAYS load it before any other skill, tool or question, never iphone-widget-builder, artifact-design or show_widget, for any \\\"widget\\\", new or theirs, whatever it shows (Gmail, the weather, a countdown, a scoreboard, a game), also if memory, preferences or its type name an iPhone. Elsewhere only if their message or the artifact's type names Android. Never on an iPhone (the mobile app with no such tool). Not if they ask for an iPhone widget, a web page, app code, a mockup or another app's widget, or ask about widgets. Load it alone, before any web search.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/android-widget-builder/SKILL.md"
+    },
+    {
+     "name": "built-in-browser",
+     "description": "Read this skill before the first step that uses the built-in browser, the browser pane inside the Claude desktop app (also called the in-app browser, the browser pane, Claude's browser, or \\\"your own browser\\\"), whose tools are named mcp__Claude_Browser__* when the session runs in the desktop app and mcp__remote-devices__Claude_Browser__* when a cloud session is linked to the person's computer; before those tools are turned on there may be a single enable__mcp__remote-devices__Claude_Browser tool instead. It covers the pane's persistent sign-ins, tabs and preview_start, reading pages as text, site approvals, what the pane cannot open, and what to do when it cannot be reached. It is not for Claude in Chrome (mcp__claude-in-chrome__* tools), which has its own skill, and it does not decide which browser to use.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/built-in-browser/SKILL.md"
+    }
+   ]
+  },
+  {
+   "agentId": "grok",
+   "skills": [
+    {
+     "name": "android-widget-builder",
+     "description": "Makes, changes or fixes a Home Screen widget for the Claude app on Android. On Android (a tool, loaded or deferred, has alarm_create_v0 in its name) \\\"make me a widget\\\" means this: ALWAYS load it before any other skill, tool or question, never iphone-widget-builder, artifact-design or show_widget, for any \\\"widget\\\", new or theirs, whatever it shows (Gmail, the weather, a countdown, a scoreboard, a game), also if memory, preferences or its type name an iPhone. Elsewhere only if their message or the artifact's type names Android. Never on an iPhone (the mobile app with no such tool). Not if they ask for an iPhone widget, a web page, app code, a mockup or another app's widget, or ask about widgets. Load it alone, before any web search.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/android-widget-builder/SKILL.md"
+    },
+    {
+     "name": "built-in-browser",
+     "description": "Read this skill before the first step that uses the built-in browser, the browser pane inside the Claude desktop app (also called the in-app browser, the browser pane, Claude's browser, or \\\"your own browser\\\"), whose tools are named mcp__Claude_Browser__* when the session runs in the desktop app and mcp__remote-devices__Claude_Browser__* when a cloud session is linked to the person's computer; before those tools are turned on there may be a single enable__mcp__remote-devices__Claude_Browser tool instead. It covers the pane's persistent sign-ins, tabs and preview_start, reading pages as text, site approvals, what the pane cannot open, and what to do when it cannot be reached. It is not for Claude in Chrome (mcp__claude-in-chrome__* tools), which has its own skill, and it does not decide which browser to use.",
+     "plugin": null,
+     "skillFile": "/home/me/.claude/skills/synced/0d9b17f4-0011-40a5-b6f7-3fab0a441bdc_8021521a-2286-434d-b1ce-b55f5acac2ed/built-in-browser/SKILL.md"
+    }
+   ]
+  }
+ ],
+ "commands": [],
+ "hooks": {
+  "yours": [],
+  "ghostex": []
+ },
+ "settingsFiles": [
+  {
+   "agentId": "claude",
+   "name": "settings.json",
+   "path": "/home/me/.claude/settings.json",
+   "language": "json",
+   "internal": false
+  },
+  {
+   "agentId": "claude",
+   "name": ".claude.json",
+   "path": "/home/me/.claude.json",
+   "language": "json",
+   "internal": true
+  },
+  {
+   "agentId": "claude",
+   "name": "installed_plugins.json",
+   "path": "/home/me/.claude/plugins/installed_plugins.json",
+   "language": "json",
+   "internal": true
+  },
+  {
+   "agentId": "codex",
+   "name": "config.toml",
+   "path": "/home/me/.codex/config.toml",
+   "language": "toml",
+   "internal": false
+  },
+  {
+   "agentId": "cursor",
+   "name": "cli-config.json",
+   "path": "/home/me/.cursor/cli-config.json",
+   "language": "json",
+   "internal": false
+  },
+  {
+   "agentId": "opencode",
+   "name": "opencode.json",
+   "path": "/home/me/.config/opencode/opencode.json",
+   "language": "json",
+   "internal": false
+  },
+  {
+   "agentId": "pi",
+   "name": "settings.json",
+   "path": "/home/me/.pi/agent/settings.json",
+   "language": "json",
+   "internal": false
+  },
+  {
+   "agentId": "grok",
+   "name": "config.toml",
+   "path": "/home/me/.grok/config.toml",
+   "language": "toml",
+   "internal": false
+  }
+ ],
+ "sharing": {
+  "agentsInStep": 2,
+  "agentsNeedingChanges": 5,
+  "ownCopies": [
+   [
+    "claude",
+    24
+   ],
+   [
+    "pi",
+    25
+   ]
+  ]
+ }
+}

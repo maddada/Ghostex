@@ -2599,8 +2599,8 @@ Skills, under More in the chat's More actions menu and in the ⋯ menu
 under a terminal view (on the computer and the phone), lists the Ghostex skills
 the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
-it. Its last row, Configure / Install more, opens Settings > Integrations > Agent
-skills (the phone says to install them there on the computer).
+it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
+Agents Hub for that computer and project).
 Use the paperclip to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
@@ -5558,17 +5558,30 @@ Quick Access's Action rows are gone, and `ghostex run-action`, `run-command`,
 `save-command` and `click-button command` say Actions is turned off. Your saved
 Actions are kept and come back when you turn it on (`actionsHidden`).
 
-Agents Hub lets you browse and edit agent files in Skills, MDs, Hooks,
-Configs & MCPs, and Agent Sync. Skills lists each skill once, however many
-agents have it: expand it to see the agents that use it and every folder it is
-in. When the copies in different agents' folders are not the same, the row says
-how many versions there are and lists each version's files. Backup folders
-(names with `.pre-sync-` or ending in `.bak`) are never listed. In MDs, expand Shared agent markdown to see the
-files in your shared agent folder, then select a filename to read or edit it.
-Expand the profile instruction groups the same way. Use Refresh to reload files
-from disk and Save (Cmd+S) to write your edits. Cmd+1 to Cmd+5 switch tabs.
+Agents Hub is one page with everything your agents read, for the project you
+are in (its project name shows at the top). Needs attention lists only real
+problems with a button that fixes each: hooks Ghostex needs that are missing or
+out of date, a project whose CLAUDE.md makes Claude skip AGENTS.md (Read both
+adds `@AGENTS.md` to CLAUDE.md; Keep them separate hides the warning), and links
+to skills that no longer exist. Instructions lists the project's AGENTS.md and
+CLAUDE.md with the agents that read each, the AGENTS.md files in its folders,
+and Rules for every project (`~/.agents/main.md`; Create starts it and points
+every agent at it). Skills lists this project's skills first, then the shared
+ones, with a search; Built into your agents lists the skills an agent brought
+with it or got from its account. Open a skill to choose When agents use it
+(When it fits, Only when typed, or Off; agents that can't turn single skills
+off keep it), see Who has it and which copy each agent reads, Compare an
+agent's own copy with the shared one (Keep both, or Give it the shared copy),
+open its files, copy its folder's path, or Remove it (it moves to a backup
+folder). Add skill searches skills.sh, takes a GitHub link, or starts a new
+skill of your own, and adds it to every project or only this one. Files open in
+the Hub's editor: Save (Cmd+S) writes them, and when the file changed on disk
+since you opened it you choose to keep yours or use the one on disk. More holds
+Hooks, Subagents and commands, Agent settings files, Sharing between agents,
+and Apps and MCP servers (Settings > Connectors). On the phone the same page is
+in Settings > Agents Hub, and the chat's Manage skills opens it.
 
-Agent Sync (the fifth Hub tab, Cmd+5) keeps one source of truth in `~/.agents`
+Sharing between agents (Agent Sync, under More in Agents Hub) keeps one source of truth in `~/.agents`
 (skills, `main.md` and the other rule files, hook scripts, `.skill-lock.json`)
 and points every agent on the computer at it. The Overview says how many agents
 are out of sync, shows how many use the shared Skills, Instructions, and Hook
@@ -5579,7 +5592,7 @@ see which agents it affects and what the fix does. The left list shows each
 agent with "to fix" or a check, profiles nested under their agent, and a To fix /
 In sync / All filter; select an agent to see its Skills, Instructions, and Hook
 scripts cards. In Settings > Agents, open an agent on this computer that Agent
-Sync knows: its Skills group has a Skills button that opens the Hub on that
+Sync knows: its Skills group has a Skills button that opens Sharing between agents on that
 agent's card with its skill list open, and says "Missing the Ghostex skill" when
 the agent can't see the Ghostex skill. Review and fix all, a row's Fix, or an agent's Review and fix
 opens a plan first:
