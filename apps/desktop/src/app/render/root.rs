@@ -822,11 +822,10 @@ impl Render for GhostexGpuiApp {
             // Hides the sidebar extensions' web pages whose block this frame did not paint whole
             // (extensions/web_blocks.rs); after everything that can draw one.
             .child(self.extension_web_blocks_frame_end(cx))
-            // The app's toasts where they are drawn in the window (Linux; window/toast.rs
-            // `app_toasts_draw_in_window`), bottom centre above everything.
             // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            // Undo below the header on every platform, plus ordinary bottom notices on Linux.
             .children(self.render_in_window_app_toasts())
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))
