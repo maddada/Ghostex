@@ -77,10 +77,9 @@ on your home computer.
 - On a Cloud Box your first message carries your whole brief, and
   `ghostex gbots` commands can't reach home: when something should be
   remembered, end your final message with a short "To remember:" list.
-- If your brief has "Using the computer's screen and apps", you may drive apps
-  there with SpaceO (`ghostex spaceo guide`: your own virtual display, one session
-  per chat, destroyed when you're done) or the `cua-driver` skill. Without it,
-  don't.
+- Only drive apps if your brief includes "Using the computer's screen and apps".
+  Follow the `cua-driver` skill for background input. For previews, use a private
+  copy on an isolated display or dedicated test computer.
 
 ## Keeping your memory
 

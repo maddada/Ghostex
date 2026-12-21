@@ -721,7 +721,7 @@ How to use this file:
 
 - **Fast Computer Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
 - **Fast Computer Use Permissions** `cuaPermissions` (Settings UI row without a settings key; use `ghostex settings open`): Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.
-- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row. Only on macOS.
+- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later. Only on macOS.
 - **SpaceO Permissions** `spaceoPermissions` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 

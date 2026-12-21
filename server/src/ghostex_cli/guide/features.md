@@ -7594,7 +7594,7 @@ you turn them back on.
   it; a chat Ghostex AI or another GBot starts there asks for your approval
   first, since the box gets your agent logins and the GBot's instructions and
   memory, and runs and bills while it works. Use the screen and apps
-  lets it drive apps on that computer with SpaceO or cua-driver; it shows only
+  lets it drive apps on that computer in the background. It shows only
   when that computer is a Mac (elsewhere the tab says it needs a Mac). Off,
   its chats start without those tools (a Codex GBot at Full permissions can still run
   their command-line tools from a shell). Its folder, memory and routine runs
@@ -11001,7 +11001,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   for the commands, `ghostex help guide` for Ghostex Help, `ghostex visual guide
   visuals|forms|pages` for Ghostex visuals, forms and Live pages, `ghostex
   secret guide`, `ghostex agents guide`, `ghostex board guide`, `ghostex
-  browser --help` and `ghostex spaceo guide`. Ghostex's other skills (Ghostex
+  browser --help`. Ghostex's other skills (Ghostex
   CLI, Ghostex Help, Ghostex Visuals, Ghostex Agents, Project Board Beads,
   Ghostex Computer Use, Ghostex Browser Use, Ghostex SpaceO, the coordinator
   and GBot playbooks and the rest) are retired: copies Ghostex installed
@@ -11061,41 +11061,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   versions.
   On an Apple Silicon Mac with macOS 14 or later, the Computer use on a hidden
   screen section holds SpaceO and its permissions.
-  SpaceO gives agents their own hidden screen: apps open on a
-  virtual display, so agents click, type and take screenshots there while you
-  keep your own screen, pointer and focus. Install SpaceO runs its official
-  installer and keeps SpaceO running in the background; it installs no skill
-  and does not add SpaceO to your agents' MCP settings. Its row
-  gets the same update, reinstall and uninstall buttons: Settings checks
-  SpaceO's latest GitHub release the way it checks Fast Computer Use's, the update button turns blue when a newer version is out (hover it
-  for the versions; click the check mark to check again), and an update
-  runs SpaceO's official installer, then restarts SpaceO once the agents
-  using it finish. Its Accessibility and Screen Recording permissions carry
-  over an update; if one is still missing afterwards, the update says so.
-  Uninstalling ends agents' SpaceO sessions and keeps the permissions. On a Mac, both tools get an Accessibility row and a
-  Screen Recording row that always show Granted, Not granted or Needs restart
-  and update on their own while Settings is open. Grant makes the tool itself
-  ask macOS for the permission, so it is listed in System Settings (SpaceO as
-  "spaceo", Fast Computer Use as "Cua Driver"), and opens that
-  Privacy & Security pane; turn the switch on there and the row turns to
-  Granted. For SpaceO, a small Ghostex tag sits on the right edge of System
-  Settings (its left edge when the right has no room), pointing into its app
-  list: drag its spaceo tile into the list, which adds SpaceO and switches it
-  on. The tag shows Waiting for the drop until macOS has the permission, then
-  opens the other permission's pane (Screen Recording first, then
-  Accessibility). If SpaceO started before a permission, it restarts by
-  itself once no agent is using it (the tag says Restarts when SpaceO is free
-  while one is), then shows SpaceO is ready and closes; the rows' Needs
-  restart has a Restart SpaceO button that waits the same way. Fast Computer
-  Use has no tag: if it isn't listed, click + and add
+  If Fast Computer Use isn't listed in macOS permissions, click + and add
   /Applications/CuaDriver.app. During a Grant it restarts by itself once macOS
   has both permissions, and its Needs restart row has a Restart Cua Driver
   button, which ends what agents are doing with it right then. If it is
   already on but the row stays Not granted, the entry is out of date: select
-  it, remove it with the minus button, and click Grant again. Close the tag
-  any time with its x. SpaceO is macOS only: on Windows and Linux its rows
-  are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
-  drive a Mac app on its hidden display.
+  it, remove it with the minus button, and click Grant again.
 - Settings > Browser Use (right after Integrations) is about how agents use
   websites (`ghostex settings open --tab browserUse`). Its Your own Chrome
   section shows whether OpenCode Browse (below) is set up on this computer:
@@ -11107,7 +11078,6 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   points to Settings > Browser, which holds the Chromium runtime (CEF); agents
   control Ghostex's browser panes with `ghostex browser` (`ghostex browser
   --help`).
-  Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
   Firefox through `browse firefox`): they open background tabs of their own,

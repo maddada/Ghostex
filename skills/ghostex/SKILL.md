@@ -28,7 +28,7 @@ read for each job:
 - `ghostex agents guide` for other agents, reading a thread, renaming a session
 - `ghostex coordinator guide` if you are a coordinator
 - `ghostex help guide` to explain Ghostex or change its settings for the user
-- `ghostex board guide`, `ghostex secret guide`, `ghostex spaceo guide`, `ghostex browser --help`
+- `ghostex board guide`, `ghostex secret guide`, `ghostex browser --help`
 - `ghostex --help` for every command, `ghostex <command> --help` for one area
 
 For pages in Chrome, Edge or an Electron app, and for desktop apps, read the

@@ -18,7 +18,6 @@ Guides (each printed by this Ghostex, so it always matches it):
   ghostex visual guide <topic>   Ghostex visuals, forms and Live pages
   ghostex board guide            Project Board beads with bd
   ghostex secret guide           Ask the user for a password, API key or token
-  ghostex spaceo guide           Drive a Mac app on a hidden display (macOS)
   ghostex browser --help         Ghostex's own browser panes
   ghostex help guide             Explain Ghostex and change its settings for the user
   Pages in Chrome, Edge or an Electron app, and desktop apps: read the cua-driver skill.
@@ -913,18 +912,18 @@ Desktop Control requirements:
 
 Boundary:
   Apps on the user's own screen, and pages in Chrome, Edge or an Electron app:
-  the cua-driver skill. Mac apps off-screen: ghostex spaceo guide. Ghostex's
+  the cua-driver skill. Use a private copy offscreen for previews. Ghostex's
   own browser panes: gx browser --help.
 "
     .to_string()
 }
 
 pub fn spaceo_usage() -> String {
-    "Ghostex SpaceO - drive Mac apps on SpaceO's virtual displays
+    "Ghostex SpaceO - status and recovery
 
 Usage:
   gx spaceo --help
-  gx spaceo guide                 How to drive a Mac app on a hidden display
+  gx spaceo guide                 Private preview safety
   gx spaceo status [--json]
   gx spaceo repair
 
@@ -936,20 +935,9 @@ Health:
   keyboard only: it asks you to type 'repair' and refuses to run for an agent.
   Agents that find SpaceO stuck tell the user to click Repair in Ghostex.
 
-Guide:
-  Read ghostex spaceo guide when a task needs a native Mac app or a Chromium
-  page driven out of the user's way. SpaceO opens the app on a headless
-  virtual display, so the agent clicks, types and takes screenshots there
-  while the user keeps their own screen, pointer and focus.
-
-Requirements:
-  macOS only: an Apple Silicon Mac with macOS 14 or later. Install SpaceO
-  from Settings > Computer Use, then grant Accessibility and Screen Recording
-  from its rows there. `spaceo doctor` checks the Mac without changing it.
-
-Boundary:
-  Mac apps that should run off-screen: ghostex spaceo guide.
-  Apps on the user's own screen: the cua-driver skill.
+Private previews:
+  Run a test copy on an isolated display or dedicated test computer.
+  Target only its process and windows. Keep the user's desktop untouched.
   Ghostex's own browser panes: gx browser --help.
 "
     .to_string()
