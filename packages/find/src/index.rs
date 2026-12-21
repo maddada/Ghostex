@@ -48,10 +48,10 @@ pub fn cache_root(home: &str, ghostex_home: Option<&str>, xdg_cache: Option<&str
 }
 
 /// Resolve the cache root from the process environment.
-pub fn cache_root_from_env(home: &str) -> PathBuf {
-    let ghostex_home = std::env::var("GHOSTEX_HOME").ok();
-    let xdg_cache = std::env::var("XDG_CACHE_HOME").ok();
-    cache_root(home, ghostex_home.as_deref(), xdg_cache.as_deref())
+pub fn cache_root_from_env(_home: &str) -> PathBuf {
+    ghostex_paths::GhostexPaths::resolve()
+        .cache_dir
+        .join("zehn")
 }
 
 #[derive(Clone, Debug, Default)]
@@ -164,10 +164,10 @@ impl SearchIndex {
 
     /// [`Self::build_from_env`] reading only the conversations `scope` allows.
     pub fn build_from_env_scoped(scope: SessionScope) -> Option<Self> {
-        let home = std::env::var("HOME").ok()?;
-        let cache = cache_root_from_env(&home);
-        let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
-        let fav_path = favorites::path_for(&home, xdg_config.as_deref());
+        let paths = ghostex_paths::GhostexPaths::resolve();
+        let home = paths.home_dir.to_str()?.to_owned();
+        let cache = paths.cache_dir.join("zehn");
+        let fav_path = paths.stars();
         Some(Self::build_scoped(
             &home,
             &cache,

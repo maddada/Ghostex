@@ -416,18 +416,9 @@ pub fn model_menu_pill_labels(
                 && !crate::menus::catalog::is_placeholder_model_label(&entry.label)
         })
         .map(|entry| entry.label.clone())
-        .or_else(|| {
-            model_label
-                .filter(|label| !crate::menus::catalog::is_placeholder_model_label(label))
-                .map(str::to_string)
-        })
-        .or_else(|| {
-            provider
-                .and_then(|provider| {
-                    crate::menus::catalog::resolved_default_model(catalog, provider)
-                })
-                .map(|(_, label, _)| label)
-        });
+        // The host prefers this label over optionLabels. Preserve its neutral
+        // state too, without independently choosing a model from the catalog.
+        .or_else(|| model_label.map(str::to_owned));
     let label = raw_label.map(|raw| {
         let (clean, extracted_effort) = crate::menus::catalog::split_parenthesized_effort(&raw);
         if let Some(eff) = extracted_effort {
@@ -458,7 +449,7 @@ pub fn model_menu_pill_labels(
         tooltip
     });
     json!({
-        "label": label,
+        "label": label.as_deref().map(crate::menus::catalog::chat_model_label),
         "suffix": suffix,
         "tooltip": tooltip,
     })

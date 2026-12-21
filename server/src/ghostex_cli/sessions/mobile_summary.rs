@@ -63,6 +63,14 @@ pub(super) fn fetch_session_list_result(flags: &Flags, write_cache: bool) -> Cli
 /// `settings` is the computer's settings file, which carries the two session-links choices the
 /// phone follows; the caller reads it, so this stays a pure reshaping of `result`.
 pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Value>) -> Value {
+    mobile_session_list_with_preview(result, settings, false)
+}
+
+pub(super) fn mobile_session_list_with_preview(
+    result: &Value,
+    settings: &Map<String, Value>,
+    recent_preview: bool,
+) -> Value {
     /*
      * CDXC:Mobile 2026-06-30-04:37:
      * The mobile summary JSON keeps only row/action identity fields so the
@@ -433,7 +441,11 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
             ),
         );
     }
-    let recent_projects = result
+    // CDXC:Projects 2026-12-21 WHY: Only a phone that can load listRecentProjects on
+    // demand asks for a preview. Preserve repository order and offline folders. Looking
+    // at one extra valid row tells the phone whether another read is needed.
+    const PREVIEW: usize = 30;
+    let mut recent_projects = result
         .get("recentProjects")
         .and_then(Value::as_array)
         .map(|projects| {
@@ -452,9 +464,18 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                     insert_present(&mut recent, "title", project.get("title"));
                     Some(Value::Object(recent))
                 })
+                .take(if recent_preview {
+                    PREVIEW + 1
+                } else {
+                    usize::MAX
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    if recent_preview && recent_projects.len() > PREVIEW {
+        recent_projects.truncate(PREVIEW);
+        map.insert("moreRecentProjects".to_string(), json!(true));
+    }
     map.insert("recentProjects".to_string(), Value::Array(recent_projects));
     insert_present(&mut map, "revision", result.get("revision"));
     map.insert(

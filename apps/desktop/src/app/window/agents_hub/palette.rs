@@ -23,8 +23,6 @@ pub(crate) struct HubPalette {
     pub(crate) line: Rgba,
     pub(crate) foreground: Rgba,
     pub(crate) muted: Rgba,
-    /// The ink the list washes mix in: white in dark, `#262626` in light.
-    pub(crate) wash: Rgba,
     /// `--background`: the outline button's fill.
     pub(crate) background: Rgba,
     /// `--muted`: the outline and ghost buttons' hover fill.
@@ -41,9 +39,6 @@ pub(crate) struct HubPalette {
     pub(crate) info: Rgba,
     /// The plan sheet's neutral verdict edge.
     pub(crate) verdict_edge: Rgba,
-    /// `.agents-hub-tab-hotkey`, at rest and on the selected tab.
-    pub(crate) tab_hotkey: Rgba,
-    pub(crate) tab_hotkey_active: Rgba,
     pub(crate) editor: EditorColors,
     pub(crate) light: bool,
     /// Set in the main window: the two-pane frame draws the Settings window's backdrop.
@@ -129,7 +124,6 @@ impl HubPalette {
             line,
             foreground,
             muted,
-            wash: if light { rgb(0x262626) } else { rgb(0xffffff) },
             background: modal.solid_surface,
             muted_fill: if light {
                 rgb(0xf1f1f1)
@@ -150,8 +144,6 @@ impl HubPalette {
             err_dot: if light { rgb(0xdc2626) } else { rgb(0xf87171) },
             info: if light { rgb(0x0369a1) } else { rgb(0xbae6fd) },
             verdict_edge: if light { rgb(0x0284c7) } else { rgb(0x86d3f8) },
-            tab_hotkey: rgba_of(foreground, 0.42),
-            tab_hotkey_active: if light { rgb(0x404040) } else { rgb(0xc5c5c5) },
             editor,
             light,
             backdrop: None,
@@ -174,11 +166,6 @@ impl HubPalette {
             self.backdrop = Some(b);
         }
         self
-    }
-
-    /// `color-mix(in srgb, <wash> <weight>, transparent)`: the list rows' hover and selection.
-    pub(crate) fn wash(&self, weight: f32) -> Rgba {
-        rgba_of(self.wash, weight)
     }
 
     /// `color-mix(in srgb, var(--foreground) <weight>, transparent)`.

@@ -746,7 +746,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "connectors map  (takes --workspace name|id)",
-            "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings), the ones reached two ways, and what each agent's own settings hold",
+            "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings; one reached several ways loads each), and what each agent's own settings hold",
         ),
         format_help_command(
             "connectors check-login <account id> [--service <name>]",
@@ -830,11 +830,11 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "spaceo --help",
-            "SpaceO: drive Mac apps on hidden virtual displays (macOS only)",
+            "SpaceO status and recovery (macOS only)",
         ),
         format_help_command(
             "spaceo guide",
-            "How to drive a Mac app or a Chromium page on SpaceO's hidden display, out of the user's way (macOS only)",
+            "Private preview safety",
         ),
         format_help_command(
             "spaceo status [--json]",

@@ -12,7 +12,6 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 use super::super::api::{failed, workspace_param};
-use super::super::executor::agent as executor;
 use super::rules::{self, Rule};
 
 /// How long a workspace's tool list is reused while nothing about its connectors changed.
@@ -61,24 +60,7 @@ pub(crate) fn list_connector_agent_tools(
 ) -> Result<Value, DomainStateError> {
     let session = super::session::resolve_cached(state, params)?;
     let revision = super::revision::tools_revision();
-    let mut tools = workspace_tools(state, &session.workspace);
-    // The hub's tools are a fixed few (search, then call), so an app this login has on claude.ai
-    // is left out by saying so and refusing its calls (connectors/map/own_wins.rs).
-    if let Some(note) = super::super::map::description_note(&session.own_services) {
-        for tool in &mut tools {
-            let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
-            if name == "COMPOSIO_SEARCH_TOOLS"
-                || name == "COMPOSIO_MULTI_EXECUTE_TOOL"
-                || name.starts_with(executor::TOOL_PREFIX)
-            {
-                let description = tool
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                tool["description"] = json!(format!("{description} {note}"));
-            }
-        }
-    }
+    let tools = workspace_tools(state, &session.workspace);
     Ok(json!({ "workspaceId": session.workspace, "tools": tools, "revision": revision }))
 }
 

@@ -41,7 +41,7 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
             return None;
         }
         return Some(format!(
-            "Only the user adds a server by its address. Open it for them with `ghostex connectors open services` (Connect a service… > Custom MCP server){}.",
+            "Only the user adds a server by its address. Open it for them with `ghostex connectors open services` (Connect app > Custom MCP server){}.",
             if server.is_empty() { String::new() } else { format!(" and tell them the address, {server}") }
         ));
     }

@@ -5,6 +5,7 @@ mod agent;
 mod api;
 mod claude_logins;
 mod cli;
+pub(crate) mod codex_mcp;
 mod composio;
 mod events;
 mod executor;

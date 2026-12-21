@@ -1,0 +1,79 @@
+{
+ "skill": {
+  "name": "aws-iam",
+  "description": "Provides verified corrections for IAM behaviors that AI agents frequently get wrong \u2014 policy evaluation edge cases, trust policy gotchas, STS session limits, Organizations quirks, and SAML/MFA specifics. Also provides structured workflows for IAM role management and baseline policy generation from application source code or a Terraform plan JSON. Covers condition operator safety (ForAnyValue/ForAllValues with Null checks), bucket policy deny patterns (VPC endpoint restrictions, org paths), confused deputy protection, and service role creation for AWS services (Glue, CloudTrail, Lambda, ECS, etc.) with aws:SourceAccount/aws:SourceArn trust conditions. Applies when creating IAM roles, writing IAM or bucket policies, generating policies from application source code or a Terraform plan JSON, working with STS, Organizations, or condition operators, or any task needing a service or execution role. Does not cover non-IAM authorization like Cognito user-pool policies or app-level RBAC.",
+  "scope": "shared",
+  "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md",
+  "mode": "auto",
+  "agents": [
+   {
+    "agentId": "claude",
+    "copy": "own",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.claude/skills/aws-iam/SKILL.md"
+   },
+   {
+    "agentId": "codex",
+    "copy": "shared",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+   },
+   {
+    "agentId": "cursor",
+    "copy": "shared",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+   },
+   {
+    "agentId": "opencode",
+    "copy": "own",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.claude/skills/aws-iam/SKILL.md",
+    "folderOf": "claude"
+   },
+   {
+    "agentId": "pi",
+    "copy": "own",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.pi/agent/skills/aws-iam/SKILL.md"
+   },
+   {
+    "agentId": "grok",
+    "copy": "shared",
+    "differs": false,
+    "mode": "auto",
+    "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md"
+   }
+  ],
+  "ghostex": false
+ },
+ "folder": "/home/me/.agents/skills/aws-iam",
+ "files": [
+  {
+   "path": "/home/me/.agents/skills/aws-iam/SKILL.md",
+   "relative": "SKILL.md",
+   "modifiedMs": 1797818720327
+  },
+  {
+   "path": "/home/me/.agents/skills/aws-iam/references/aws-iam-policy-generation.md",
+   "relative": "references/aws-iam-policy-generation.md",
+   "modifiedMs": 1794883668333
+  },
+  {
+   "path": "/home/me/.agents/skills/aws-iam/references/aws-iam-role-management.md",
+   "relative": "references/aws-iam-role-management.md",
+   "modifiedMs": 1794883668333
+  }
+ ],
+ "cannotTurnOff": [
+  "cursor",
+  "opencode",
+  "pi",
+  "grok"
+ ]
+}

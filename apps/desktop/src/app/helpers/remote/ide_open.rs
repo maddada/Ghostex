@@ -21,6 +21,42 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     params: &serde_json::Value,
     timeout: Duration,
 ) -> Result<(u16, String), String> {
+    if let Some(sid) = target.linked_server()? {
+        // The desktop polls these even with no related panel open. They need a
+        // full connection, so avoid a stream of rejected requests in the relay log.
+        if matches!(
+            path,
+            "/api/sessionReplyDrafts"
+                | "/api/holdSessionChatGrid"
+                | "/api/projectView"
+                | "/api/agentAccounts"
+                | "/api/holdSessionsAwake"
+                | "/api/readSessionChatSkills"
+                | "/api/readSessionAgentNote"
+                | "/api/listStashedPrompts"
+                | "/api/draftWorktree"
+                | "/api/draftRunLocation"
+                | "/api/sessionForkBranches"
+                | "/api/claimSessionChatLaunchDraft"
+        ) {
+            return Ok((403, serde_json::json!({
+                "ok":false, "error":"forbidden", "message":"Connect this computer for full access."
+            }).to_string()));
+        }
+        // Let the relay report that a timed-out message may still arrive.
+        // Its own send deadline is 16 minutes (connected_computers/relay.rs).
+        let timeout = if path == "/api/sendSessionChatMessage" {
+            timeout + Duration::from_secs(60)
+        } else {
+            timeout
+        };
+        return gxserver_post_typed_operation_across_restart(
+            &format!("/api/computers/{sid}/relay{path}"),
+            params,
+            timeout,
+            Duration::ZERO,
+        );
+    }
     // The user's own Stop, answer or typing there waits for this app to be approved as the owner
     // there, instead of asking on its own (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
     if let Some(message) = crate::app::owner_security::steer_needs_owner(target, path) {

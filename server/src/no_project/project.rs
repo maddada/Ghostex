@@ -44,8 +44,14 @@ fn folder_key(path: &str) -> String {
 fn folder_keys() -> &'static Vec<String> {
     static KEYS: OnceLock<Vec<String>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let folder = no_project_folder(&crate::paths::get_gxserver_paths(None));
+        let paths = crate::paths::get_gxserver_paths(None);
+        let folder = no_project_folder(&paths);
         let mut keys = vec![folder_key(&folder.to_string_lossy())];
+        if let Some(previous) =
+            ghostex_paths::home_layout::previous_state_path(&paths.home_dir, &paths.app_state_dir)
+        {
+            keys.push(folder_key(&previous.join("no-project").to_string_lossy()));
+        }
         if let Ok(real) = std::fs::canonicalize(&folder) {
             let real = folder_key(&real.to_string_lossy());
             if !keys.contains(&real) {

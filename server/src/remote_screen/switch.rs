@@ -25,7 +25,7 @@ pub(crate) const REMOTE_SCREEN_SWITCH_ENDPOINT: &str = "/api/remoteScreenSwitch"
 const REFUSAL: &str = "Only you can turn Remote screen on or off: in Settings > Devices on that computer, with Turn on on its card in Remote on another of your computers, or with `ghostex screen enable` from a terminal outside Ghostex (or over SSH). Agent sessions, Ghostex terminal panes and phones can't.";
 
 fn status(state: &AppState) -> Value {
-    let mut status = super::endpoint::status_json(state, gate::remote_screen_enabled(&state.paths));
+    let mut status = super::endpoint::status_json(state);
     if let Some(object) = status.as_object_mut() {
         object.insert(
             "computer".into(),

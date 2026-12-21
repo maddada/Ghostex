@@ -349,15 +349,10 @@ jobs:
       # per package. The wedges were the opposite — an alive, silent process.
       # Elapsed-time budgets cannot separate the two; silence can.
       #
-      # Why 15 minutes: the whole healthy build is ~18 minutes inside a ~24
-      # minute cold-cache job (8.4.0 windows_arm64 retry: 23m59s with a cold
-      # CEF distribution cache and a cold Zig package cache). A 15 minute
-      # silent stretch therefore cannot fit inside a healthy run — the longest
-      # single silent unit is one crate's rustc invocation — while the two
-      # observed wedges were silent for 101 and 103 minutes. It is ~5x the
-      # longest plausible healthy gap and ~1/7 of an observed wedge, so there
-      # is no ambiguity in either direction. Tune it with
-      # GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS if the build's shape changes.
+      # CDXC:WindowsWedgedRunnerWatchdog 2026-12-21 WHY: The x64 desktop
+      # compiler stopped producing output for 15 minutes at the same point on
+      # four attempts in run 50741785232. Give that step 40 minutes of silence
+      # before retrying. Other phases and ARM64 keep their existing budgets.
       #
       # A watchdog kill is the ONLY thing that retries. A non-zero exit code —
       # a real compile error, a signing failure, a missing artifact — is
@@ -389,7 +384,7 @@ jobs:
           GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
           GHOSTEX_WINDOWS_WSL_CODE_SERVER_ARCHIVE: ${{ github.workspace }}\build\runtime-artifacts\${{ inputs.arch }}\${{ steps.code_server_identity.outputs.archive_name }}
           GHOSTEX_WINDOWS_NATIVE_CODE_SERVER_ARCHIVE: ${{ inputs.runtime_artifacts_ready && format('{0}\build\runtime-artifacts\native-editor-{1}\{2}', github.workspace, inputs.arch, steps.code_server_native.outputs.archive_name) || '' }}
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '900'
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: ${{ inputs.arch == 'x64' && '2400' || '900' }}
           # `--timings` only writes apps/desktop/target/cargo-timings/*.html, uploaded below.
           GHOSTEX_CARGO_TIMINGS: '1'
           # CDXC:Release 2026-10-19 WHY: a release run packages the published native editor component and the Linux Source archive, so nothing in this job reads the VS Code source; its clone cost about a minute of the ARM64 compile step. A standalone dispatch builds the editor from source and clones it in the editor-tools step above.

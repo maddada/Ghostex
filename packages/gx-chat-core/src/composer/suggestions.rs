@@ -111,6 +111,8 @@ pub struct SuggestionRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionPopup {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<super::session_projects::SessionProject>,
     pub kind: SuggestionKind,
     pub rows: Vec<SuggestionRow>,
     pub selected: usize,
@@ -147,6 +149,7 @@ pub struct SuggestionSources {
     pub agent: Option<String>,
     /// The chat is Native (structured host), whose `/` list is its own (`slash_commands_for_session`).
     pub non_cli: bool,
+    pub can_attach_secret: bool,
     pub session_agent_id: Option<String>,
     /// The draft session's agent rows, for the `$` heading.
     pub available_agents: Vec<AvailableAgent>,
@@ -196,6 +199,7 @@ impl Default for SuggestionSources {
         Self {
             agent: None,
             non_cli: false,
+            can_attach_secret: false,
             session_agent_id: None,
             available_agents: Vec::new(),
             skills: None,
@@ -313,13 +317,25 @@ pub fn composer_suggestions(
     let commands = slash_commands_for_session(sources.agent.as_deref(), sources.non_cli);
     let slash_query = slash_query(draft).map(str::to_string);
     let skills = sources.skills.clone().unwrap_or_default();
-    let (slash_matches, slash_skills) = match &slash_query {
+    let (mut slash_matches, slash_skills) = match &slash_query {
         Some(query) if !dismissed.slash => (
             filter_slash_commands(commands, query),
             ranked_skill_matches(&skills, query),
         ),
         _ => (Vec::new(), Vec::new()),
     };
+    if sources.can_attach_secret && !dismissed.slash {
+        if let Some(query) = &slash_query {
+            slash_matches.extend(filter_slash_commands(
+                &[SlashCommand {
+                    name: "secret",
+                    description: "Add a private key or password",
+                    insert_text: Some(""),
+                }],
+                query,
+            ));
+        }
+    }
     let slash_commands_first = slash_query.as_deref().is_some_and(|query| {
         slash_matches.iter().any(|command| command.name == query)
             && !slash_skills.iter().any(|skill| skill.name == query)
@@ -799,6 +815,7 @@ pub fn suggestion_popup(
             .get(selected)
             .is_some_and(|(label, _)| text == label.as_str());
     Some(SuggestionPopup {
+        projects: super::session_projects::session_projects(&matches.session_matches),
         kind,
         rows: rows
             .into_iter()
@@ -839,9 +856,20 @@ pub fn suggestion_popup(
                     computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
                     number: pull_request(row_index).map(|choice| format!("#{}", choice.number)),
                     state: pull_request(row_index).map(|choice| choice.state.clone()),
-                    state_label: pull_request(row_index).map(|choice| {
-                        crate::composer::pull_requests::pull_request_state_label(choice).to_string()
-                    }),
+                    state_label: choice(row_index)
+                        .map(|session| {
+                            if session.own {
+                                crate::transcript::session_mentions::OWN_CHOICE_DETAIL.to_string()
+                            } else {
+                                session.state.clone()
+                            }
+                        })
+                        .or_else(|| {
+                            pull_request(row_index).map(|choice| {
+                                crate::composer::pull_requests::pull_request_state_label(choice)
+                                    .to_string()
+                            })
+                        }),
                     folder: kind == SuggestionKind::File
                         && matches
                             .file_matches

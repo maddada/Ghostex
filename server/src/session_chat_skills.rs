@@ -69,6 +69,43 @@ pub fn read_session_chat_skills(
     if agent_id == "grok" {
         return read_grok_session_chat_skills(paths, project_path);
     }
+    let skills = session_chat_skill_list(paths, &agent_id, project_path, claude_config_dir);
+    json!({
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "skills": skills.into_iter().map(|skill| skill_to_value(skill, &agent_id)).collect::<Vec<_>>(),
+        "agentId": agent_id,
+    })
+}
+
+/// The skills `agent_id` (already normalized) loads in `project_path`, nearest-first, as the `$`
+/// picker lists them. Agents Hub reads the same list so "who has it" matches the picker.
+pub(crate) fn session_chat_skill_list(
+    paths: &GxserverPaths,
+    agent_id: &str,
+    project_path: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+) -> Vec<SessionChatSkill> {
+    let (skills, installed_plugin_roots) =
+        session_chat_skill_candidates(paths, agent_id, project_path, claude_config_dir);
+    collapse_session_chat_skill_variants(skills, &installed_plugin_roots)
+}
+
+/// Every copy the agent can load, in the order its own loader looks (nearest first), before
+/// same-named copies are collapsed; the Agents Hub needs the copy each agent loads, the picker only
+/// one row per name. Also returns Claude's installed plugin folders, which the collapse ranks by.
+pub(crate) fn session_chat_skill_candidates(
+    paths: &GxserverPaths,
+    agent_id: &str,
+    project_path: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+) -> (Vec<SessionChatSkill>, Vec<PathBuf>) {
+    if agent_id == "grok" {
+        return (
+            grok_session_chat_skill_list(paths, project_path),
+            Vec::new(),
+        );
+    }
+    let agent_id = agent_id.to_string();
     let mut roots = Vec::<(PathBuf, SkillRootSpec)>::new();
 
     if let Some(project_path) = project_path.filter(|path| path.is_absolute()) {
@@ -146,16 +183,22 @@ pub fn read_session_chat_skills(
     } else {
         Vec::new()
     };
-    let skills = collapse_session_chat_skill_variants(skills, &installed_plugin_roots);
-
-    json!({
-        "generatedAt": chrono::Utc::now().to_rfc3339(),
-        "skills": skills.into_iter().map(|skill| skill_to_value(skill, &agent_id)).collect::<Vec<_>>(),
-        "agentId": agent_id,
-    })
+    (skills, installed_plugin_roots)
 }
 
 fn read_grok_session_chat_skills(paths: &GxserverPaths, project_path: Option<&Path>) -> Value {
+    let skills = grok_session_chat_skill_list(paths, project_path);
+    json!({
+        "agentId": "grok",
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "skills": skills.into_iter().map(|skill| skill_to_value(skill, "grok")).collect::<Vec<_>>(),
+    })
+}
+
+fn grok_session_chat_skill_list(
+    paths: &GxserverPaths,
+    project_path: Option<&Path>,
+) -> Vec<SessionChatSkill> {
     let working_directory = project_path
         .filter(|path| path.is_absolute())
         .unwrap_or(&paths.home_dir);
@@ -228,13 +271,7 @@ fn read_grok_session_chat_skills(paths: &GxserverPaths, project_path: Option<&Pa
             })
         })
         .collect::<Vec<_>>();
-    let skills = collapse_session_chat_skill_variants(skills, &[]);
-
-    json!({
-        "agentId": "grok",
-        "generatedAt": chrono::Utc::now().to_rfc3339(),
-        "skills": skills.into_iter().map(|skill| skill_to_value(skill, "grok")).collect::<Vec<_>>(),
-    })
+    collapse_session_chat_skill_variants(skills, &[])
 }
 
 /*
@@ -333,7 +370,7 @@ fn terminate_grok_skill_inspect(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn normalize_agent_id(agent_id: &str) -> String {
+pub(crate) fn normalize_agent_id(agent_id: &str) -> String {
     match agent_id.trim().to_ascii_lowercase().as_str() {
         "openclaude" | "claude-code" => "claude".to_string(),
         "cursor-cli" => "cursor".to_string(),
@@ -352,7 +389,7 @@ fn normalize_agent_id(agent_id: &str) -> String {
 /// CDXC:AgentSkills 2026-10-17 WHY:
 /// The `$` picker lists what the session's agent can actually run, so every row mirrors the CLI's own loader (agent flow tests, 2026-10-17: Pi 1.3 loads all of its skills from `~/.agents/skills`, which the picker never read, so it showed "No skills available"). Sources: Pi `core/package-manager.js` and omp `src/discovery/`; Codex `ext/skills/src/host_roots.rs`; OpenCode `config/discovery.ts`; Claude Code, Cursor, Copilot, Droid, agy, Amp, CodeBuddy and Qoder from their shipped bundles and docs. Claude Code reads no `.agents/skills` folder (cswap account folders link their `skills` to `~/.claude/skills`), and no agent reads `~/agents/skills`.
 /// SEE-ALSO: `project_skill_roots` below.
-fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
+pub(crate) fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
     match agent_id {
         "claude" => &[&[".claude", "skills"]],
         "codex" => &[&[".codex", "skills"], &[".agents", "skills"]],
@@ -409,7 +446,12 @@ fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
             &[".codebuddy", "connectors", "skills"],
         ],
         "qoder" => &[&[".qoder", "skills"], &[".agents", "skills"]],
-        "rovodev" => &[&[".rovodev", "skills"], &[".agents", "skills"]],
+        "rovodev" => &[
+            &[".rovo", "skills"],
+            &[".agents", "skills"],
+            &[".claude", "skills"],
+            &[".codex", "skills"],
+        ],
         _ => &[],
     }
 }
@@ -665,6 +707,7 @@ fn is_ignored_directory(name: &str) -> bool {
             | "__pycache__"
             | "tmp"
             | ".tmp"
+            | ".trash"
     )
 }
 
@@ -1147,7 +1190,7 @@ fn user_invocable(skill_file: &Path) -> bool {
 }
 
 /// A skill the agent never picks up by itself, only when typed: `disable-model-invocation: true`.
-fn is_manual_only_skill(skill_file: &Path) -> bool {
+pub(crate) fn is_manual_only_skill(skill_file: &Path) -> bool {
     front_matter_value(skill_file, "disable-model-invocation")
         .is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
@@ -1245,6 +1288,31 @@ mod tests {
             .filter_map(|skill| skill["name"].as_str())
             .collect::<Vec<_>>();
         assert_eq!(claude_names, vec!["claude-skill", "project-claude"]);
+    }
+
+    #[test]
+    fn rovo_dev_lists_the_home_folders_the_rovo_cli_reads() {
+        let home = tempdir().expect("home");
+        add_skill(&home.path().join(".rovo/skills"), "rovo-skill");
+        add_skill(&home.path().join(".agents/skills"), "shared-skill");
+        add_skill(&home.path().join(".claude/skills"), "claude-skill");
+        add_skill(&home.path().join(".codex/skills"), "codex-skill");
+        // The old Rovo Dev CLI's folder, which `rovo` doesn't read.
+        add_skill(&home.path().join(".rovodev/skills"), "rovodev-cli-skill");
+        let paths = get_gxserver_paths(Some(home.path().to_path_buf()));
+
+        let rovo_dev = read_session_chat_skills(&paths, "rovodev", None, None);
+        let mut names = rovo_dev["skills"]
+            .as_array()
+            .expect("rovo dev skills")
+            .iter()
+            .filter_map(|skill| skill["name"].as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec!["claude-skill", "codex-skill", "rovo-skill", "shared-skill"]
+        );
     }
 
     #[test]

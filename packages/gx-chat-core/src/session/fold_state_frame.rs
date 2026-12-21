@@ -55,6 +55,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         returned_prompt: _,
         side_chats: _,
         secret_requests: _,
+        can_attach_secret: _,
         needs_you: _,
         branch_change: _,
         session_work: _,
@@ -62,6 +63,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         agent_message_deliveries: _,
         queue: _,
         queue_version: _,
+        inbox_version: _,
         resource_index: _,
         coordinator_threads: _,
         // Three-state.
@@ -84,6 +86,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         collab: _,
     } = side;
     let result = &mut folded.result;
+    let prev_epoch = result.epoch;
     result.epoch = base.epoch;
     result.seq = base.seq;
     result.status = transcript_status_after_state(result.status.clone(), status.clone());
@@ -117,15 +120,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
     }
     carry!(
         retired_async_question_ids,
-        later_question_ids,
         agent_restarted_at,
-        removed_question_ids,
-        retired_page_ids,
-        starred_page_ids,
-        opened_page_ids,
-        read_ping_keys,
-        reminded_question_ids,
-        later_question_until,
         unavailable_modes,
         claude_chrome,
         connectors_reload,
@@ -137,13 +132,40 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         app_commands,
         returned_prompt,
         side_chats,
-        secret_requests,
-        needs_you,
+        can_attach_secret,
         branch_change,
-        session_work,
         side_chat_of,
         agent_message_deliveries,
     );
+    let stale_inbox_version = crate::session::fold::inbox_version_is_stale(
+        prev_epoch,
+        state.inbox_version,
+        base.epoch,
+        side.inbox_version,
+    );
+    if !stale_inbox_version {
+        carry!(
+            later_question_ids,
+            removed_question_ids,
+            retired_page_ids,
+            starred_page_ids,
+            opened_page_ids,
+            read_ping_keys,
+            reminded_question_ids,
+            later_question_until,
+            secret_requests,
+            needs_you,
+            session_work,
+        );
+        state.resource_index = carried(side.resource_index.as_ref(), state.resource_index.as_ref());
+        state.coordinator_threads = carried(
+            side.coordinator_threads.as_ref(),
+            state.coordinator_threads.as_ref(),
+        );
+        if let Some(version) = side.inbox_version {
+            state.inbox_version = Some(version);
+        }
+    }
     let stale_queue_version = match (state.queue_version, side.queue_version) {
         (Some(prev), Some(inc)) => inc < prev,
         _ => false,
@@ -156,11 +178,6 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
             state.queue_version = Some(version);
         }
     }
-    state.resource_index = carried(side.resource_index.as_ref(), state.resource_index.as_ref());
-    state.coordinator_threads = carried(
-        side.coordinator_threads.as_ref(),
-        state.coordinator_threads.as_ref(),
-    );
 
     // `Tri::Absent` keeps what was held; null and a value replace it.
     macro_rules! carry_tri {

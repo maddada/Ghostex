@@ -93,7 +93,7 @@ pub(crate) fn gpui_finish_spaceo_setup(
             "SpaceO install"
         }));
     }
-    // CDXC:AgentSkills 2026-11-20: the Ghostex SpaceO skill is retired (Q4262); agents read `ghostex spaceo guide`, so nothing is installed after SpaceO.
+    // CDXC:AgentSkills 2026-11-20: the Ghostex SpaceO skill is retired (Q4262). No skill is installed after SpaceO.
     Ok(if was_update {
         format!(
             "SpaceO is up to date.{}",

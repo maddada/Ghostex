@@ -122,7 +122,7 @@ impl CarryRoots {
             Some(rest) => self.home.join(rest),
             None => PathBuf::from(written),
         };
-        if !expanded.is_absolute() || !self.may_hold(&expanded) {
+        if !expanded.is_absolute() || !self.may_hold(&expanded) || is_private(&expanded) {
             return None;
         }
         // Checked again on the real path: a link out of these folders is not followed.
@@ -172,7 +172,17 @@ fn is_private(path: &Path) -> bool {
         let name = component.as_os_str().to_string_lossy().to_ascii_lowercase();
         matches!(
             name.as_str(),
-            ".ssh" | ".gnupg" | ".aws" | ".kube" | ".docker" | "keychains" | "auth" | "credentials"
+            // A lock link is a reference only, even when the state directory
+            // lives in a temporary folder allowed for ordinary attachments.
+            "secret-requests"
+                | ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".kube"
+                | ".docker"
+                | "keychains"
+                | "auth"
+                | "credentials"
         )
     });
     if private_folder {
@@ -407,4 +417,35 @@ pub(super) fn carried_files_block(carried: &[CarriedFile]) -> String {
     }
     block.push('\n');
     block
+}
+
+#[cfg(test)]
+#[test]
+fn handoff_leaves_private_attachments_in_the_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = root.join("state/secret-requests");
+    fs::create_dir_all(&store).unwrap();
+    let private = store.join("0123456789abcdef0123456789abcdef");
+    let marker = b"invented-private-handoff-marker";
+    fs::write(&private, marker).unwrap();
+    let public = root.join("notes.txt");
+    fs::write(&public, "ordinary attachment").unwrap();
+    let roots = CarryRoots::new(Some(&root), None, &root.join("session.jsonl"));
+    let mut markdown = format!("[🔒 DEMO]({})\n{}", private.display(), public.display());
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.txt");
+        std::os::unix::fs::symlink(&private, &alias).unwrap();
+        markdown.push_str(&format!("\n{}", alias.display()));
+    }
+    let folder = root.join("export");
+    let (body, copies) = carry_referenced_files(&markdown, &roots, &folder);
+    assert!(body.contains("secret-requests"));
+    assert!(!body.contains(std::str::from_utf8(marker).unwrap()));
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read(&copies[0].path).unwrap(), b"ordinary attachment");
+    for entry in fs::read_dir(folder).unwrap() {
+        assert_ne!(fs::read(entry.unwrap().path()).unwrap(), marker);
+    }
 }

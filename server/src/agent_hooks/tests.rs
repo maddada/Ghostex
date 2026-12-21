@@ -1007,6 +1007,97 @@ fn rovo_dev_hooks_join_the_users_event_hooks_and_survive_rovo_dev_rewriting_the_
     );
 }
 
+/// The notify script, with a stand-in for gxserver that keeps the payload it is given
+/// (`agent-hook-notify <state> <payload> <dir>`) in the returned file.
+#[cfg(unix)]
+fn recording_notify_script(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let received = dir.join("received");
+    let helper = dir.join("gxserver");
+    write_test_file(
+        &helper,
+        &format!(
+            "#!/bin/sh\nprintf '%s' \"$3\" > {}\n",
+            shell_quote(&path_string(&received))
+        ),
+    );
+    set_executable_permissions(&helper).expect("chmod helper");
+    let script = dir.join("agent-shell-notify.sh");
+    write_test_file(
+        &script,
+        &super::plugin_sources::build_notify_hook_script(&path_string(&helper), &dir.join("state")),
+    );
+    (script, received)
+}
+
+#[cfg(unix)]
+fn notify_script_command(script: &Path, dir: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("/bin/bash");
+    command
+        .arg(script)
+        .env("GHOSTEX_AGENT", "rovodev")
+        .env("GHOSTEX_SESSION_STATE_FILE", dir.join("session.state"))
+        .env_remove("VSMUX_SESSION_STATE_FILE")
+        .env_remove("GHOSTEX_INTERNAL_PROMPT_GENERATION")
+        .env_remove("GHOSTEX_INTERNAL_TITLE_GENERATION");
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn the_notify_script_passes_on_a_payload_written_over_several_lines() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (script, received) = recording_notify_script(temp.path());
+    // The Rovo CLI (202612.18.1) writes its payload indented, one key per line, with no line break at the end.
+    let rovo_payload = serde_json::to_string_pretty(&json!({
+        "session_id": "e09841a4-2606-4287-acca-6a429fe2ee48",
+        "transcript_path": "/tmp/rovodev_hook_transcript_x/message_history.json",
+        "cwd": "/work",
+        "timestamp": "2026-12-20T23:50:00.067949+00:00",
+        "hook_event_name": "on_complete",
+        "attributes": { "status": "completed" },
+    }))
+    .expect("payload");
+    let one_line = r#"{"session_id":"one-line","hook_event_name":"Stop"}"#.to_string();
+    for payload in [rovo_payload, one_line] {
+        let input = temp.path().join("payload");
+        write_test_file(&input, &payload);
+        let _ = fs::remove_file(&received);
+        let mut command = notify_script_command(&script, temp.path());
+        command.stdin(fs::File::open(&input).expect("payload file"));
+        let output = output_within(command, std::time::Duration::from_secs(20));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            r#"{"continue":true}"#
+        );
+        assert_eq!(read_file_text(&received), payload);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_notify_script_stops_reading_an_agent_that_keeps_writing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (script, _received) = recording_notify_script(temp.path());
+    // Opens an object, then writes a line every 0.3 seconds and never closes stdin.
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '{\\n'; while :; do printf '\\n'; sleep 0.3; done",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start writer");
+    let mut command = notify_script_command(&script, temp.path());
+    command.stdin(writer.stdout.take().expect("writer stdout"));
+    let output = output_within(command, std::time::Duration::from_secs(10));
+    let _ = writer.kill();
+    let _ = writer.wait();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        r#"{"continue":true}"#
+    );
+}
+
 #[test]
 fn a_marked_yaml_config_ghostex_cannot_read_is_left_alone() {
     let temp = tempfile::tempdir().expect("tempdir");

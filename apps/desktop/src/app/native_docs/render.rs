@@ -63,7 +63,7 @@ impl GhostexGpuiApp {
         let drawings = ghostex_docs::project::no_project_drawings_folder(
             &project_path,
             &paths.state_dir,
-            &paths.home_dir,
+            &ghostex_paths::home_layout::drawings(&paths.data_dir, &paths.home_dir),
         );
         Some(DocsProjectKey {
             project_id,

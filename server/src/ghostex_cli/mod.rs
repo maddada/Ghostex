@@ -124,6 +124,8 @@ mod team_slack;
 mod theme_cli;
 pub mod usage;
 mod visual;
+#[cfg(unix)]
+pub(crate) use visual::check_output;
 mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;

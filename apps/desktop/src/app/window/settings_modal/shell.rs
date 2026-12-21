@@ -70,6 +70,7 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// (`frame::keep_moved_frame`).
     frame_save: Option<Task<()>>,
     /// The search result row's Install Collab while it waits or runs (search_hits.rs).
+    pub(crate) extension_results: super::search_hits::ExtensionResults,
     pub(crate) collab_install: super::search_hits::CollabInstallState,
     devices_page: Option<DevicesPage>,
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
@@ -162,6 +163,7 @@ impl GpuiSettingsModalWindow {
             focus_handle: cx.focus_handle(),
             open_forms_save: None,
             frame_save: None,
+            extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
             devices_ready: false,
@@ -571,7 +573,7 @@ impl Render for GpuiSettingsModalWindow {
         let rail = render_rail(self, &p, pages, active_tab, cx);
         let search = self.render_search(&p, window, cx);
         // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
-        // like the search field above them.
+        // at the foot of the result pane, aligned with the search field.
         let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
             h_flex()
                 .w_full()
@@ -615,8 +617,8 @@ impl Render for GpuiSettingsModalWindow {
                     .min_w_0()
                     .h_full()
                     .child(search)
-                    .children(hidden_hits)
-                    .child(div().flex_1().min_h_0().w_full().children(page)),
+                    .child(div().flex_1().min_h_0().w_full().children(page))
+                    .children(hidden_hits),
             ))
     }
 }

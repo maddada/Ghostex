@@ -212,10 +212,10 @@ impl NativeChatView {
                 column = column.child(pictures);
             }
         }
-        div()
-            .w_full()
-            .pb(px(6.0 * s))
-            .child(column)
+        // CDXC:SessionChat 2026-12-20 DECISION: No extra space after Thought in
+        // Reports. The open rail already separates its rows (phone: SlimThinkingLine).
+        column
+            .pb(px(thought_bottom_padding(self.quiet_boxed_here()) * s))
             .into_any_element()
     }
 
@@ -447,5 +447,18 @@ impl NativeChatView {
                 })
             })
             .into_any_element()
+    }
+}
+
+fn thought_bottom_padding(on_rail: bool) -> f32 {
+    if on_rail { 0.0 } else { 6.0 }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    #[test]
+    fn thought_only_drops_its_trailing_space_on_the_rail() {
+        assert_eq!(super::thought_bottom_padding(true), 0.0);
+        assert_eq!(super::thought_bottom_padding(false), 6.0);
     }
 }

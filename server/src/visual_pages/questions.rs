@@ -170,7 +170,7 @@ pub(crate) fn stored_page_tags(gxserver_state_dir: &Path, id: &str) -> Vec<Strin
     stored_page_tags_checked(gxserver_state_dir, id).unwrap_or_default()
 }
 
-fn tags_of(questions: &[PageQuestion]) -> Vec<String> {
+pub(super) fn tags_of(questions: &[PageQuestion]) -> Vec<String> {
     let mut tags: Vec<String> = questions
         .iter()
         .map(|question| question.tag.trim().to_ascii_uppercase())
@@ -318,7 +318,7 @@ pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageO
     })
 }
 
-fn parse_questions(html: &str) -> Vec<PageQuestion> {
+pub(super) fn parse_questions(html: &str) -> Vec<PageQuestion> {
     let markup = rendered_markup(html);
     let mut questions = read_questions(question_form(&markup));
     // Rows are read from the whole page, as the kit's `rowNodes` reads the whole document.

@@ -191,6 +191,32 @@ fn reading_now() -> &'static Mutex<std::collections::HashSet<String>> {
     NOW.get_or_init(Default::default)
 }
 
+/// Per-provider add/remove counter for usage-only accounts, bumped only under `store::lock()` on
+/// a successful add or remove. Captured at `signin::start` so an in-flight Add cannot survive a
+/// concurrent add+remove and recreate a deleted login, while a fresh Add after removal succeeds.
+fn provider_membership_epochs() -> &'static Mutex<HashMap<UsageProvider, u64>> {
+    static EPOCHS: OnceLock<Mutex<HashMap<UsageProvider, u64>>> = OnceLock::new();
+    EPOCHS.get_or_init(Default::default)
+}
+
+pub(super) fn provider_membership_epoch(provider: UsageProvider) -> u64 {
+    provider_membership_epochs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&provider)
+        .copied()
+        .unwrap_or(0)
+}
+
+pub(super) fn bump_provider_membership(provider: UsageProvider) -> u64 {
+    let mut guard = provider_membership_epochs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let entry = guard.entry(provider).or_insert(0);
+    *entry = entry.wrapping_add(1);
+    *entry
+}
+
 /// A reading is refreshed after two minutes, like the Claude and Codex usage; Antigravity's, which
 /// starts agy, after an hour, or a minute for ten minutes after Switch or Sign in (antigravity.rs).
 fn fresh_for(provider: UsageProvider) -> Duration {
@@ -250,8 +276,24 @@ fn may_read_again(provider: UsageProvider, cached: &Cached, user_asked: bool) ->
     cached.fetched_at.elapsed() >= floor
 }
 
-/// Reads one account's usage, saves renewed tokens and keeps the result.
-fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
+/// Snapshots saved accounts alongside each account's monotonic epoch under one `store::lock()`
+/// acquisition, so a concurrent sign-in or removal cannot slip between reading credentials and
+/// capturing the epoch fence.
+fn snapshot_accounts_with_epochs(paths: &GxserverPaths) -> Vec<(store::UsageAccount, u64)> {
+    let _lock = store::lock();
+    store::read(paths)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|account| {
+            let epoch = crate::accounts::epoch::current(&account.id);
+            (account, epoch)
+        })
+        .collect()
+}
+
+/// Reads one account's usage, saves renewed tokens/identities and keeps the result only if
+/// `started_epoch` (captured atomically with `account` under `store::lock()`) is still current.
+fn refresh(paths: &GxserverPaths, account: &store::UsageAccount, started_epoch: u64) {
     if !reading_now()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -259,18 +301,97 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
     {
         return;
     }
-    let result = match account.provider {
-        UsageProvider::Cursor => cursor::read(account),
-        UsageProvider::Copilot => copilot::read(account),
-        UsageProvider::Antigravity => antigravity::read(paths, account),
-        UsageProvider::Grok => grok::read(paths, account),
-        UsageProvider::Gemini => Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
+    match account.provider {
+        UsageProvider::Antigravity => antigravity::refresh(paths, account),
+        UsageProvider::Cursor => publish_fenced(
+            paths,
+            account,
+            started_epoch,
+            cursor::read(account).map(|(r, c)| (r, c, None)),
+        ),
+        UsageProvider::Copilot => publish_fenced(
+            paths,
+            account,
+            started_epoch,
+            copilot::read(account).map(|(r, c)| (r, c, None)),
+        ),
+        UsageProvider::Grok => publish_fenced(paths, account, started_epoch, grok::read(account)),
+        UsageProvider::Gemini => publish_fenced(
+            paths,
+            account,
+            started_epoch,
+            Err(http::Failure::Unavailable(retire::RETIRED.to_string())),
+        ),
+    }
+    reading_now()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&account.id);
+}
+
+/// Commits renewed credentials, probed Grok identities, and cached readings under `store::lock()`
+/// iff `started` is still the current epoch for `account.id`. Follows the strict lock order:
+/// `antigravity::login_generation() -> store::lock() -> epoch::table() -> readings()`.
+fn publish_fenced(
+    paths: &GxserverPaths,
+    account: &store::UsageAccount,
+    started: u64,
+    result: Result<(Reading, Option<store::Credential>, Option<(String, String)>), http::Failure>,
+) {
+    let _lock = store::lock();
+    if !crate::accounts::epoch::is_current(&account.id, started) {
+        return;
+    }
+    let result = match result {
+        Ok((reading, renewed, grok_identity)) => {
+            if let Some((name, email)) = grok_identity {
+                if store::update_unlocked(paths, &account.id, |saved| {
+                    grok::sync_identity(saved, &name, &email);
+                })
+                .is_err()
+                {
+                    publish_unlocked(
+                        paths,
+                        account,
+                        Err(http::Failure::Unavailable(
+                            "Ghostex couldn't update the Grok Build account.".into(),
+                        )),
+                    );
+                    return;
+                }
+            }
+            Ok((reading, renewed))
+        }
+        Err(failure) => Err(failure),
     };
-    let previous = reading(&account.id);
+    publish_unlocked(paths, account, result);
+}
+
+fn publish(
+    paths: &GxserverPaths,
+    account: &store::UsageAccount,
+    result: Result<(Reading, Option<store::Credential>), http::Failure>,
+) {
+    let _lock = store::lock();
+    publish_unlocked(paths, account, result);
+}
+
+fn publish_unlocked(
+    paths: &GxserverPaths,
+    account: &store::UsageAccount,
+    result: Result<(Reading, Option<store::Credential>), http::Failure>,
+) {
+    // The CLI login can change outside Ghostex. On a failed read there is
+    // no evidence that an old Antigravity quota still belongs to this login.
+    let previous = (account.provider != UsageProvider::Antigravity)
+        .then(|| reading(&account.id))
+        .flatten();
     let cached = match result {
         Ok((reading, renewed)) => {
             if let Some(credential) = renewed {
-                let _ = store::update(paths, &account.id, |saved| saved.credential = credential);
+                let _ = store::update_unlocked(paths, &account.id, |saved| {
+                    saved.credential = credential;
+                });
             }
             fresh_reading(reading)
         }
@@ -307,10 +428,6 @@ fn refresh(paths: &GxserverPaths, account: &store::UsageAccount) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(account.id.clone(), cached);
-    reading_now()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&account.id);
 }
 
 /// How a read waits for usage.
@@ -350,59 +467,63 @@ pub(crate) fn rows(
     wait: Wait,
     user_asked: bool,
 ) -> Vec<Value> {
-    let accounts = {
-        let _lock = store::lock();
-        store::read(paths).unwrap_or_default()
-    };
-    let accounts: Vec<_> = accounts
+    let snapshotted: Vec<_> = snapshot_accounts_with_epochs(paths)
         .into_iter()
-        .filter(|account| !retire::is_retired(account.provider))
-        .filter(|account| {
+        .filter(|(account, _)| !retire::is_retired(account.provider))
+        .filter(|(account, _)| {
             account.provider != UsageProvider::Antigravity || antigravity::supported_here()
         })
         .collect();
-    let active: Vec<_> = accounts
+    let active: Vec<_> = snapshotted
         .iter()
-        .filter(|account| !account.user_disabled && (!sidebar_only || account.show_in_titlebar))
+        .filter(|(account, _)| {
+            !account.user_disabled && (!sidebar_only || account.show_in_titlebar)
+        })
         .cloned()
+        .collect();
+    let accounts: Vec<_> = snapshotted
+        .into_iter()
+        .map(|(account, _)| account)
         .collect();
     let mut now = Vec::new();
     let mut later = Vec::new();
-    for account in active {
+    for (account, started_epoch) in active {
         match reading(&account.id) {
-            None if wait != Wait::Never => now.push(account),
+            None if wait != Wait::Never => now.push((account, started_epoch)),
             Some(cached)
                 if wait == Wait::Always
                     && may_read_again(account.provider, &cached, user_asked) =>
             {
-                now.push(account)
+                now.push((account, started_epoch))
             }
             Some(cached)
                 if cached.fetched_at.elapsed() < fresh_for(account.provider)
                     && !(reset_passed(&cached)
                         && (account.provider != UsageProvider::Antigravity
                             || cached.fetched_at.elapsed() >= antigravity::AT_MOST_EVERY)) => {}
-            _ => later.push(account),
+            _ => later.push((account, started_epoch)),
         }
     }
     if !now.is_empty() {
         let threads: Vec<_> = now
             .into_iter()
-            .map(|account| {
+            .map(|(account, started_epoch)| {
                 let paths = paths.clone();
-                std::thread::spawn(move || refresh(&paths, &account))
+                std::thread::spawn(move || refresh(&paths, &account, started_epoch))
             })
             .collect();
         for thread in threads {
             let _ = thread.join();
         }
     }
-    for account in later {
+    for (account, started_epoch) in later {
         let paths = paths.clone();
-        std::thread::spawn(move || refresh(&paths, &account));
+        std::thread::spawn(move || refresh(&paths, &account, started_epoch));
     }
     // A read may update the account it found (Antigravity or Grok Build), so
     // the names and emails are read again after the reads above, not from before them.
+    // Take the identity and quota from the same side of an Antigravity switch.
+    let _login = antigravity::login_generation();
     let identities: std::collections::HashMap<String, (String, String)> = {
         let _lock = store::lock();
         store::read(paths)
@@ -576,9 +697,18 @@ pub(crate) fn handle(
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            let saved = store::update(paths, id, |account| account.user_disabled = !enabled)
-                .map_err(io_error)?;
+            let mut generation = id
+                .starts_with("antigravity-")
+                .then(antigravity::login_generation);
+            let _lock = store::lock();
+            let saved =
+                store::update_unlocked(paths, id, |account| account.user_disabled = !enabled)
+                    .map_err(io_error)?;
             if saved {
+                if let Some(current) = generation.as_mut() {
+                    **current = current.wrapping_add(1);
+                }
+                crate::accounts::epoch::bump(id);
                 forget_reading(id);
             }
             Ok(saved)
@@ -599,21 +729,25 @@ pub(crate) fn handle(
         // The usage popup's Refresh (Q187): the Antigravity entry is read again now, unless it was
         // read less than a minute ago.
         "readUsageNow" => {
-            let account = {
+            let (account, started_epoch) = {
                 let _lock = store::lock();
-                store::read(paths)
+                let found = store::read(paths)
                     .map_err(io_error)?
                     .into_iter()
-                    .find(|account| account.id == id)
-            };
-            let Some(account) = account else {
-                return Err(DomainStateError::not_found("Account not found."));
+                    .find(|account| account.id == id);
+                match found {
+                    Some(account) => {
+                        let epoch = crate::accounts::epoch::current(&account.id);
+                        (account, epoch)
+                    }
+                    None => return Err(DomainStateError::not_found("Account not found.")),
+                }
             };
             let user_asked = params.get(USER_ASKED).and_then(Value::as_bool) == Some(true);
             let again = reading(&account.id)
                 .is_none_or(|cached| may_read_again(account.provider, &cached, user_asked));
             if again && !account.user_disabled && !retire::is_retired(account.provider) {
-                refresh(paths, &account);
+                refresh(paths, &account, started_epoch);
             }
             let message = reading(&account.id).and_then(|cached| cached.error);
             return Ok(Handled::Answer(json!({
@@ -623,18 +757,28 @@ pub(crate) fn handle(
             })));
         }
         "remove" => {
+            let mut generation = antigravity::login_generation();
             let (removed, antigravity) = {
                 let _lock = store::lock();
                 let mut accounts = store::read(paths).map_err(io_error)?;
-                let before = accounts.len();
-                let antigravity = accounts.iter().any(|account| {
-                    account.id == id && account.provider == UsageProvider::Antigravity
-                });
+                let removed_provider = accounts
+                    .iter()
+                    .find(|account| account.id == id)
+                    .map(|account| account.provider);
+                let antigravity = removed_provider == Some(UsageProvider::Antigravity);
                 accounts.retain(|account| account.id != id);
                 store::write(paths, &accounts).map_err(io_error)?;
-                (accounts.len() != before, antigravity)
+                if let Some(provider) = removed_provider {
+                    bump_provider_membership(provider);
+                }
+                if antigravity {
+                    *generation = generation.wrapping_add(1);
+                }
+                crate::accounts::epoch::bump(id);
+                forget_reading(id);
+                (removed_provider.is_some(), antigravity)
             };
-            forget_reading(id);
+            drop(generation);
             // Fable's review, item 10: the folder its reads used goes with the entry. Outside the
             // store lock: it waits for a read in progress (up to 45 s), and every accounts listing
             // takes that lock.
@@ -654,4 +798,198 @@ pub(crate) fn handle(
         return Err(DomainStateError::not_found("Account not found."));
     }
     Ok(Handled::Changed)
+}
+
+#[cfg(test)]
+mod epoch_fence_tests {
+    use super::*;
+
+    fn cursor_signed_in(identity: &str, token: &str, email: &str) -> signin::SignedIn {
+        signin::SignedIn {
+            identity: identity.into(),
+            name: "CursorUser".into(),
+            email: email.into(),
+            credential: store::Credential {
+                access_token: token.into(),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn stale_refresh_cannot_overwrite_credentials_identity_or_readings_and_concurrent_signins_are_fenced(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
+        let empty_epochs = HashMap::new();
+        let start_membership = provider_membership_epoch(UsageProvider::Cursor);
+
+        // Two windows start Add (`again = None`) concurrently when no Cursor account exists yet.
+        let id = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            None,
+            &empty_epochs,
+            start_membership,
+            cursor_signed_in("user-p3-race", "token-v1", "initial@example.com"),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Window B finishing concurrent Add with a DIFFERENT Cursor identity violates one-per-computer
+        // and is rejected under `store::lock()`.
+        let concurrent_other_identity = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            None,
+            &empty_epochs,
+            start_membership,
+            cursor_signed_in("user-p3-other", "token-other", "other@example.com"),
+            None,
+            None,
+        );
+        assert!(concurrent_other_identity.is_err());
+
+        // Window B's concurrent same-ID Add (`again = None`, captured before Window A saved) must
+        // not overwrite Window A's newly added same-ID login.
+        let concurrent_add = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            None,
+            &empty_epochs,
+            start_membership,
+            cursor_signed_in("user-p3-race", "token-stale-add", "stale-add@example.com"),
+            None,
+            None,
+        );
+        assert!(concurrent_add.is_err());
+
+        let snap = snapshot_accounts_with_epochs(&paths);
+        let (old_account, old_epoch) = snap
+            .into_iter()
+            .find(|(a, _)| a.id == id)
+            .expect("saved account");
+        let mut reconnect_epochs = HashMap::new();
+        reconnect_epochs.insert(id.clone(), old_epoch);
+        let post_add_membership = provider_membership_epoch(UsageProvider::Cursor);
+
+        // Explicit reconnect (`again = Some`) fails if the account was missing at start.
+        let reconnect_missing_at_start = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            Some(id.clone()),
+            &empty_epochs,
+            post_add_membership,
+            cursor_signed_in("user-p3-race", "token-bad", "bad@example.com"),
+            None,
+            None,
+        );
+        assert!(reconnect_missing_at_start.is_err());
+
+        // Concurrent reconnect from window A updates credentials and bumps epoch atomically.
+        signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            Some(id.clone()),
+            &reconnect_epochs,
+            post_add_membership,
+            cursor_signed_in("user-p3-race", "token-v2", "newer@example.com"),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // A stale refresh captured at `old_epoch` must not write renewed credentials, stale
+        // Grok identity, or stale readings over the new login.
+        publish_fenced(
+            &paths,
+            &old_account,
+            old_epoch,
+            Ok((
+                Reading {
+                    usage: Vec::new(),
+                    plan: Some("stale-plan".into()),
+                    details: Vec::new(),
+                },
+                Some(store::Credential {
+                    access_token: "stale-renewed-token".into(),
+                    ..Default::default()
+                }),
+                Some(("StaleName".into(), "stale@example.com".into())),
+            )),
+        );
+
+        let saved = store::read(&paths).unwrap();
+        let current = saved.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(current.credential.access_token, "token-v2");
+        assert_eq!(current.email, "newer@example.com");
+        assert!(reading(&id).is_none());
+
+        // Window B finishing a concurrent reconnect that started at `old_epoch` is rejected.
+        let concurrent_reconnect = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            Some(id.clone()),
+            &reconnect_epochs,
+            post_add_membership,
+            cursor_signed_in("user-p3-race", "token-window-b", "window-b@example.com"),
+            None,
+            None,
+        );
+        assert!(concurrent_reconnect.is_err());
+
+        // Remove the Cursor account (bumping provider membership + account epoch).
+        let mut remove_params = Map::new();
+        remove_params.insert("operation".into(), json!("remove"));
+        remove_params.insert("id".into(), json!(id));
+        handle(&paths, &remove_params).unwrap();
+        assert!(store::read(&paths).unwrap().is_empty());
+
+        // An in-flight Add started before A's add+remove must NOT recreate the deleted login.
+        let stale_add_after_remove = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            None,
+            &empty_epochs,
+            start_membership,
+            cursor_signed_in("user-p3-race", "token-zombie", "zombie@example.com"),
+            None,
+            None,
+        );
+        assert!(stale_add_after_remove.is_err());
+        assert!(store::read(&paths).unwrap().is_empty());
+
+        // Explicit reconnect started before removal must NOT recreate the deleted login either.
+        let reconnect_after_remove = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            Some(id.clone()),
+            &reconnect_epochs,
+            post_add_membership,
+            cursor_signed_in("user-p3-race", "token-zombie-reconnect", "zr@example.com"),
+            None,
+            None,
+        );
+        assert!(reconnect_after_remove.is_err());
+        assert!(store::read(&paths).unwrap().is_empty());
+
+        // A fresh Add started AFTER removal captures the new membership epoch and succeeds cleanly.
+        let after_remove_membership = provider_membership_epoch(UsageProvider::Cursor);
+        let fresh_id = signin::save(
+            &paths,
+            UsageProvider::Cursor,
+            None,
+            &empty_epochs,
+            after_remove_membership,
+            cursor_signed_in("user-p3-fresh", "token-fresh", "fresh@example.com"),
+            None,
+            None,
+        )
+        .unwrap();
+        let final_saved = store::read(&paths).unwrap();
+        assert_eq!(final_saved.len(), 1);
+        assert_eq!(final_saved[0].id, fresh_id);
+        assert_eq!(final_saved[0].credential.access_token, "token-fresh");
+    }
 }

@@ -147,7 +147,7 @@ pub(crate) fn parse(index: &str, full: &str) -> Option<DocsSite> {
     for (route, body) in full_pages(full) {
         if let Some(&page) = by_route.get(&route) {
             if site.pages[page].sections.is_empty() {
-                add_sections(&mut site, page, &body);
+                add_sections(&mut site, page, &super::guide::images(&body));
             }
         }
     }
@@ -246,7 +246,7 @@ fn add_sections(site: &mut DocsSite, page: usize, body: &str) {
                 .and_then(|(_, rest)| rest.split_once('"'))
                 .map(|(title, _)| title)
             {
-                text.push(format!("**{title}**"));
+                text.push(format!("\n### {title}\n"));
             }
             if trimmed.ends_with('>') && !trimmed.ends_with("/>") {
                 depth += 1;

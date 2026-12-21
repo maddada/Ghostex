@@ -139,6 +139,87 @@ pub fn handle_with_ids(
             text(action, "pageId"),
             next_request_id,
         ),
+        // Live page submit lifecycle (Send to agent, Submit, Skip all, Seen/Archive) from floating
+        // page window, Catch up embedded page, Files view, web, or phone.
+        ActionKind::PageSubmitPending => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let seen_only = flag(action, "seenOnly");
+            let at_ms = action.param("atMs").and_then(Value::as_i64);
+            let panels = &mut state.extras.panels;
+            let was_already_answered = panels
+                .pending_page_submits
+                .get(&page_id)
+                .map(|existing| existing.was_already_answered)
+                .unwrap_or_else(|| panels.answered_page_ids.contains(&page_id));
+            panels.pending_page_submits.insert(
+                page_id.clone(),
+                crate::state::PendingPageSubmit {
+                    seen_only,
+                    in_flight: true,
+                    settled: false,
+                    at_ms,
+                    was_already_answered,
+                },
+            );
+            panels.answered_page_ids.insert(page_id);
+            state.core.request_publish();
+            state.core.request_render();
+            Vec::new()
+        }
+        ActionKind::PageSubmitSettled => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let panels = &mut state.extras.panels;
+            if let Some(entry) = panels.pending_page_submits.get_mut(&page_id) {
+                entry.in_flight = false;
+                entry.settled = true;
+            } else {
+                panels.pending_page_submits.insert(
+                    page_id.clone(),
+                    crate::state::PendingPageSubmit {
+                        seen_only: flag(action, "seenOnly"),
+                        in_flight: false,
+                        settled: true,
+                        at_ms: None,
+                        was_already_answered: true,
+                    },
+                );
+            }
+            panels.answered_page_ids.insert(page_id);
+            state.core.request_publish();
+            Vec::new()
+        }
+        ActionKind::PageSubmitFailed => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let panels = &mut state.extras.panels;
+            if let Some(entry) = panels.pending_page_submits.remove(&page_id) {
+                if !entry.was_already_answered {
+                    panels.answered_page_ids.remove(&page_id);
+                }
+            }
+            state.core.request_publish();
+            state.core.request_render();
+            let error = text(action, "error").trim();
+            if error.is_empty() {
+                Vec::new()
+            } else {
+                vec![Effect::Toast {
+                    level: "error".to_string(),
+                    message: crate::session::error_card::failure_toast_message(
+                        "Answers not sent",
+                        error,
+                    ),
+                }]
+            }
+        }
         ActionKind::JumpToWorkCard => {
             crate::extras::coordinator_board::focus_row(state, text(action, "key"))
         }
@@ -147,7 +228,7 @@ pub fn handle_with_ids(
         ActionKind::SnoozeWorkAsk => {
             let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
             let request_id = next_request_id();
-            vec![snooze_work_ask(
+            snooze_work_ask(
                 state,
                 context,
                 text(action, "key"),
@@ -155,7 +236,9 @@ pub fn handle_with_ids(
                 text(action, "ask"),
                 hours,
                 request_id,
-            )]
+            )
+            .into_iter()
+            .collect()
         }
         // The line at the top of the Work panel, rewritten by the user with a click: shown at once
         // (work_source.rs `save_topic`).
@@ -168,14 +251,38 @@ pub fn handle_with_ids(
             )]
         }
         // A snoozed work ask back under Needs you now, from the dock's Snoozed row
-        // (server/src/coordinators/work.rs `unsnooze`). It shows there at once: the local mark
-        // wins over gxserver's `snoozedUntil` until the wire agrees (`work_cards::snoozed`).
+        // (server/src/coordinators/work.rs `unsnooze`). Holds until server confirms (no fixed
+        // timer) and rolls back cleanly on RPC failure.
         ActionKind::UnsnoozeWorkAsk => {
-            let request_id = next_request_id();
-            state.extras.panels.board_change_requests.insert(request_id);
             let key = text(action, "key").to_string();
-            let held = context.now_millis() + crate::extras::work_cards::UNSNOOZED_HELD_MS;
-            state.extras.panels.work_snoozed.insert(key, -held);
+            if key.is_empty() {
+                return Vec::new();
+            }
+            if state
+                .extras
+                .panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none())
+            {
+                return Vec::new();
+            }
+            let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+            let request_id = next_request_id();
+            let previous = state.extras.panels.work_snoozed.insert(
+                key.clone(),
+                crate::state::WorkSnoozeEntry {
+                    op_id: request_id,
+                    until_ms: None,
+                    version,
+                    replaced_server_until: server_until,
+                    in_flight: true,
+                },
+            );
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
+            );
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,
@@ -407,9 +514,17 @@ pub fn handle_with_ids(
             }
             for tag in &undo.todo_tags {
                 let key = format!("needs-you:{tag}");
-                state.extras.panels.board_answers.remove(&key);
+                let previous_answer = state.extras.panels.board_answers.remove(&key);
+                let previous_version = state.extras.panels.board_answer_versions.remove(&key);
                 let request_id = next_request_id();
-                state.extras.panels.board_change_requests.insert(request_id);
+                state.extras.panels.board_change_requests.insert(
+                    request_id,
+                    crate::state::PendingBoardChange::ReopenTodo {
+                        key,
+                        previous_answer,
+                        previous_version,
+                    },
+                );
                 effects.push(crate::effect::Effect::SendRpc {
                     request_id,
                     method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -630,16 +745,40 @@ pub(crate) fn snooze_work_ask(
     ask: &str,
     hours: u64,
     request_id: u64,
-) -> Effect {
-    state.extras.panels.board_change_requests.insert(request_id);
+) -> Option<Effect> {
+    if key.is_empty() {
+        return None;
+    }
     let until = context.now_millis() + hours as i64 * 3_600_000;
-    state
+    if state
         .extras
         .panels
         .work_snoozed
-        .insert(key.to_string(), until);
+        .get(key)
+        .is_some_and(|entry| entry.in_flight && entry.until_ms.is_some())
+    {
+        return None;
+    }
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
+    let previous = state.extras.panels.work_snoozed.insert(
+        key.to_string(),
+        crate::state::WorkSnoozeEntry {
+            op_id: request_id,
+            until_ms: Some(until),
+            version,
+            replaced_server_until: server_until,
+            in_flight: true,
+        },
+    );
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::SnoozeWorkAsk {
+            key: key.to_string(),
+            previous,
+        },
+    );
     state.core.request_publish();
-    Effect::SendRpc {
+    Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::CoordinatorBoard,
         params: Box::new(json!({
@@ -650,7 +789,7 @@ pub(crate) fn snooze_work_ask(
             "ask": ask,
             "hours": hours,
         })),
-    }
+    })
 }
 
 /// `command.<name> === true`, which is how every one of these folds is sent.

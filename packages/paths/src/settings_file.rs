@@ -132,7 +132,18 @@ fn save_unlocked(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
 ///
 /// CDXC:GhostexApps 2026-11-26 WHY:
 /// Fable's re-review of 970a63ba9: gxserver drops every Ghostex Apps launch token when its settings watch reads the switch off, but the watch reads at most once a second, so turning the switch off and on again between two reads left an open app's token working. Every writer of the settings file (the desktop app, and gxserver itself on a computer without it) saves through here, so a count of turn-offs kept beside the file is a generation number no read can miss: gxserver binds each token to the count it was minted under (server/src/ghostex_apps/tokens.rs).
-const COUNTED_SWITCH_OFFS: &[&str] = &["ghostexAppsEnabled"];
+const COUNTED_SWITCH_OFFS: &[&str] = &["ghostexAppsEnabled", "remoteScreenEnabled"];
+
+/// Hold the settings writer lock until a conditional change to a separate file commits.
+/// Do not call settings readers or writers while holding the returned guard.
+pub fn lock_enabled_switch(path: &Path, key: &str) -> io::Result<Option<(fs::File, u64)>> {
+    let guard = lock(path).ok_or_else(|| io::Error::other("cannot lock settings"))?;
+    let enabled = read_inner(path, true)?
+        .object
+        .and_then(|settings| settings.get(key).and_then(Value::as_bool))
+        == Some(true);
+    Ok(enabled.then(|| (guard, switch_offs(path, key))))
+}
 
 /// How many times `key` was turned off through [`save`]; 0 when never or when unreadable.
 pub fn switch_offs(path: &Path, key: &str) -> u64 {

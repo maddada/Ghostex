@@ -80,7 +80,7 @@ impl Problem {
                 self.details
             ));
         }
-        if self.code == NEEDS_SCREEN_RECORDING {
+        if matches!(self.code, NEEDS_SCREEN_RECORDING | NEEDS_ACCESSIBILITY) {
             text.push_str(&missing_from_list_steps());
         }
         text.push_str(&format!(
@@ -108,7 +108,7 @@ fn missing_from_list_steps() -> String {
                 .to_string()
         });
     format!(
-        "\nIf GhostexScreen is not in the Screen & System Audio Recording list: click +, press Cmd+Shift+G, paste {bundle}, click Open, and turn it on. Only GhostexScreen controls Remote screen; entries named Ghostex or ghostex.app.bundle don't. Then open the screen again: each open starts GhostexScreen afresh, so no restart is needed. `tccutil reset ScreenCapture com.madda.ghostex.screen` clears an earlier refusal so macOS asks again on the next open.\n"
+        "\nIf the switch is already on, select GhostexScreen, click the minus button and drag the new icon from the floating window into the list. To add it manually, click +, press Cmd+Shift+G and paste {bundle}.\n"
     )
 }
 
@@ -128,6 +128,9 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
         });
     };
     let no_recording = has("Screen Recording permission is missing") || has("declined TCCs");
+    let asleep = log
+        .lines()
+        .any(|line| line.contains("capture display ") && line.contains(" is asleep"));
     let no_accessibility = has("Accessibility permission is missing");
     if no_recording && no_accessibility {
         // Both are off on a Mac that never allowed it: ask for both in one trip to that computer.
@@ -144,12 +147,24 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
             format!("Screen & System Audio Recording is off on {name}."),
             format!("On {name}, open System Settings > Privacy & Security > Screen & System Audio Recording and turn on GhostexScreen. It covers the screen and its sound. Then open the screen again."),
         );
+    } else if asleep || has("is not available for capture") {
+        // CoreGraphics may still list a sleeping panel that ScreenCaptureKit omits.
+        push(
+            "remoteScreenDisplayUnavailable",
+            true,
+            if asleep {
+                format!("The display on {name} is asleep.")
+            } else {
+                format!("{name} can't share that display.")
+            },
+            format!("Wake the display or open the lid on {name}, then retry Remote screen without resetting permissions. For closed-lid use, connect power, an active external display, keyboard and mouse."),
+        );
     } else if no_accessibility {
         push(
             NEEDS_ACCESSIBILITY,
             false,
             format!("You can watch {name} but not control it."),
-            format!("On {name}, open System Settings > Privacy & Security > Accessibility and turn on GhostexScreen."),
+            format!("On {name}, drag GhostexScreen into Accessibility in the floating guide. Reopen it in Ghostex under Settings > Devices > Remote screen > Set up permissions."),
         );
     }
     if has("Neither WAYLAND_DISPLAY nor DISPLAY is set") || has("X connect:") {
@@ -196,8 +211,8 @@ pub(crate) fn unexplained(message: &str) -> Problem {
     Problem {
         code: "remoteScreenFailed",
         blocking: true,
-        title: format!("{name}'s screen didn't start."),
-        steps: format!("Copy the fix steps and give them to an agent on {name}, or send them with Send Bug / Feedback."),
+        title: format!("The screen helper on {name} failed."),
+        steps: format!("Try opening Remote screen again. If it still fails, copy the fix steps and send them with Send Bug / Feedback on {name}."),
         details: redact(message),
     }
 }

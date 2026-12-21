@@ -118,13 +118,12 @@ pub(crate) fn write(paths: &GxserverPaths, accounts: &[UsageAccount]) -> std::io
     Ok(())
 }
 
-/// Changes one account under the lock and saves the file; `false` when it is no longer saved.
-pub(crate) fn update(
+/// Changes one account while the caller already holds [`lock`]; `false` when it is no longer saved.
+pub(crate) fn update_unlocked(
     paths: &GxserverPaths,
     id: &str,
     change: impl FnOnce(&mut UsageAccount),
 ) -> std::io::Result<bool> {
-    let _lock = lock();
     let mut accounts = read(paths)?;
     let Some(account) = accounts.iter_mut().find(|account| account.id == id) else {
         return Ok(false);
@@ -132,4 +131,14 @@ pub(crate) fn update(
     change(account);
     write(paths, &accounts)?;
     Ok(true)
+}
+
+/// Changes one account under the lock and saves the file; `false` when it is no longer saved.
+pub(crate) fn update(
+    paths: &GxserverPaths,
+    id: &str,
+    change: impl FnOnce(&mut UsageAccount),
+) -> std::io::Result<bool> {
+    let _lock = lock();
+    update_unlocked(paths, id, change)
 }

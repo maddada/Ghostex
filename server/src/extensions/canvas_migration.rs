@@ -11,10 +11,8 @@
 //! installed and working, and no note is shown. Background pictures were not picked for the
 //! built-in, so they are dropped (the note says so only when a board had one).
 //!
-//! CDXC:Canvas 2026-11-28 DECISION:
-//! User (Q5292, "No project folder"): a board that is not linked to a project, or whose project
-//! is gone, goes to No project's folder, `~/.ghostex/drawings/` (No project's chats start in the
-//! home folder, so its drawings live under it, as Main Hub's do), and Canvas opens it there while
+//! CDXC:Canvas 2026-12-21 DECISION: Q2128 moves unassigned boards to Data/Drawings.
+//! Canvas still opens these while
 //! No project is the active project. A board with nothing drawn on it carries nothing to keep and
 //! is not written.
 //!
@@ -156,7 +154,7 @@ fn move_boards(state: &AppState) -> Result<CanvasMovedNote, String> {
 
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    // Where each board goes: its project's folder, or No project's (the home folder).
+    // Where each board goes: its project's folder, or No Project’s drawing folder.
     let mut targets: Vec<(String, PathBuf)> = Vec::with_capacity(boards.len());
     let mut no_project: Option<(String, PathBuf)> = None;
     for board in &boards {
@@ -165,6 +163,7 @@ fn move_boards(state: &AppState) -> Result<CanvasMovedNote, String> {
                 .get_project_without_session_history(project_id)
                 .ok()
                 .flatten()
+                .filter(|project| !crate::no_project::is_no_project_project(project))
                 .and_then(|project| {
                     project
                         .get("path")
@@ -194,7 +193,8 @@ fn move_boards(state: &AppState) -> Result<CanvasMovedNote, String> {
 
     let mut note = CanvasMovedNote::default();
     for (board, (project_id, project)) in boards.iter().zip(&targets) {
-        let written = write_board(project, board).and_then(|path| {
+        let standalone = no_project.as_ref().is_some_and(|(id, _)| id == project_id);
+        let written = write_board(project, board, standalone).and_then(|path| {
             verify_board(&path, board)?;
             Ok(path)
         });
@@ -225,8 +225,7 @@ fn move_boards(state: &AppState) -> Result<CanvasMovedNote, String> {
     Ok(note)
 }
 
-/// No project's id and the folder its drawings go under: the home folder, so they land in
-/// `~/.ghostex/drawings/`, where Canvas opens them in No project (apps/desktop/src/app/canvas).
+/// No Project uses the same physical folder as Canvas and Files.
 fn no_project_target(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -239,11 +238,10 @@ fn no_project_target(
         .and_then(Value::as_str)
         .ok_or("No project has no id.")?
         .to_string();
-    let home = crate::resume_lookup::home_dir();
-    if !home.is_dir() {
-        return Err(format!("the home folder {} is missing", home.display()));
-    }
-    Ok((project_id, home))
+    Ok((
+        project_id,
+        ghostex_paths::home_layout::drawings(&state.paths.app_data_dir, &state.paths.home_dir),
+    ))
 }
 
 fn remove_written(files: &[CanvasMovedFile]) {
@@ -403,8 +401,13 @@ fn drawing_file_stem(name: &str) -> String {
     }
 }
 
-fn write_board(project: &Path, board: &BoardToMove) -> Result<PathBuf, String> {
-    let drawings = ensure_drawings_folder(project).map_err(|error| error.to_string())?;
+fn write_board(project: &Path, board: &BoardToMove, standalone: bool) -> Result<PathBuf, String> {
+    let drawings = if standalone {
+        fs::create_dir_all(project).map_err(|error| error.to_string())?;
+        project.to_owned()
+    } else {
+        ensure_drawings_folder(project).map_err(|error| error.to_string())?
+    };
     let mut app_state = Map::new();
     for (key, value) in &board.app_state {
         let kept = matches!(

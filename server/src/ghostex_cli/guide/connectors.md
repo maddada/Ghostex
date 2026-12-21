@@ -14,11 +14,15 @@ asks for your password or types it.
 
 ## Where to start
 
-Under **By app**, expand an app to see which accounts can use it. **By account**
-filters the same information without changing access. **Compare all** shows the
-full map. **Add app** recommends a connection for each app. Gmail is an app,
-while Composio is the service that connects it to Ghostex. Manage the Composio
-account under **Sign-ins** and individual app connections under **Manage connections**.
+Settings › Connectors opens on what your agents can use. **Needs attention**
+lists anything broken. **Shared with all agents** lists the apps Ghostex shares;
+open one to see which agents can use it and how it's shared. **Built into your
+agents** lists each agent that brings connectors of its own (a Claude login's
+claude.ai connectors, the servers in an agent's own settings); they keep working
+next to the shared ones. **Connect app** recommends a connection for each app.
+Gmail is an app, while Composio is the service that connects it to Ghostex. The
+Composio account, Executor and the gh and gws sign-ins are under **Sign-ins**, at
+the bottom of the page.
 
 ## The ways to connect
 
@@ -79,11 +83,11 @@ Google Cloud OAuth client of your own (`ghostex connectors gws client`).
 
 ## When a Claude login already has it
 
-A Claude login keeps its own claude.ai connectors, and they win: when a login
-already has a service on claude.ai, Ghostex leaves the hub's copy out for that
-login's chats, and every other agent still gets the hub's. So nothing breaks
-when a service is connected both ways. To add a service to your other Claude
-logins, use Settings › Connectors › By app, open the app and choose Add on claude.ai.
+A Claude login keeps its own claude.ai connectors, and the hub's copy loads next
+to them: a chat on that login gets both, so one keeps working if the other
+breaks. The same goes for a server in any agent's own settings. To add a service
+to your other Claude logins, open the app in Settings › Connectors and choose Add
+on claude.ai.
 
 ## Several computers
 
@@ -102,10 +106,10 @@ own page.
 These stay yours, in Settings › Connectors (an agent opens it for you with
 `ghostex connectors open <section>` and says what to click):
 
-- Adding a server by its address (By app › Add app › Custom MCP server).
-- The Ask / Allow / Never rules for what agents may change (Rules).
+- Adding a server by its address (Connect app › Custom MCP server).
+- The Ask / Allow / Never rules for what agents may change (Approvals and sign-ins).
 - Removing a connection, disconnecting an app or signing out.
-- Adding a service to a Claude login (By app), and claude.ai's own pages.
+- Adding a service to a Claude login (open the app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.
 
 ### Local or hosted Executor from chat

@@ -23,6 +23,11 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        if let Some(id) = project.machine.remote_id()
+            && self.offer_link_access(id, cx)
+        {
+            return;
+        }
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Manage) {
             self.upsert_gpui_app_toast(
                 GpuiAppToast {

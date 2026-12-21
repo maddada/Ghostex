@@ -440,7 +440,7 @@ impl UsageWindowRoot {
             // closest-to-a-limit order the others open in.
             limits_order: Some(if state == "limits-moved" {
                 let accounts = mixed_limits_fixture();
-                let rows = limits_accounts::limits_accounts(&accounts, saved::now_ms());
+                let rows = limits_accounts::limits_accounts(&accounts);
                 ghostex_gx_chat_core::menus::limits_cards::limits_cards(&rows, saved::now_ms())
                     .into_iter()
                     .rev()

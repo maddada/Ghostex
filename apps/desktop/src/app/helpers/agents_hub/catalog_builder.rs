@@ -29,7 +29,6 @@ pub(crate) struct GpuiAgentsHubProfileItem {
 pub(crate) struct GpuiAgentsHubCatalogBuild {
     pub(crate) file_paths: HashSet<PathBuf>,
     pub(crate) message: serde_json::Value,
-    pub(crate) open_paths: HashSet<PathBuf>,
 }
 
 pub(crate) struct GpuiAgentsHubCatalogBuilder {
@@ -198,7 +197,6 @@ impl GpuiAgentsHubCatalogBuilder {
         GpuiAgentsHubCatalogBuild {
             file_paths: self.file_paths,
             message,
-            open_paths: self.open_paths,
         }
     }
 }
@@ -553,12 +551,25 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
         ),
         (
             "skill-rovo-dev",
-            builder.home_path(&[".rovodev", "skills"]),
-            "Rovo Dev global skill installed under ~/.rovodev/skills.",
-            "Rovo Dev system skill installed under ~/.rovodev/skills.",
+            builder.home_path(&[".rovo", "skills"]),
+            "Rovo Dev global skill installed under ~/.rovo/skills.",
+            "Rovo Dev system skill installed under ~/.rovo/skills.",
             vec![gpui_agents_hub_profile(
                 "rovo-dev",
                 "Rovo Dev skills",
+                builder.home_path(&[".rovo"]),
+                builder.home_path(&[".rovo", "skills"]),
+                None,
+            )],
+        ),
+        (
+            "skill-rovo-dev-cli",
+            builder.home_path(&[".rovodev", "skills"]),
+            "Rovo Dev CLI (acli rovodev) global skill installed under ~/.rovodev/skills.",
+            "Rovo Dev CLI (acli rovodev) system skill installed under ~/.rovodev/skills.",
+            vec![gpui_agents_hub_profile(
+                "rovo-dev",
+                "Rovo Dev CLI skills",
                 builder.home_path(&[".rovodev"]),
                 builder.home_path(&[".rovodev", "skills"]),
                 None,
@@ -869,6 +880,5 @@ pub(crate) fn gpui_empty_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild
             },
             "type": "agentsHubCatalog",
         }),
-        open_paths: HashSet::new(),
     }
 }

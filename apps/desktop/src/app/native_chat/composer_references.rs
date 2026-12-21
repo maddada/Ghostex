@@ -311,6 +311,9 @@ pub(super) fn replacements(
             if is_stand_in_kind(&reference.kind) {
                 return Some(stand_in_replacement(reference, appearance, font_px));
             }
+            if reference.kind == "secret" {
+                return Some(InlineReplacement::new(reference.range.clone(), reference.pill.clone()).pointer(false));
+            }
             if reference.kind == BROADCAST_MASK_KIND {
                 return Some(
                     InlineReplacement::new(reference.range.clone(), reference.pill.clone())

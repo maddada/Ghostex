@@ -259,14 +259,30 @@ fn observe(
     {
         return Ok(());
     }
-    let registry = store::read(db)?;
-    let Some(id) = disabled::current_account(state, &registry, old) else {
-        return Ok(());
+    // Snapshot registry + account login fields + monotonic epoch atomically under `mutation_gate`
+    // before reading the transcript tail, so a reconnect between registry read and epoch capture
+    // cannot slip through with stale `login_confirmed_at`.
+    let (registry, id, started_epoch, pre_marked_raw, pre_confirmed_raw) = {
+        let _gate = state.accounts.mutation_gate();
+        let registry = store::read(db)?;
+        let Some(id) = disabled::current_account(state, &registry, old) else {
+            return Ok(());
+        };
+        let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
+            return Ok(());
+        };
+        let started_epoch = super::epoch::current(&id);
+        let pre_marked_raw = account.login_expired_at.clone();
+        let pre_confirmed_raw = account.login_confirmed_at.clone();
+        (
+            registry,
+            id,
+            started_epoch,
+            pre_marked_raw,
+            pre_confirmed_raw,
+        )
     };
-    let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
-        return Ok(());
-    };
-    let marked_at = millis(account.login_expired_at.as_deref());
+    let marked_at = millis(pre_marked_raw.as_deref());
     let card = crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
         .is_some_and(|notice| notice.sign_in_error());
     // Reading the transcript is the costly part: only a marked account or a card needs it.
@@ -282,7 +298,7 @@ fn observe(
             .and_then(Value::as_str),
     )
     .unwrap_or(i64::MIN);
-    let confirmed_at = millis(account.login_confirmed_at.as_deref()).max(reading_at(&id));
+    let confirmed_at = millis(pre_confirmed_raw.as_deref()).max(reading_at(&id));
     let Some(change) = decide(
         &read_transcript(&text),
         since,
@@ -293,11 +309,22 @@ fn observe(
         return Ok(());
     };
     let _gate = state.accounts.mutation_gate();
+    if !super::epoch::is_current(&id, started_epoch) {
+        return Ok(());
+    }
+    let mut registry = store::read(db)?;
+    let Some(fresh_account) = registry.accounts.iter().find(|a| a.id == id) else {
+        return Ok(());
+    };
+    if fresh_account.login_expired_at != pre_marked_raw
+        || fresh_account.login_confirmed_at != pre_confirmed_raw
+    {
+        return Ok(());
+    }
     if let Change::Mark(at) = change {
         mark(state, db, &id, at, old, "recovery")?;
         return Ok(());
     }
-    let mut registry = store::read(db)?;
     let Some(account) = registry.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(());
     };
@@ -305,6 +332,7 @@ fn observe(
     account.login_confirmed_at = Some(Utc::now().to_rfc3339());
     let name = account.name.clone();
     store::write(db, &registry)?;
+    super::epoch::bump(&id);
     state.accounts.invalidate();
     log(
         state,
@@ -345,6 +373,7 @@ fn mark(
     let provider = account.provider;
     let provider_id = provider.id();
     store::write(db, &registry)?;
+    super::epoch::bump(id);
     state.accounts.invalidate();
     crate::telemetry::reliability_error("provider_auth_failed", Some(provider_id));
     log(
@@ -734,6 +763,9 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
         account.login_confirmed_at = Some(Utc::now().to_rfc3339());
     }
     store::write(db, &registry)?;
+    for id in &healed {
+        super::epoch::bump(id);
+    }
     state.accounts.invalidate();
     log(
         state,
@@ -768,6 +800,9 @@ pub(crate) fn signed_in(
         account.signed_in_at = Some(now);
     }
     store::write(db, &registry)?;
+    for id in &accounts {
+        super::epoch::bump(id);
+    }
     state.accounts.invalidate();
     restart_given_up(state, db, &accounts);
     if cleared {

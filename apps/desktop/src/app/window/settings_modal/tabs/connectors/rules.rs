@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::h_flex;
 use serde_json::Value;
 
-fn rule_options() -> Vec<SettingOption> {
+pub(super) fn rule_options() -> Vec<SettingOption> {
     [("ask", "Ask"), ("allow", "Allow"), ("never", "Never")]
         .into_iter()
         .map(|(value, label)| SettingOption {
@@ -24,7 +24,7 @@ fn rule_options() -> Vec<SettingOption> {
         .collect()
 }
 
-fn explain(rule: &str) -> &'static str {
+pub(super) fn explain(rule: &str) -> &'static str {
     match rule {
         "allow" => "Runs without asking.",
         "never" => "Never runs, so agents here can only read.",

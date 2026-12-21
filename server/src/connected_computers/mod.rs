@@ -29,14 +29,13 @@ pub(crate) use registry::{
     issue_server_link_grant, list, owner_issued, register, revoke_grant, unregister,
     ConnectedComputer, Direction, PeerAuthorization, Registration, DEFAULT_REGISTRATION_TTL,
 };
-#[cfg(test)]
-use relay::parse_relay_path;
+pub(crate) use relay::parse_relay_path;
 #[cfg(test)]
 pub(crate) use relay::relayed_user_header;
 pub(crate) use relay::{
     access_off_message, peer_refusal, relay, relay_base_url, RELAY_ROUTE_PREFIX,
 };
-pub(crate) use scope::is_peer_allowed;
+pub(crate) use scope::{board_action, is_peer_allowed, marked_board_request, BOARD_ENDPOINT};
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -11,6 +11,7 @@
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::palette::SettingsPalette;
 use super::draft::{ExperienceDraft, Look, Part};
+use super::layout::Layout;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rgba,
@@ -20,7 +21,7 @@ use gpui_component::{h_flex, v_flex};
 use std::collections::HashMap;
 
 /// The preview's scale: the app's own sizes times this.
-const SCALE: f32 = 0.64;
+const SCALE: f32 = 0.56;
 
 fn z(size: f32) -> Pixels {
     px(size * SCALE)
@@ -170,26 +171,31 @@ fn area(id: &'static str, lit: Option<&'static str>, content: gpui::Div) -> gpui
     })
 }
 
-pub(super) fn preview(p: &SettingsPalette, state: &PreviewState) -> AnyElement {
+pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, layout: Layout) -> AnyElement {
     let ink = Ink::new(p);
+    let short = layout == Layout::Top;
     h_flex()
         .w_full()
-        .h(z(600.0))
+        .h(if short { px(144.0) } else { px(330.0) })
         .items_stretch()
         .rounded(z(14.0))
         .border_1()
         .border_color(hsla(ink.line))
         .bg(hsla(ink.window))
         .overflow_hidden()
-        .child(rail(&ink))
-        .child(area("sessionsList", state.lit, sessions_list(&ink, state)))
+        .when(short, |this| this.child(rail(&ink)))
+        .child(area(
+            "sessionsList",
+            state.lit,
+            sessions_list(&ink, state, short),
+        ))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(chat_header(&ink))
-                .child(area("chat", state.lit, chat(&ink, state)))
-                .child(area("chatBox", state.lit, chat_box(&ink, state))),
+                .when(!short, |this| this.child(chat_header(&ink)))
+                .child(area("chat", state.lit, chat(&ink, state, short)))
+                .child(area("chatBox", state.lit, chat_box(&ink, state, short))),
         )
         .into_any_element()
 }
@@ -362,7 +368,7 @@ fn group_title(text: &'static str, ink: &Ink) -> gpui::Div {
     label(text, 13.0, ink.dim).pl(z(20.0)).pt(z(8.0)).pb(z(4.0))
 }
 
-fn sessions_list(ink: &Ink, state: &PreviewState) -> gpui::Div {
+fn sessions_list(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
     let pinned = [
         Row {
             agent: Agent::Coordinator,
@@ -426,30 +432,32 @@ fn sessions_list(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .bg(hsla(ink.side))
         .border_r_1()
         .border_color(hsla(ink.line))
-        .child(
-            h_flex()
-                .gap(z(8.0))
-                .px(z(4.0))
-                .pb(z(12.0))
-                .items_center()
-                .children(lights)
-                .child(div().flex_1())
-                .child(icon("titlebar/folder-plus.svg", 15.0, ink.muted))
-                .child(icon("titlebar/bell.svg", 15.0, ink.muted))
-                .child(icon("titlebar/menu-2.svg", 15.0, ink.muted)),
-        )
-        .child(
-            h_flex()
-                .h(z(32.0))
-                .px(z(10.0))
-                .gap(z(8.0))
-                .items_center()
-                .rounded(z(9.0))
-                .bg(hsla(ink.card))
-                .child(icon("titlebar/plus.svg", 14.0, ink.muted))
-                .child(label("New session", 13.5, ink.fg).flex_1())
-                .child(icon("titlebar/chevron-right.svg", 13.0, ink.muted)),
-        )
+        .when(!short, |this| {
+            this.child(
+                h_flex()
+                    .gap(z(8.0))
+                    .px(z(4.0))
+                    .pb(z(12.0))
+                    .items_center()
+                    .children(lights)
+                    .child(div().flex_1())
+                    .child(icon("titlebar/folder-plus.svg", 15.0, ink.muted))
+                    .child(icon("titlebar/bell.svg", 15.0, ink.muted))
+                    .child(icon("titlebar/menu-2.svg", 15.0, ink.muted)),
+            )
+            .child(
+                h_flex()
+                    .h(z(32.0))
+                    .px(z(10.0))
+                    .gap(z(8.0))
+                    .items_center()
+                    .rounded(z(9.0))
+                    .bg(hsla(ink.card))
+                    .child(icon("titlebar/plus.svg", 14.0, ink.muted))
+                    .child(label("New session", 13.5, ink.fg).flex_1())
+                    .child(icon("titlebar/chevron-right.svg", 13.0, ink.muted)),
+            )
+        })
         .child(project_row("Ghostex", true, ink, state))
         .child(group_title("Pinned", ink))
         .children(
@@ -458,15 +466,17 @@ fn sessions_list(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 .enumerate()
                 .map(|(index, row)| session_row(index, row, ink, state)),
         )
-        .child(group_title("Sessions", ink))
-        .children(
-            sessions
-                .iter()
-                .enumerate()
-                .map(|(index, row)| session_row(index + 3, row, ink, state)),
-        )
-        .child(project_row("website", false, ink, state))
-        .child(session_row(6, &other, ink, state))
+        .when(!short, |this| {
+            this.child(group_title("Sessions", ink))
+                .children(
+                    sessions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, row)| session_row(index + 3, row, ink, state)),
+                )
+                .child(project_row("website", false, ink, state))
+                .child(session_row(6, &other, ink, state))
+        })
 }
 
 fn chat_header(ink: &Ink) -> gpui::Div {
@@ -551,7 +561,7 @@ const CODE: [(&str, &str, bool); 7] = [
 ];
 const CODE_HEIGHT: f32 = 7.0 * 16.0 + 12.0;
 
-fn chat(ink: &Ink, state: &PreviewState) -> gpui::Div {
+fn chat(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
     let folded_line = h_flex()
         .h_full()
         .gap(z(7.0))
@@ -666,36 +676,38 @@ fn chat(ink: &Ink, state: &PreviewState) -> gpui::Div {
         // Like a chat scrolled to its end: what does not fit goes off the top.
         .overflow_hidden()
         .justify_end()
-        .px(z(40.0))
-        .pb(z(10.0))
-        .child(time_mark("6:02 PM", ink))
-        .child(bubble("Can you make the Experience page clearer?", ink))
-        .child(block_part(
-            state.look(Part::FoldedLine),
-            26.0,
-            ink,
-            folded_line,
-        ))
-        .child(block_part(
-            state.look(Part::OpenWork),
-            104.0,
-            ink,
-            v_flex().pt(z(4.0)).child(open_work),
-        ))
-        .child(
-            div().my(z(6.0)).child(
-                h_flex()
-                    .gap(z(4.0))
-                    .child(label("Done:", 13.5, ink.fg).font_weight(FontWeight::SEMIBOLD))
-                    .child(label(
-                        "the page says what each level shows, with a live preview.",
-                        13.5,
-                        ink.fg,
-                    )),
-            ),
-        )
-        .child(time_mark("6:07 PM", ink))
-        .child(bubble("Let me try a level before it saves", ink))
+        .px(z(10.0))
+        .pb(z(if short { 3.0 } else { 10.0 }))
+        .when(!short, |this| {
+            this.child(time_mark("6:02 PM", ink))
+                .child(bubble("Can you make the Experience page clearer?", ink))
+                .child(block_part(
+                    state.look(Part::FoldedLine),
+                    26.0,
+                    ink,
+                    folded_line,
+                ))
+                .child(block_part(
+                    state.look(Part::OpenWork),
+                    104.0,
+                    ink,
+                    v_flex().pt(z(4.0)).child(open_work),
+                ))
+                .child(
+                    div().my(z(6.0)).child(
+                        h_flex()
+                            .gap(z(4.0))
+                            .child(label("Done:", 13.5, ink.fg).font_weight(FontWeight::SEMIBOLD))
+                            .child(label(
+                                "the page says what each level shows, with a live preview.",
+                                13.5,
+                                ink.fg,
+                            )),
+                    ),
+                )
+                .child(time_mark("6:07 PM", ink))
+                .child(bubble("Let me try a level before it saves", ink))
+        })
         .child(block_part(
             state.look(Part::RunningCalm),
             26.0,
@@ -755,9 +767,9 @@ fn button(path: &'static str, ink: &Ink) -> gpui::Div {
         .child(icon(path, 17.0, ink.muted))
 }
 
-fn chat_box(ink: &Ink, state: &PreviewState) -> gpui::Div {
+fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
     let row = h_flex()
-        .h(z(40.0))
+        .h(z(if short { 32.0 } else { 40.0 }))
         .px(z(10.0))
         .items_center()
         .child(
@@ -805,29 +817,35 @@ fn chat_box(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 .justify_center()
                 .child(icon("titlebar/arrow-up.svg", 15.0, ink.on_send)),
         );
-    div().flex_shrink_0().px(z(40.0)).pb(z(16.0)).child(
-        v_flex()
-            .rounded(z(16.0))
-            .border_1()
-            .border_color(hsla(css_mix(ink.fg, 0.14, ink.window)))
-            .bg(hsla(ink.card))
-            .child(
-                h_flex()
-                    .px(z(10.0))
-                    .py(z(8.0))
-                    .gap(z(8.0))
-                    .border_b_1()
-                    .border_color(hsla(ink.line))
-                    .child(chip("titlebar/brand-apple.svg", "Ghostex", ink.fg, ink))
-                    .child(chip("titlebar/users-group.svg", "Workers 4", ink.fg, ink))
-                    .child(chip("titlebar/plane.svg", "Autopilot", ink.fg, ink))
-                    .child(chip("titlebar/sparkles.svg", "Boost", ink.gold, ink)),
-            )
-            .child(div().px(z(14.0)).pt(z(12.0)).pb(z(18.0)).child(label(
-                "try Chill on the chat box",
-                14.0,
-                ink.fg,
-            )))
-            .child(row),
-    )
+    div()
+        .flex_shrink_0()
+        .px(z(10.0))
+        .pb(z(if short { 5.0 } else { 16.0 }))
+        .child(
+            v_flex()
+                .rounded(z(16.0))
+                .border_1()
+                .border_color(hsla(css_mix(ink.fg, 0.14, ink.window)))
+                .bg(hsla(ink.card))
+                .child(
+                    h_flex()
+                        .px(z(10.0))
+                        .py(z(if short { 3.0 } else { 8.0 }))
+                        .gap(z(8.0))
+                        .border_b_1()
+                        .border_color(hsla(ink.line))
+                        .child(chip("titlebar/brand-apple.svg", "Ghostex", ink.fg, ink))
+                        .child(chip("titlebar/users-group.svg", "Workers 4", ink.fg, ink))
+                        .child(chip("titlebar/plane.svg", "Autopilot", ink.fg, ink))
+                        .child(chip("titlebar/sparkles.svg", "Boost", ink.gold, ink)),
+                )
+                .child(
+                    div()
+                        .px(z(14.0))
+                        .pt(z(if short { 4.0 } else { 12.0 }))
+                        .pb(z(if short { 4.0 } else { 18.0 }))
+                        .child(label("try Chill on the chat box", 14.0, ink.fg)),
+                )
+                .child(row),
+        )
 }

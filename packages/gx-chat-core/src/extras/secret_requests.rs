@@ -73,15 +73,35 @@ pub fn receive(state: &mut ChatState, requests: Value) {
             .unwrap_or_default()
     };
     let previous = state.session.secret_requests.take();
-    state.extras.panels.secret_request_errors.retain(|id, _| {
+    let has_inbox_version = state.session.server_inbox_version.is_some();
+    let panels = &mut state.extras.panels;
+    panels.secret_request_errors.retain(|id, _| {
         let now = status_of(Some(&requests), id);
-        matches!(now.as_str(), "pending" | "saved") && now == status_of(previous.as_ref(), id)
+        id == ATTACH
+            || matches!(now.as_str(), "pending" | "saved")
+                && now == status_of(previous.as_ref(), id)
     });
-    state
-        .extras
-        .panels
+    panels
         .secret_request_keep
-        .retain(|id, _| status_of(Some(&requests), id) == "pending");
+        .retain(|id, _| id == ATTACH || status_of(Some(&requests), id) == "pending");
+    let in_flight: std::collections::BTreeSet<String> = panels
+        .secret_request_calls
+        .values()
+        .map(|call| call.id.clone())
+        .collect();
+    if has_inbox_version {
+        panels.secret_request_optimistic_closed.retain(|id, kind| {
+            if in_flight.contains(id) {
+                return true;
+            }
+            let now = status_of(Some(&requests), id);
+            match kind.as_str() {
+                "dismiss" => !now.is_empty(),
+                "decline" => now == "pending",
+                _ => false,
+            }
+        });
+    }
     state.session.secret_requests = Some(requests);
 }
 
@@ -103,11 +123,45 @@ pub(crate) fn has_open_forwarded_from(
         .and_then(Value::as_array)
         .is_some_and(|rows| {
             rows.iter().any(|row| {
+                let id = text(row, "id");
                 text(row, "status") == "pending"
+                    && !state
+                        .extras
+                        .panels
+                        .secret_request_optimistic_closed
+                        .contains_key(id)
                     && text(row, "fromProjectId") == project_id
                     && text(row, "fromSessionId") == session_id
             })
         })
+}
+
+// CDXC:Secrets 2026-12-20 DECISION: Attach > Secret and /secret use the same
+// masked card and retention choices. This local card never becomes a server
+// request. Only the renderer holds pasted bytes until the owner chooses Save.
+const ATTACH: &str = "composer-secret";
+
+pub(crate) fn saving_attachment(state: &ChatState) -> bool {
+    state
+        .extras
+        .panels
+        .secret_request_calls
+        .values()
+        .any(|call| call.id == ATTACH)
+}
+
+pub fn open_attachment(state: &mut ChatState) {
+    if state.session.can_attach_secret {
+        state.extras.panels.attaching_secret = true;
+        state.core.request_publish();
+    }
+}
+
+fn close_attachment(panels: &mut crate::state::PanelsState) {
+    panels.attaching_secret = false;
+    panels.secret_attachment_name.clear();
+    panels.secret_request_keep.remove(ATTACH);
+    panels.secret_request_errors.remove(ATTACH);
 }
 
 /// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
@@ -123,18 +177,40 @@ pub fn project(state: &ChatState) -> Value {
         .as_ref()
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
+    let local = (state.session.can_attach_secret && panels.attaching_secret).then(|| json!({
+        "id":ATTACH, "status":"pending", "keepChoice":true,
+        "label":"Add a secret", "reason":"The name and file path will appear in chat. Keep the value in the private field."
+    }));
     let cards: Vec<Value> = rows
         .iter()
+        .chain(local.iter())
         .filter(|row| !text(row, "id").is_empty() && !text(row, "label").is_empty())
+        .filter(|row| {
+            let id = text(row, "id");
+            panels
+                .secret_request_optimistic_closed
+                .get(id)
+                .map(String::as_str)
+                != Some("dismiss")
+        })
         .map(|row| {
             let id = text(row, "id");
-            let status = text(row, "status");
+            let optimistic_declined = panels
+                .secret_request_optimistic_closed
+                .get(id)
+                .map(String::as_str)
+                == Some("decline");
+            let status = if optimistic_declined {
+                "declined"
+            } else {
+                text(row, "status")
+            };
             let open = status == "pending";
             let saved = status == "saved";
             let busy = panels
                 .secret_request_calls
                 .values()
-                .any(|pending| pending == id);
+                .any(|pending| pending.id == id);
             let accepts_reference = row.get("acceptsReference") == Some(&Value::Bool(true));
             let placeholder = match text(row, "placeholder") {
                 "" if accepts_reference => REFERENCE_PLACEHOLDER,
@@ -222,6 +298,15 @@ pub fn project(state: &ChatState) -> Value {
                 "closedLabel": closed_label,
                 "acceptsReference": accepts_reference,
             });
+            if id == ATTACH {
+                card["attachment"] = json!(true);
+                card["title"] = json!("");
+                card["declineLabel"] = json!("Cancel");
+                card["note"] = json!(raw_note.replace(
+                    "only this agent's commands can read",
+                    "on the agent's computer"
+                ));
+            }
             if forwarded {
                 card["fromThread"] = json!({
                     "title": from_title,
@@ -247,6 +332,12 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         .map(str::trim)
         .filter(|id| !id.is_empty())?
         .to_string();
+    if id == ATTACH && action.param("open") == Some(&Value::Bool(true)) {
+        open_attachment(state);
+        return None;
+    }
+    let attaching =
+        id == ATTACH && state.session.can_attach_secret && state.extras.panels.attaching_secret;
     let dismiss = action.param("dismiss") == Some(&Value::Bool(true));
     let decline = action.param("decline") == Some(&Value::Bool(true));
     let row_of = |state: &ChatState| -> Option<Value> {
@@ -257,9 +348,10 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
             .and_then(Value::as_array)
             .and_then(|rows| rows.iter().find(|row| text(row, "id") == id).cloned())
     };
-    let keep_offered = row_of(state).is_some_and(|row| {
-        text(&row, "status") == "pending" && row.get("keepChoice") == Some(&Value::Bool(true))
-    });
+    let keep_offered = attaching
+        || row_of(state).is_some_and(|row| {
+            text(&row, "status") == "pending" && row.get("keepChoice") == Some(&Value::Bool(true))
+        });
     let picked_keep = action
         .param("keep")
         .and_then(Value::as_str)
@@ -274,41 +366,70 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         }
         return None;
     }
-    let answerable = state
-        .session
-        .secret_requests
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|rows| {
-            rows.iter().any(|row| {
-                text(row, "id") == id
-                    && if dismiss {
-                        text(row, "status") == "saved"
-                            && row.get("dismissible") == Some(&Value::Bool(true))
-                    } else {
-                        text(row, "status") == "pending"
-                    }
-            })
-        });
+    let answerable = attaching
+        || state
+            .session
+            .secret_requests
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    text(row, "id") == id
+                        && if dismiss {
+                            text(row, "status") == "saved"
+                                && row.get("dismissible") == Some(&Value::Bool(true))
+                        } else {
+                            text(row, "status") == "pending"
+                        }
+                })
+            });
     let panels = &mut state.extras.panels;
     if !answerable
         || panels
             .secret_request_calls
             .values()
-            .any(|pending| *pending == id)
+            .any(|pending| pending.id == id)
+        || panels.secret_request_optimistic_closed.contains_key(&id)
     {
         return None;
     }
-    let answer = if dismiss {
-        json!({ "type": "dismiss" })
+    if id == ATTACH && (decline || dismiss) {
+        close_attachment(panels);
+        return None;
+    }
+    let (kind, answer) = if dismiss {
+        ("dismiss", json!({ "type": "dismiss" }))
     } else if decline {
-        json!({ "type": "decline" })
+        ("decline", json!({ "type": "decline" }))
     } else {
         let secret = action.param("secret").and_then(Value::as_str)?;
         if secret.trim().is_empty() {
             return None;
         }
         let mut save = json!({ "type": "save", "secret": secret });
+        if attaching {
+            let name = action
+                .param("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if name.is_empty()
+                || name.len() > 48
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
+                || name.contains(secret.trim())
+                || crate::composer::secret_like::looks_like_secret(name)
+            {
+                panels.secret_request_errors.insert(
+                    id,
+                    "Use a short name like API_TOKEN. Keep the key out of the name.".into(),
+                );
+                return None;
+            }
+            panels.secret_attachment_name = name.to_owned();
+            save["type"] = json!("attach");
+        }
         if keep_offered {
             let keep = panels
                 .secret_request_keep
@@ -316,10 +437,22 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
                 .map_or(KEEP_CHOICES[0].0, String::as_str);
             save["keep"] = json!(keep);
         }
-        save
+        ("save", save)
     };
     panels.secret_request_errors.remove(&id);
-    panels.secret_request_calls.insert(request_id, id.clone());
+    if matches!(kind, "dismiss" | "decline") {
+        panels
+            .secret_request_optimistic_closed
+            .insert(id.clone(), kind.to_string());
+    }
+    panels.secret_request_calls.insert(
+        request_id,
+        crate::state::PendingSecretCall {
+            id: id.clone(),
+            kind: kind.to_string(),
+        },
+    );
+    state.core.request_publish();
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSecretRequest,
@@ -327,21 +460,104 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
     })
 }
 
-/// Takes the answer to [`answer`]: a refusal shows on its card (the field keeps the text, so the
-/// user can fix it and save again); success waits for gxserver's frame to close the card. `false`
-/// when `request_id` is not one of these calls.
+/// Only the server-chosen path joins the current draft. A distinct lock
+/// label keeps this out of attachment imports, including cross-machine moves.
+pub fn settle_attachment(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<Effect>> {
+    let panels = &mut state.extras.panels;
+    if panels.secret_request_calls.get(&request_id)?.id != ATTACH {
+        return None;
+    }
+    panels.secret_request_calls.remove(&request_id);
+    let Some(path) = answer
+        .ok()
+        .and_then(|v| v["file"].as_str())
+        .filter(|s| !s.is_empty() && !s.contains(['\n', '\r']))
+    else {
+        panels
+            .secret_request_errors
+            .insert(ATTACH.into(), "Could not save privately. Try again.".into());
+        return Some(vec![]);
+    };
+    let reference = format!(
+        "[🔒 {}]({})",
+        panels.secret_attachment_name,
+        path.replace('\\', "/")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+    );
+    close_attachment(panels);
+    // Keep typing at the original caret. The attachment belongs to the
+    // whole message, so it must not split a word or a markdown link.
+    let draft = &state.composer.text;
+    let content = format!("{draft} {reference}");
+    Some(vec![Effect::SetComposerText {
+        content,
+        caret: Some(state.composer.caret),
+        from_history: false,
+    }])
+}
+
+/// Extract only links to saved private files, before markdown parsing.
+pub(crate) fn split_attachments(markdown: &str) -> (std::borrow::Cow<'_, str>, Vec<Value>) {
+    use crate::composer::reference_pills::{composer_references, ReferenceKind};
+    use crate::composer::text::Utf16Text;
+    if !markdown.contains("[🔒 ") {
+        return (markdown.into(), Vec::new());
+    }
+    let mut rows = Vec::new();
+    let mut body = String::new();
+    let indexed = Utf16Text::new(markdown);
+    let code = crate::transcript::native_markdown::code_ranges(markdown);
+    let mut cursor = 0;
+    for row in composer_references(markdown)
+        .into_iter()
+        .filter(|r| r.kind == ReferenceKind::Secret)
+    {
+        let start = indexed.index_of_offset(row.start);
+        let end = indexed.index_of_offset(row.end);
+        if !code.is_empty() {
+            let byte = indexed.slice(0, start).len();
+            if code.iter().any(|&(from, to)| from <= byte && byte < to) {
+                continue;
+            }
+        }
+        body.push_str(&indexed.slice(cursor, start));
+        if body.ends_with(' ') && indexed.at(end) == Some(' ') {
+            body.pop();
+        }
+        cursor = end;
+        rows.push(json!({"name": row.label, "path": row.path}));
+    }
+    if rows.is_empty() {
+        return (markdown.into(), rows);
+    }
+    body.push_str(&indexed.slice(cursor, indexed.len()));
+    (body.trim().to_owned().into(), rows)
+}
+
+/// Takes the answer to [`answer`]: a refusal rolls back any optimistic dismiss/decline and shows
+/// the reason on the card (the field keeps any typed secret so the user can retry); success holds
+/// until gxserver's frame confirms. `false` when `request_id` is not one of these calls.
 pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
     let panels = &mut state.extras.panels;
-    let Some(id) = panels.secret_request_calls.remove(&request_id) else {
+    let Some(call) = panels.secret_request_calls.remove(&request_id) else {
         return false;
     };
     if let Err(message) = answer {
+        if matches!(call.kind.as_str(), "dismiss" | "decline") {
+            panels.secret_request_optimistic_closed.remove(&call.id);
+        }
         let message = if message.trim().is_empty() {
             "Could not answer the request. Try again.".to_string()
         } else {
             message
         };
-        panels.secret_request_errors.insert(id, message);
+        panels.secret_request_errors.insert(call.id, message);
+        state.core.request_publish();
     }
     true
 }
@@ -424,5 +640,89 @@ mod tests {
             "Timed out: the agent stopped waiting"
         );
         assert_eq!(project(&state)[0]["placeholder"], REFERENCE_PLACEHOLDER);
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+    use crate::composer::{
+        attachment_moves::attachment_reference_paths, reference_pills::composer_references,
+        secret_like::private_paste,
+    };
+
+    #[test]
+    fn private_attachment_is_value_free_before_and_after_save() {
+        let marker = format!("ghp_{}{}", "Invented707", "Marker123456789");
+        assert!(private_paste(&marker));
+        assert!(private_paste(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----"
+        ));
+        assert!(!private_paste("sk-learn"));
+        assert!(!private_paste(&format!("https://example.invalid/{marker}")));
+        let mut state = ChatState::default();
+        open_attachment(&mut state);
+        assert_eq!(project(&state), json!([]));
+        state.session.can_attach_secret = true;
+        state.composer.text = "use now".into();
+        state.composer.caret = 4;
+        open_attachment(&mut state);
+        let save = UserAction {
+            kind: crate::action::ActionKind::AnswerSecretRequest,
+            params: json!({"requestId":ATTACH,"name":"DEMO_KEY","secret":marker})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let Some(Effect::SendRpc { method, params, .. }) = answer(&mut state, &save, 7) else {
+            panic!()
+        };
+        assert_eq!(method, ChatRpcMethod::AnswerSecretRequest);
+        assert_eq!(params["answer"]["secret"], marker);
+        assert!(!project(&state).to_string().contains(&marker));
+        assert!(!format!("{:?}", state.extras.panels).contains(&marker));
+        let file = "/tmp/fake/secret-requests/0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            crate::composer::reference_menu::reference_menu_rows(file).len(),
+            1
+        );
+        assert!(attachment_reference_paths(&format!("[File #1]({file})")).is_empty());
+        assert!(crate::composer::document::send_refused(&state).is_some());
+        let effects = settle_attachment(&mut state, 7, Ok(&json!({"file":file}))).unwrap();
+        let [Effect::SetComposerText { content, .. }] = effects.as_slice() else {
+            panic!()
+        };
+        assert!(!content.contains(&marker));
+        assert_eq!(content, &format!("use now [🔒 DEMO_KEY]({file})"));
+        assert!(attachment_reference_paths(content).is_empty());
+        let row = &composer_references(content)[0];
+        assert_eq!(row.label, "DEMO_KEY");
+        assert_eq!(row.kind.as_str(), "secret");
+        assert!(!saving_attachment(&state));
+        assert!(attachment_reference_paths(&format!(
+            "[File #1]({})",
+            file.replace("requests/", "requests//./")
+        ))
+        .is_empty());
+        let literal = format!("`{content}`");
+        assert_eq!(split_attachments(&literal).0, literal);
+        assert!(split_attachments(&literal).1.is_empty());
+        let unfinished = format!("arr[0 {content}");
+        assert_eq!(composer_references(&unfinished)[0].label, "DEMO_KEY");
+        assert_eq!(
+            crate::composer::references::remove_reference(content, row.start, row.end).text,
+            "use now"
+        );
+        let (body, rows) = split_attachments(content);
+        assert_eq!(body, "use now");
+        assert_eq!(rows[0]["name"], "DEMO_KEY");
+        assert_eq!(rows[0]["path"], file);
+        assert!(!rows[0].to_string().contains(&marker));
+        assert_eq!(
+            crate::transcript::markdown_links::markdown_reference(file, "🔒 DEMO_KEY").unwrap()
+                ["label"],
+            "🔒 DEMO_KEY"
+        );
+        assert_eq!(project(&state), json!([]));
     }
 }

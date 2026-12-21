@@ -15,7 +15,7 @@ use super::card::command_line;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Allowed {
-    /// `command:agents send`, or `exact:<digest>` for one command line.
+    /// A command family, a folder-scoped PNG check, or an exact command line.
     pub(super) rule: String,
     /// The command as the card showed it, for `ghostex tools allowed`.
     pub(super) command: String,
@@ -78,12 +78,6 @@ fn save(paths: &GxserverPaths, project_id: &str, allowed: Vec<Allowed>) -> Resul
     write().map_err(|error| format!("Couldn't save what this project allows: {error}"))
 }
 
-pub(super) fn is_allowed(paths: &GxserverPaths, project_id: &str, rule: &str) -> bool {
-    load(paths, project_id)
-        .iter()
-        .any(|allowed| allowed.rule == rule)
-}
-
 /// Held from reading a project's file to writing it, so a Forget and an Always allow at the same
 /// moment don't undo each other.
 fn changing() -> MutexGuard<'static, ()> {
@@ -106,6 +100,10 @@ pub(super) fn allow(
         rule: rule.to_string(),
         command: match rule.strip_prefix("command:") {
             Some(words) => format!("ghostex {words} …"),
+            None if rule.starts_with("png:") => format!(
+                "{} (any new PNG name in this folder)",
+                command_line(command)
+            ),
             None => command_line(command),
         },
     });

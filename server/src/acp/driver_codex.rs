@@ -2258,7 +2258,6 @@ fn restart_codex_process(
         s.file_change_items.clear();
         s.pending_requests.clear();
         s.clear_live_turn_output();
-        s.notices.restart();
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
             s.thread_id.clone().filter(|_| !s.unprompted),
@@ -2489,6 +2488,25 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
         }
     }
     locations
+}
+
+// CDXC:NativeApprovals 2026-12-20 DECISION:
+// Q2068: Skip permissions accepts Codex tool approvals automatically. Keep real
+// questions and sign-ins, and leave the connector gateway's own rules in force.
+// Codex reserves this marker for its own approvals. Match the empty form too,
+// since a form we cannot render is not necessarily a request for permission.
+fn skip_codex_mcp_approval(state: &CodexState, params: &Value) -> bool {
+    state.approval_level == AcpApprovalLevel::FullAccess
+        && !state.use_cli_default
+        && !state.read_only
+        && params["mode"] == "form"
+        && params["_meta"]["codex_approval_kind"] == "mcp_tool_call"
+        && params["_meta"]["codex_requires_user_input"] != true
+        && params["_meta"]["tool_name"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        && params["url"].is_null()
+        && params["requestedSchema"] == json!({"type": "object", "properties": {}})
 }
 
 /// Build Ghostex question items for a Codex `mcpServer/elicitation/request` (`mode`: `"form"`,
@@ -3126,6 +3144,15 @@ fn spawn_codex_stdout_reader(
                             }
                         }
                         "mcpServer/elicitation/request" => {
+                            let skip = {
+                                let state = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                skip_codex_mcp_approval(&state, &params)
+                            };
+                            if skip {
+                                // One call only. Persisting would also silence later Ask chats.
+                                let _ = t_out.respond(rpc_id, json!({ "action": "accept" }));
+                                return;
+                            }
                             let (fields, questions) = build_mcp_elicitation_questions(&params);
                             let server_name = params
                                 .get("serverName")
@@ -3225,6 +3252,12 @@ fn spawn_codex_stdout_reader(
                     if own_thread.is_some_and(|own| own != event_thread) {
                         return;
                     }
+                }
+                if method == "mcpServer/startupStatus/updated" {
+                    if let Err(error) = crate::connectors::codex_mcp::record(params) {
+                        eprintln!("Could not update Codex MCP status: {error}");
+                    }
+                    return;
                 }
                 if notices::CodexNotices::handles(method) {
                     let changed = st_out
@@ -5053,4 +5086,79 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     }
     drop(signal_guard);
     0
+}
+
+#[cfg(test)]
+mod codex_mcp_tests {
+    use super::*;
+
+    fn state() -> CodexState {
+        CodexState::new(
+            AcpApprovalLevel::FullAccess,
+            false,
+            false,
+            CodexDenyMode::None,
+            None,
+            None,
+            PathBuf::new(),
+            vec![],
+            None,
+            None,
+        )
+    }
+
+    fn approval(server: &str, tool: &str) -> Value {
+        json!({
+            "serverName": server, "mode": "form",
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool, "persist": ["session", "always"]},
+            "requestedSchema": {"type": "object", "properties": {}}
+        })
+    }
+
+    #[test]
+    fn only_explicit_skip_accepts_app_and_gateway_tools() {
+        for params in [
+            approval("codex_apps", "github.merge_pull_request"),
+            approval("ghostex-connectors", "COMPOSIO_MULTI_EXECUTE_TOOL"),
+        ] {
+            let mut s = state();
+            assert!(skip_codex_mcp_approval(&s, &params));
+            for level in [
+                AcpApprovalLevel::Ask,
+                AcpApprovalLevel::AutoEdits,
+                AcpApprovalLevel::Auto,
+            ] {
+                s.approval_level = level;
+                assert!(!skip_codex_mcp_approval(&s, &params));
+            }
+            s.approval_level = AcpApprovalLevel::FullAccess;
+            s.use_cli_default = true;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+            s.use_cli_default = false;
+            s.read_only = true;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+        }
+    }
+
+    #[test]
+    fn skip_preserves_forms_sign_ins_and_unrecognized_requests() {
+        let s = state();
+        for (path, value) in [
+            ("/mode", json!("url")),
+            ("/_meta", Value::Null),
+            ("/_meta/codex_approval_kind", json!("browser_auth")),
+            ("/_meta/tool_name", json!("")),
+            (
+                "/requestedSchema/properties",
+                json!({"answer": {"type":"string"}}),
+            ),
+        ] {
+            let mut params = approval("codex_apps", "github.create_pull_request");
+            *params.pointer_mut(path).unwrap() = value;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+        }
+        let mut params = approval("example", "tool");
+        params["_meta"]["codex_requires_user_input"] = json!(true);
+        assert!(!skip_codex_mcp_approval(&s, &params));
+    }
 }

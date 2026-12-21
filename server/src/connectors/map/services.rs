@@ -1,7 +1,7 @@
 //! One name per service, whichever way it is reached: a Composio toolkit slug (`googlecalendar`), a
 //! claude.ai connector's name (`Google Calendar`), an Executor app slug, or an MCP server an agent's
 //! own settings hold (its name, its address or the package it runs), so the map can line them up
-//! and say when one service reaches an agent two ways.
+//! and list every way one service reaches an agent.
 
 /// The service key for a name or slug: lowercase letters and digits only, with the few names that
 /// differ between Composio and claude.ai brought together.

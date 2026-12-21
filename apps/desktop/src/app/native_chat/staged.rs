@@ -30,7 +30,7 @@ pub(super) fn resolve_staged_agent_row(
     let agent = canonical_staged_agent(icon.as_deref(), &agent_id);
     let family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(&agent);
     // `hud["agents"]` belongs to the local gxserver; only trust its per-computer `nonCliMode` and
-    // `defaultModel` pins on local launches. Remote launches fall back cleanly to the catalog.
+    // `defaultModel` pins on local launches. Remote launches wait for their own server.
     let non_cli_mode = is_local
         && row
             .get("nonCliMode")
@@ -84,7 +84,7 @@ pub(super) fn resolve_staged_agent_row(
                 .map(str::to_string)
         })
         .flatten();
-    let default_effort_label = is_local
+    let mut default_effort_label = is_local
         .then(|| {
             row.get("defaultEffortLabel")
                 .and_then(Value::as_str)
@@ -94,9 +94,8 @@ pub(super) fn resolve_staged_agent_row(
         })
         .flatten();
 
-    // Fallback when HUD came from an older gxserver without per-agent `defaultModel`:
-    // check explicit local Settings > Agents overrides, then the catalog's concrete default.
-    if default_model.is_none() {
+    // A saved command wins even over Settings. The catalog supplies labels only.
+    if row["fixedLaunchModel"] != true {
         if let Some(settings) = local_settings {
             if let Some(explicit) = settings
                 .get("agentDefaultModels")
@@ -109,8 +108,10 @@ pub(super) fn resolve_staged_agent_row(
                         && !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(v)
                 })
             {
-                default_model = Some(explicit.to_string());
-                if default_effort.is_none() {
+                if default_model.as_deref() != Some(explicit) {
+                    default_model = Some(explicit.to_string());
+                    default_model_label = None;
+                    default_effort_label = None;
                     default_effort = settings
                         .get("agentDefaultEfforts")
                         .and_then(Value::as_object)
@@ -123,17 +124,7 @@ pub(super) fn resolve_staged_agent_row(
             }
         }
     }
-    if default_model.is_none() {
-        if let Some((model, label, effort)) = catalog.and_then(|cat| {
-            ghostex_gx_chat_core::menus::catalog::resolved_default_model(cat, family)
-        }) {
-            default_model = Some(model);
-            default_model_label = Some(label);
-            if default_effort.is_none() {
-                default_effort = effort;
-            }
-        }
-    } else if default_model_label.is_none() {
+    if default_model_label.is_none() {
         if let (Some(cat), Some(model)) = (catalog, default_model.as_deref()) {
             default_model_label = cat
                 .agents

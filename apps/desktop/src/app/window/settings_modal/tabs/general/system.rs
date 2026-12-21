@@ -254,6 +254,7 @@ fn power_section(
         cx,
     ));
     rows.extend(page.toggle(g, s, "keepAwakePreventLidSleep", "Prevent lid-close sleep", "Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Keep Awake itself remains off until you enable it.", false, cx));
+    rows.extend(page.toggle(g, s, "keepAwakeRemoteDisplay", "Keep Remote screen available with the lid closed", "With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking.", false, cx));
     const ACTIVATION: [(&str, &str); 2] = [
         ("keepAwakeActivateOnLaunch", "On launch"),
         ("keepAwakeActivateOnExternalDisplay", "External display"),

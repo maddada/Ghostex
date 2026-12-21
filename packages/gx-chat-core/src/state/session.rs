@@ -152,6 +152,7 @@ pub struct SessionState {
     pub side_chat_of: Option<Value>,
     /// The session's secret requests (`extras::secret_requests`); unchanged on omission.
     pub secret_requests: Option<Value>,
+    pub can_attach_secret: bool,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
     /// The branch this chat last ran on and the folder's now, while they differ
@@ -220,6 +221,10 @@ pub struct SessionState {
     pub server_queue_prompts: Option<Vec<Value>>,
     /// Highest server queue version observed so older snapshots cannot resurrect deleted prompts.
     pub server_queue_version: Option<u64>,
+    /// Highest server `(epoch, inbox_version)` observed so out-of-order frames cannot resurrect
+    /// answered, dismissed, snoozed, or seen Inbox items.
+    pub server_inbox_epoch: i64,
+    pub server_inbox_version: Option<u64>,
     /// Monotonic counter bumped whenever authoritative server queue state updates.
     pub queue_revision: u64,
     /// The latest synced composer draft. Unchanged on omission; a clear is an explicit empty
@@ -291,6 +296,7 @@ impl Default for SessionState {
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,
+            can_attach_secret: false,
             needs_you: None,
             branch_change: None,
             session_work: Default::default(),
@@ -316,6 +322,8 @@ impl Default for SessionState {
             queue_prompts: Default::default(),
             server_queue_prompts: None,
             server_queue_version: None,
+            server_inbox_epoch: 0,
+            server_inbox_version: None,
             queue_revision: 0,
             synced_draft: None,
             synced_draft_revision: 0,

@@ -258,6 +258,17 @@ pub(super) fn next_retry_write(
     session_key: &str,
     now_ms: i64,
 ) -> Option<HostRequest> {
+    if !world
+        .store
+        .get(key)?
+        .core
+        .state()
+        .composer
+        .transport
+        .set_draft
+    {
+        return None;
+    }
     let worker = world.draft_workers.entry(key.to_string()).or_default();
     outbox::next_write(worker, session_key, now_ms)
 }

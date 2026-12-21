@@ -42,7 +42,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("secrets", "Where Ghostex reads keys from (1Password), and how agents ask you for a secret privately."),
     ("integrations", "What Ghostex adds to your agents and computer: the ghostex CLI, skills, Floating Capture and tools."),
     ("browserUse", "How agents use websites: in your own signed-in Chrome with OpenCode Browse, or in Ghostex's own Browser."),
-    ("computerUse", "Let agents use the apps on your computer: install and manage Fast Computer Use and SpaceO, and allow what they need."),
+    ("computerUse", "Manage computer use tools and their permissions."),
     ("grokBot", "Control your agents from xAI's Grok Bot on your phone, with a step-by-step setup."),
     ("remote", "Your computers and phones."),
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),

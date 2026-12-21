@@ -291,6 +291,7 @@ pub struct SharedKeepAwakeTitlebarSettings {
     pub default_duration_minutes: SharedKeepAwakeDurationMinutes,
     pub allow_display_sleep: bool,
     pub prevent_lid_sleep: bool,
+    pub remote_display: bool,
     pub while_working_sessions: bool,
 }
 

@@ -121,6 +121,12 @@ impl NativeChatView {
             // copied to the session's (carry_attachments.rs).
             if matches!(target, PasteInto::Composer) {
                 let text = clipboard.text();
+                if text
+                    .as_deref()
+                    .is_some_and(|value| self.offer_private_paste(value, window, cx))
+                {
+                    return true;
+                }
                 if self.take_long_paste(text.clone(), cx) {
                     return true;
                 }

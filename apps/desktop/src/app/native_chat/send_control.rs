@@ -153,7 +153,14 @@ impl NativeChatView {
         let popup_ready = !stop && has_draft;
         let chord = super::keyboard::chat_chord_label;
         let (label, keys): (gpui::SharedString, String) = if stop {
-            ("Stop the agent".into(), String::new())
+            let label = "Stop the agent";
+            #[cfg(not(ghostex_web))]
+            let label = if crate::app::gx_store::linked::server(&self.config.machine_id).is_some() {
+                "Stop this task. Autopilot stays on if enabled."
+            } else {
+                label
+            };
+            (label.into(), String::new())
         } else {
             ("Send".into(), chord(super::keyboard::send_shortcut()))
         };

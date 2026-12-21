@@ -6,16 +6,14 @@
 //! change", so a link two headless servers keep between themselves is seen and ended from the app
 //! like any paired device. The list asks that computer's own gxserver (`/api/serverLinks`, through
 //! the machine's tunnel for a remote one), so its rows are exactly what that computer keeps. Each
-//! row: the other computer, where the link stands, a row-wide Agent access switch (kept on disk
+//! row: the other computer, where the link stands, an Agent access menu switch (kept on disk
 //! there, both ways from that computer) and Remove, which ends the link on both computers. An
 //! older gxserver has no such route and the card does not show.
 //! SEE-ALSO: server/src/remote_access/server_links.rs, server/src/remote_access/server_link_dialer.rs.
 
-use super::super::super::super::native_modal_kit::*;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::RemoteTab;
 use super::style::*;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, px,
@@ -119,9 +117,7 @@ fn row_detail(row: &LinkRow) -> String {
             "Not linked: {}",
             row.error.clone().unwrap_or_else(|| "it ended.".to_string())
         ),
-        _ if !row.agent_access => {
-            "Agent access is off: neither computer's agents use the other.".to_string()
-        }
+        _ if !row.agent_access => "Agents off".to_string(),
         _ => match (row.outgoing, row.incoming) {
             (true, true) => "Linked both ways: the agents on each can use the other.".to_string(),
             (true, false) => "Linked one way so far: waiting for it to link back.".to_string(),
@@ -232,7 +228,14 @@ pub(super) fn server_links_panel(
     }
     let mut rows: Vec<AnyElement> = Vec::new();
     for row in &view.rows {
-        rows.push(link_row(t, view, row, machine.clone(), cx));
+        rows.push(link_row(
+            t,
+            view,
+            row,
+            machine.clone(),
+            tab.computer_menu.as_deref(),
+            cx,
+        ));
     }
     let mut card = v_flex()
         .id(SharedString::from(format!(
@@ -272,6 +275,7 @@ fn link_row(
     view: &LinksView,
     row: &LinkRow,
     machine: Option<String>,
+    menu: Option<&str>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let id = format!("{}-{}", key(machine.as_deref()), row.server_id);
@@ -279,50 +283,21 @@ fn link_row(
     let confirming = view.confirming.as_deref() == Some(row.server_id.as_str());
     let settled = row.state == "linked" || row.state == "incomingOnly";
     let on = row.agent_access;
-    // The text and the switch are one press target (row-wide switch, AGENTS.md); Remove sits
-    // beside it, outside that target.
+    let menu_id = format!("link-{id}");
     let toggle_machine = machine.clone();
     let toggle_id = row.server_id.clone();
-    let switch_area = h_flex()
-        .id(SharedString::from(format!(
-            "remote-server-link-{id}-access"
-        )))
+    let main = v_flex()
         .flex_1()
         .min_w_0()
-        .items_center()
-        .gap(px(12.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .switch_row_press(
-            switch_row_wash(t.p.foreground),
-            busy || !settled,
-            RowToggle {
-                press: bind_press(cx, move |tab: &mut RemoteTab, _window, cx| {
-                    tab.set_server_link_access(toggle_machine.clone(), toggle_id.clone(), !on, cx);
-                }),
-                switch: Some(RowSwitchA11y {
-                    label: format!("Agent access with {}", row.name).into(),
-                    checked: on,
-                    accessibility_id: None,
-                }),
-            },
-        )
+        .gap(px(3.0))
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(gpui::Hsla::from(t.foreground))
-                        .child(row.name.clone()),
-                )
-                .child(detail(t, row_detail(row), true)),
+            div()
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .text_color(gpui::Hsla::from(t.foreground))
+                .child(row.name.clone()),
         )
-        .when(settled, |this| this.child(small_switch(&t.p, on)));
+        .child(detail(t, row_detail(row), true));
     let remove_machine = machine.clone();
     let remove_id = row.server_id.clone();
     let confirm_machine = machine.clone();
@@ -384,20 +359,54 @@ fn link_row(
                 if let Some(view) = tab.server_links.get_mut(&key(machine.as_deref())) {
                     view.confirming = Some(confirm_id.clone());
                 }
-                let _ = &confirm_machine;
+                tab.computer_menu = None;
                 cx.notify();
             },
             cx,
         )
     };
-    h_flex()
+    let row = h_flex()
         .w_full()
         .min_w_0()
         .items_center()
-        .gap(px(8.0))
-        .px(px(4.0))
-        .py(px(4.0))
-        .child(switch_area)
-        .child(actions)
-        .into_any_element()
+        .gap(px(8.))
+        .px(px(4.))
+        .py(px(4.))
+        .child(main);
+    if confirming || !settled {
+        return row.child(actions).into_any_element();
+    }
+    let mut body = v_flex()
+        .w_full()
+        .child(row.child(super::computer_menu::trigger(t, menu_id.clone(), busy, cx)));
+    if !busy && menu == Some(menu_id.as_str()) {
+        body = body.child(super::computer_menu::actions(
+            t,
+            &menu_id,
+            on,
+            actions,
+            move |tab, enabled, cx| {
+                tab.set_server_link_access(toggle_machine.clone(), toggle_id.clone(), enabled, cx);
+            },
+            cx,
+        ));
+    }
+    body.into_any_element()
+}
+
+#[cfg(test)]
+mod agent_menu_tests {
+    use super::*;
+
+    #[test]
+    fn off_is_visible_without_opening_the_menu_and_pending_keeps_approval_details() {
+        let rows = read_rows(&json!({"links":[
+            {"serverId":"a","state":"linked","agentAccess":false},
+            {"serverId":"b","state":"pairing","pin":"1234","agentAccess":false},
+            {"serverId":"c","state":"linked","agentAccess":true,"incoming":true,"outgoing":true}
+        ]}));
+        assert_eq!(row_detail(&rows[0]), "Agents off");
+        assert!(row_detail(&rows[1]).contains("1234"));
+        assert!(row_detail(&rows[2]).contains("Linked both ways"));
+    }
 }

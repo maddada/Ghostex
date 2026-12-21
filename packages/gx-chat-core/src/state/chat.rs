@@ -48,6 +48,8 @@ pub struct ChatState {
 /// place for all of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoreState {
+    /// Host constraint, independent of the server's cached capabilities.
+    pub private_attachments_blocked: bool,
     /// The last action refusal, shown above the composer.
     pub operation_error: Option<String>,
     /// The refusal's own code, so the composer can draw `composerNotReady` instead of an error

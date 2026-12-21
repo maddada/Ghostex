@@ -8,7 +8,7 @@ use super::super::settings_modal::palette::SettingsPalette;
 use super::super::settings_modal::rail::{rail_columns, rail_group, rail_heading, rail_page};
 use super::super::settings_modal::shell::{BODY_PADDING, settings_layout, settings_surface};
 use super::model::{DocsGroup, DocsHit, group_look, groups_from, hits_from};
-use crate::app::element::CefSurface;
+
 use crate::app::window::visual_page_modal::frame;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -25,7 +25,6 @@ use std::time::Duration;
 
 const ENDPOINT: &str = "/api/docs";
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
-const PAGE_RADIUS: f32 = 10.0;
 
 /// What the window asks the app to do.
 pub(crate) enum DocsWindowCommand {
@@ -47,7 +46,7 @@ pub(crate) struct DocsWindowConfig {
 pub(crate) struct GpuiDocsWindow {
     pub(super) palette: SettingsPalette,
     pub(super) host: DocsWindowHost,
-    groups: Vec<DocsGroup>,
+    pub(super) groups: Vec<DocsGroup>,
     /// Why the section list could not be read (offline before the docs were ever loaded).
     load_error: Option<String>,
     /// The section whose pages the list shows.
@@ -61,9 +60,8 @@ pub(crate) struct GpuiDocsWindow {
     /// The result row the arrow keys picked: 0 is Ask, then each hit.
     picked: usize,
     search: Option<Task<()>>,
-    pub(super) surface: Option<Entity<CefSurface>>,
-    pub(super) page_error: Option<String>,
-    pub(super) _page_bridge: Option<Task<()>>,
+    pub(super) article_scroll: ScrollHandle,
+    pub(super) jump: bool,
     focus_handle: FocusHandle,
     icon_scroll: ScrollHandle,
     list_scroll: ScrollHandle,
@@ -108,9 +106,8 @@ impl GpuiDocsWindow {
             hits: Vec::new(),
             picked: 0,
             search: None,
-            surface: None,
-            page_error: None,
-            _page_bridge: None,
+            article_scroll: ScrollHandle::new(),
+            jump: true,
             focus_handle: cx.focus_handle(),
             icon_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
@@ -142,7 +139,7 @@ impl GpuiDocsWindow {
         })
         .detach();
         this.load_index(false, cx);
-        this.show_page(window, cx);
+
         this
     }
 
@@ -152,7 +149,7 @@ impl GpuiDocsWindow {
             let answer = crate::app::gx_store::gx_rpc(
                 None,
                 ENDPOINT,
-                json!({ "op": "index", "fresh": fresh }),
+                json!({ "op": "reader", "fresh": fresh }),
             )
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -190,20 +187,8 @@ impl GpuiDocsWindow {
         self.route = route;
         self.section = section;
         self.clear_query(window, cx);
-        self.show_page(window, cx);
-        cx.notify();
-    }
-
-    /// The page moved by a link in it: the list follows, the page stays as it is.
-    pub(super) fn page_moved(&mut self, route: String, section: String, cx: &mut Context<Self>) {
-        if self.route == route && self.section.as_deref().unwrap_or("") == section {
-            return;
-        }
-        if self.route != route {
-            self.group = self.group_of(&route).or(self.group.take());
-        }
-        self.route = route;
-        self.section = (!section.is_empty()).then_some(section);
+        self.article_scroll.set_offset(Default::default());
+        self.jump = true;
         cx.notify();
     }
 
@@ -217,7 +202,6 @@ impl GpuiDocsWindow {
     }
 
     fn set_query(&mut self, query: String, _window: &mut Window, cx: &mut Context<Self>) {
-        let showing_before = !self.query.trim().is_empty();
         self.query = query;
         self.picked = 0;
         let words = self.query.trim().to_string();
@@ -242,13 +226,6 @@ impl GpuiDocsWindow {
                     cx.notify();
                 });
             }));
-        }
-        // The page is a view of its own over the window, so it steps aside for the results.
-        let showing = !self.query.trim().is_empty();
-        if showing != showing_before {
-            if let Some(surface) = &self.surface {
-                surface.update(cx, |surface, _| surface.set_visible(!showing));
-            }
         }
         cx.notify();
     }
@@ -625,11 +602,10 @@ impl GpuiDocsWindow {
                     .border_color(hsla(p.hairline))
                     .cursor_pointer()
                     .hover(|this| this.bg(hsla(ui_hover_wash(p.foreground))))
-                    .on_press(cx, |this: &mut Self, window, cx| {
+                    .on_press(cx, |this: &mut Self, _, cx| {
+                        this.load_error = None;
                         this.load_index(true, cx);
-                        this.page_error = None;
-                        this.surface = None;
-                        this.show_page(window, cx);
+
                         cx.notify();
                     })
                     .child("Try again"),
@@ -651,21 +627,10 @@ impl Render for GpuiDocsWindow {
         let search = self.render_search(window, cx);
         let body = if !self.query.trim().is_empty() {
             self.render_results(cx)
-        } else if let Some(error) = self.page_error.clone() {
-            self.render_notice("The docs didn't load", error, cx)
         } else if let (Some(error), true) = (self.load_error.clone(), self.groups.is_empty()) {
             self.render_notice("The docs didn't load", error, cx)
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .rounded(px(PAGE_RADIUS))
-                .overflow_hidden()
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .children(self.surface.clone())
-                .into_any_element()
+            self.article(cx)
         };
         settings_surface("docs-window", &p)
             .track_focus(&self.focus_handle)
@@ -688,7 +653,6 @@ impl ModalCornerClose for GpuiDocsWindow {
         self.close(window, cx);
     }
 
-    /// The page is a view of its own that takes every pointer move, so the corner never sees one.
     fn always_shows_corner_close(&self, _cx: &App) -> bool {
         true
     }

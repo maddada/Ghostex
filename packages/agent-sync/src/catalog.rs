@@ -16,6 +16,9 @@
 //! a link in their own folder made them load each skill twice (Gemini logged a "Skill conflict"
 //! for each one). Claude Code 2.1.284
 //! and Hermes Agent 0.21 did not list it, so they keep per-skill links.
+//!
+//! CDXC:AgentSync 2026-12-20 WHY:
+//! Rovo Dev's built-in command is the Rovo CLI (`rovo run`), which keeps its files in `~/.rovo`. Its debug log (202612.18.1, with probe skills) shows it loading `~/.rovo/skills`, then `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills`, and never `~/.rovodev/skills`, the folder of the Rovo Dev CLI (`acli rovodev`) it replaces. `acli rovodev` 1.3.22 logged skills from `~/.agents/skills` too, so Rovo Dev is universal.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -282,14 +285,17 @@ const ROWS: &[Row] = &[
         Some(".codebuddy/skills"),
         None,
     ),
-    row(
-        "rovodev",
-        "Rovo Dev",
-        Some("rovo-dev"),
-        ".rovodev",
-        Some(".rovodev/skills"),
-        None,
-    ),
+    Row {
+        universal: true,
+        ..row(
+            "rovodev",
+            "Rovo Dev",
+            Some("rovo-dev"),
+            ".rovo",
+            Some(".rovo/skills"),
+            None,
+        )
+    },
     row(
         "grok",
         "Grok Build",

@@ -44,7 +44,27 @@ pub struct RemoteScreenPermissions {
     pub accessibility: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenPermission {
+    Recording,
+    Accessibility,
+}
+
 impl RemoteScreenPermissions {
+    /// CDXC:RemoteScreen 2026-12-20 DECISION: the Mac guide and the waiting
+    /// viewer follow the same order, skipping either grant already on.
+    pub fn next_missing(self) -> Option<ScreenPermission> {
+        match (self.screen_recording, self.accessibility) {
+            (false, _) => Some(ScreenPermission::Recording),
+            (true, false) => Some(ScreenPermission::Accessibility),
+            (true, true) => None,
+        }
+    }
+
+    pub fn all_on(self) -> bool {
+        self.next_missing().is_none()
+    }
+
     /// What is still off, in words for a person, as System Settings names it since macOS 15 (one
     /// switch covers the screen and its sound).
     pub fn missing_words(self) -> Option<&'static str> {
@@ -94,6 +114,10 @@ pub struct RemoteScreenStatus {
     /// The computer's `remoteScreenEnabled` switch (off by default).
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub enabled: bool,
+    /// Monotonic sharing epoch from the host (`switch_offs` generation), fencing stale approval
+    /// answers and retry buffers across off/on cycles. `None` from an older gxserver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing_epoch: Option<u64>,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub helper_installed: bool,
     /// Someone sees the screen right now.
@@ -117,6 +141,8 @@ pub struct RemoteScreenStatus {
     /// macOS only, from a gxserver new enough to check: GhostexScreen's Screen Recording and
     /// Accessibility (server/src/remote_screen/permissions.rs).
     pub permissions: Option<RemoteScreenPermissions>,
+    /// One-shot event for the host Mac only. Never set on a status read.
+    pub open_permission_guide: bool,
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub file_transfer_enabled: bool,
     /// Viewers may hear this computer (absent from a gxserver without sound).

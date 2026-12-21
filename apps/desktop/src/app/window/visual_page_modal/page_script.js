@@ -25,7 +25,7 @@
   // The page puts its position back itself; Chromium's own restoring would race it on a reload.
   try { history.scrollRestoration = 'manual'; } catch (_) {}
   const pagePath = location.pathname.replace(/\/+$/, '');
-  const scrollUrl = /^\/visual\/[0-9a-f]{32}$/.test(pagePath) ? pagePath + '/scroll' : null;
+  const scrollUrl = /^(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/[0-9a-f]{32}$/.test(pagePath) ? pagePath + '/scroll' : null;
   /** The position gxserver has, so an unchanged one is not sent again. */
   let savedY = null;
   let saveTimer = 0;
@@ -163,7 +163,7 @@
     return box.width >= MIN_SIZE && box.height >= MIN_SIZE && (/^(data:image\/|https:|blob:)/i.test(sourceOf(img)) || isPageAsset(sourceOf(img)));
   };
   /** A picture gxserver split out of the page as it served it (server/src/visual_pages/assets.rs). */
-  const isPageAsset = (src) => /^https?:\/\/[^/]+\/visual\/[0-9a-f]{32}\/asset\/[0-9a-f]{32}$/i.test(src);
+  const isPageAsset = (src) => /^https?:\/\/[^/]+(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/[0-9a-f]{32}\/asset\/[0-9a-f]{32}$/i.test(src);
   const nameOf = (src) => {
     if (isPageAsset(src)) return 'image';
     if (/^data:/i.test(src)) {

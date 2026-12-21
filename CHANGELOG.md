@@ -2,6 +2,96 @@
 
 ## Unreleased
 
+## 13.10.1 - 2026-12-21
+
+**Ghostex 13.10.1 is out.** Open Live pages from linked computers, manage skills in one library and search the guide offline.
+
+### 🖥️ Linked computers
+
+- **Open and answer Live pages from a linked computer.** Your answers and queued replies go back to the computer that shared the page.
+- **Reply to a coordinator or choose an answer on its card** even when the coordinator runs on another computer.
+- **See the project and computer in chat.** The monitor button opens setup, and the sidebar no longer shows a warning just because you’re using a link.
+- **Drag a linked chat into another chat** to mention it, or choose Copy Reference from its menu.
+- **Mac builds you run from source can install VS Code for Linux projects** on a linked computer.
+- **Keep Remote screen available with the Mac lid closed.** Enable Prevent lid-close sleep under Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid. Keeping the display awake uses more battery and can delay automatic locking.
+
+### 📚 Skills and apps
+
+- **Find instructions and skills in one Agents Hub library.** Project skills come first. Open a skill to see which agents use it, compare copies or edit its files.
+- **Choose Manage skills from chat or the terminal.** Search skills.sh, paste a GitHub link or write a skill of your own. On your phone, open Settings > Agents Hub.
+- **Settings > Connectors shows what needs attention first.** Open an app to see which agents can use it, or open an agent to see its built-in and shared apps. Choose Connect app to add one from your computer or phone.
+- **Read and search Docs offline** after the first download. The guide opens inside Ghostex and checks for updates in the background.
+
+### 💬 Chat and Inbox
+
+- **Open Claude usage to refresh your limits** across linked computers. The popup shows how much you have left, just like the meter.
+- **GPT model names are shorter** in chat and the model picker.
+- **Native Codex workers wait for the final answer before reporting back.** A pause after a progress message no longer makes the lead miss a marked report.
+- **Ghostex can resume Rovo Dev chats** after you close them, thanks to @sraizada42.
+- **Inbox titles have more room.** Status labels stay clear of the title on desktop and web. On the phone, Inbox titles and Connections descriptions use the full card width.
+- **Undo stays clear of the chat controls** when you close a session, even with the chat box expanded.
+
+### 📱 On the phone
+
+- **Routine phone updates can install automatically** when you return after at least 30 minutes away. It waits if you have a draft, an open form or a reply in progress. Urgent updates still show an Update button.
+- **The bottom bar stays in place** while your phone connects to a computer.
+- **Type + to find agents in the current project.** Tap the project name beside Agents to switch projects, or choose All projects to see agents grouped by project.
+- **Switch computers in Choose a project** with a compact menu. You can still search projects while a computer is offline.
+- **Headers and buttons stay clear of camera cutouts and gesture bars** when you open a panel, preview or dialog.
+- **Find settings by section in the Control panel.** Open Thread rules to add, edit or remove a rule.
+- **Android keeps Changes visible when you retry a large branch comparison.** Browse large changes in smaller pieces without losing the navigation buttons.
+
+### 📁 Local files
+
+- **Ghostex uses your computer’s standard app folders** for new files such as drawings and saved searches. Existing files stay available without moving an open profile.
+
+## 13.10.0 - 2026-12-21
+
+**Ghostex 13.10.0 is out.** Attach a secret without typing it into a message, start chats on linked computers, and see your latest Claude limits across devices.
+
+### 💬 Chat
+
+- **Attach a secret from the chat box.** On your computer or phone, a private file appears beside your message. Its contents stay out of the draft and chat export.
+- **New chats show the model that actually started.** If Ghostex is still checking, the picker waits to show a model name.
+- **Answered requests take up less space.** Approvals turn into short rows like other reports, and extra gaps around thoughts are gone.
+- **Expanding the chat box keeps older messages above it.** You won’t see or accidentally click a message through the box.
+- **Skip permissions now covers Codex tool requests.** You won’t have to approve those calls again when this mode is on.
+- **Find Codex startup warnings in Settings > Connectors.** If an MCP server fails to start, you can check it there without a warning interrupting your chat.
+- **Screenshot approvals can cover one project folder.** Allow new PNG files there when an agent checks a Live page. Replacing an existing file still needs separate permission.
+
+### 📥 Inbox
+
+- **Long text and code wrap in cards by default.** Your chat wrap setting stays the same.
+- **Replies and Live page answers show up right away.** The bell and unread counts update with them. If sending fails, you can recover your draft.
+
+### 🖥️ Linked computers
+
+- **Choose a linked computer in New Session.** Linked computers also appear in the sidebar, and sending a message to a busy computer gives it more time to answer.
+- **Set Agent access for each computer.** Open its menu in Devices. If you choose Off, Ghostex remembers it.
+- **Claude Swap shows the latest limits from your connected computers.** Check them on your computer or phone without moving your sign-in.
+- **Remote screen accepts your answer on the sharing computer.** Requests from an earlier round of sharing expire, thanks to @suatkocar.
+- **One window guides you through Mac screen permissions.** Approved viewers can reconnect when the permissions are ready.
+
+### 🎨 Settings and appearance
+
+- **The Experience preview stays beside the controls** and shrinks to fit smaller windows.
+- **Settings search puts available options first.** Matches from extensions you don’t have are grouped below them.
+- **New Session tips use the same background as the chat box.**
+
+### 📱 On the phone
+
+- **Recent Projects opens with up to 30 entries.** Open the full list to load older projects without slowing down the initial connection.
+- **iPhone keeps the connection open longer** while chat finishes reconnecting. We also fixed a crash when the chat layout kept resizing.
+- **Open screen points you to the right settings** on your phone or computer and gives you a shortcut back to Connection, thanks to @suatkocar.
+
+### 🛠️ Desktop fixes
+
+- **Mac page previews pause while you’re idle** so the display can sleep.
+- **Windows fixes a crash while typing** when Ghostex puts a hidden page to sleep.
+- **Antigravity usage works on Linux computers without a desktop.** Switching accounts also clears readings that can’t be matched to the current account.
+- **Codex Swap checks that Linux terminals are restored**, thanks to @Yuanpeng-Li.
+- **Rovo Dev finds shared skills again.** Agents Hub also lists skills from the older Rovo Dev CLI, thanks to @sraizada42.
+
 ## 13.9.0 - 2026-12-20
 
 **Ghostex 13.9.0 is out.** Ghostex tools work again in Native Codex chats on Linux. You can also set how loud notifications sound on your computer.

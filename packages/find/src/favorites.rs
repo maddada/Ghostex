@@ -1,5 +1,5 @@
 //! Favorites are stored as a small set of stable 64-bit keys, one per line in
-//! hex, at `$XDG_CONFIG_HOME/zehn/favorites` (falling back to `~/.config`). The
+//! hex, under Ghostex Config/Find with a fallback to the old Zehn file. The
 //! key is a hash of agent+text rather than the prompt itself: it keeps the file
 //! tiny, avoids newline/encoding hazards from arbitrary prompt text, and stays
 //! stable across runs even though the history files are read-only sources we
@@ -126,7 +126,7 @@ pub fn key_for_kind(agent_label: &str, kind: crate::scan::RecordKind, text: &str
 /// `$XDG_CONFIG_HOME/zehn/favorites`, or `~/.config/zehn/favorites`.
 pub fn path_for(home: &str, xdg: Option<&str>) -> PathBuf {
     if let Some(x) = xdg {
-        if !x.is_empty() {
+        if Path::new(x).is_absolute() {
             return PathBuf::from(x).join("zehn").join("favorites");
         }
     }

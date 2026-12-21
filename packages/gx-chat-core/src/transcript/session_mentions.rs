@@ -124,7 +124,10 @@ pub struct SessionChoice {
     /// The gxserver it runs on (`S8g` of `S8g:P5zq6:G4snt`), whose computer icon ends the row.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub server_id: String,
-    /// The project's name, for a session outside the chat's project.
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub current_project: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_name: String,
     /// The chat's own session: its row says `This chat` and sits at the end of the list.
@@ -203,11 +206,7 @@ pub fn session_choices(
             }
             choice.server_id = server.to_string();
             choice.own = here && session.session_id == session_id;
-            choice.project_name = if here {
-                String::new()
-            } else {
-                js_trim(&session.project_name).to_string()
-            };
+            choice.current_project = here;
             Some(choice)
         })
         .collect();
@@ -256,19 +255,16 @@ fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
     } else {
         agent_name
     };
-    let (computer, project_name) = if elsewhere {
+    let computer = if elsewhere {
         let computer = js_trim(&session.computer);
-        (
-            if computer.is_empty() {
-                "Another computer"
-            } else {
-                computer
-            }
-            .to_string(),
-            js_trim(&session.project_name).to_string(),
-        )
+        if computer.is_empty() {
+            "Another computer"
+        } else {
+            computer
+        }
+        .to_string()
     } else {
-        (String::new(), String::new())
+        String::new()
     };
     SessionChoice {
         title: if title.is_empty() { "Session" } else { title }.to_string(),
@@ -284,7 +280,9 @@ fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
         active_at: session.active_at.clone(),
         computer,
         server_id: String::new(),
-        project_name,
+        project_name: js_trim(&session.project_name).to_string(),
+        project_id: session.project_id.clone(),
+        current_project: false,
         own: false,
     }
 }
@@ -449,7 +447,11 @@ pub fn filter_session_choices(choices: &[SessionChoice], query: &str) -> Vec<Ses
 pub fn choice_detail(choice: &SessionChoice) -> String {
     [
         if choice.own { OWN_CHOICE_DETAIL } else { "" },
-        choice.project_name.as_str(),
+        if choice.current_project {
+            ""
+        } else {
+            choice.project_name.as_str()
+        },
         choice.agent_name.as_str(),
         choice.state.as_str(),
     ]

@@ -2582,11 +2582,13 @@ messages in that copy.
 Type `/` in the chat box to pick one of the agent's skills (`$` opens the same
 list), `@` to mention a project file or a model of one of your agents, `#` for a message of
 this chat or one of the project's pull requests, and `+` (at the start or after a space) to mention another agent
-session: one list of every agent you can reach, on this computer and your connected
-ones, newest first, with each session's logo, title and whether it is working, its
-project when it is another one, and its computer's icon at the end of the row (hover it
-for the name). Typing narrows it by title, project or computer, the closest match
-first. This chat is in the list too, last, marked This chat. A picked session
+session. On the phone, the list opens on this chat's project. Tap the project name
+beside **Agents** to switch projects or choose **All projects** to see agents grouped
+by project. On desktop, one list shows every reachable agent, newest first, with
+the project name for agents in other projects. When several computers are in the
+list, the icon at the end of each row identifies the computer. Hover or long-press
+it for the name. Type to search by title, project or computer. The current chat
+is marked **This chat**. A picked session
 goes in as a mention, `[<title>](<Global Ref>)`, which the agent can pass to
 `ghostex agents send`. The skills list holds the skills that agent's own CLI loads: its
 home skills folders (Codex, Pi, Cursor and GitHub Copilot also read
@@ -2599,8 +2601,8 @@ Skills, under More in the chat's More actions menu and in the ⋯ menu
 under a terminal view (on the computer and the phone), lists the Ghostex skills
 the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
-it. Its last row, Configure / Install more, opens Settings > Integrations > Agent
-skills (the phone says to install them there on the computer).
+it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
+Agents Hub for that computer and project).
 Use the paperclip to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
@@ -4555,6 +4557,12 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
+For Claude Swap, the sidebar and pop-up show the newest readable limits for
+the same account across connected computers. The pop-up names the source
+when another computer supplied the numbers. If it goes offline, the last
+reading stays visible with its age while available. Refresh asks the source
+computer. You still sign in separately wherever you want to run Claude.
+On the phone, **Usage > Limits** also shows readings from other computers.
 When an account saved on several computers is signed out on one of them, its
 meter gets an amber dot. At the top of its usage pop-up, a bar says where it is
 signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
@@ -5552,17 +5560,30 @@ Quick Access's Action rows are gone, and `ghostex run-action`, `run-command`,
 `save-command` and `click-button command` say Actions is turned off. Your saved
 Actions are kept and come back when you turn it on (`actionsHidden`).
 
-Agents Hub lets you browse and edit agent files in Skills, MDs, Hooks,
-Configs & MCPs, and Agent Sync. Skills lists each skill once, however many
-agents have it: expand it to see the agents that use it and every folder it is
-in. When the copies in different agents' folders are not the same, the row says
-how many versions there are and lists each version's files. Backup folders
-(names with `.pre-sync-` or ending in `.bak`) are never listed. In MDs, expand Shared agent markdown to see the
-files in your shared agent folder, then select a filename to read or edit it.
-Expand the profile instruction groups the same way. Use Refresh to reload files
-from disk and Save (Cmd+S) to write your edits. Cmd+1 to Cmd+5 switch tabs.
+Agents Hub is one page with everything your agents read, for the project you
+are in (its project name shows at the top). Needs attention lists only real
+problems with a button that fixes each: hooks Ghostex needs that are missing or
+out of date, a project whose CLAUDE.md makes Claude skip AGENTS.md (Read both
+adds `@AGENTS.md` to CLAUDE.md; Keep them separate hides the warning), and links
+to skills that no longer exist. Instructions lists the project's AGENTS.md and
+CLAUDE.md with the agents that read each, the AGENTS.md files in its folders,
+and Rules for every project (`~/.agents/main.md`; Create starts it and points
+every agent at it). Skills lists this project's skills first, then the shared
+ones, with a search; Built into your agents lists the skills an agent brought
+with it or got from its account. Open a skill to choose When agents use it
+(When it fits, Only when typed, or Off; agents that can't turn single skills
+off keep it), see Who has it and which copy each agent reads, Compare an
+agent's own copy with the shared one (Keep both, or Give it the shared copy),
+open its files, copy its folder's path, or Remove it (it moves to a backup
+folder). Add skill searches skills.sh, takes a GitHub link, or starts a new
+skill of your own, and adds it to every project or only this one. Files open in
+the Hub's editor: Save (Cmd+S) writes them, and when the file changed on disk
+since you opened it you choose to keep yours or use the one on disk. More holds
+Hooks, Subagents and commands, Agent settings files, Sharing between agents,
+and Apps and MCP servers (Settings > Connectors). On the phone the same page is
+in Settings > Agents Hub, and the chat's Manage skills opens it.
 
-Agent Sync (the fifth Hub tab, Cmd+5) keeps one source of truth in `~/.agents`
+Sharing between agents (Agent Sync, under More in Agents Hub) keeps one source of truth in `~/.agents`
 (skills, `main.md` and the other rule files, hook scripts, `.skill-lock.json`)
 and points every agent on the computer at it. The Overview says how many agents
 are out of sync, shows how many use the shared Skills, Instructions, and Hook
@@ -5573,7 +5594,7 @@ see which agents it affects and what the fix does. The left list shows each
 agent with "to fix" or a check, profiles nested under their agent, and a To fix /
 In sync / All filter; select an agent to see its Skills, Instructions, and Hook
 scripts cards. In Settings > Agents, open an agent on this computer that Agent
-Sync knows: its Skills group has a Skills button that opens the Hub on that
+Sync knows: its Skills group has a Skills button that opens Sharing between agents on that
 agent's card with its skill list open, and says "Missing the Ghostex skill" when
 the agent can't see the Ghostex skill. Review and fix all, a row's Fix, or an agent's Review and fix
 opens a plan first:
@@ -6631,8 +6652,10 @@ sites open in your browser. One box at the top does two things: type and the par
 that match show under it (arrow keys and Enter, or a click, open one); press Enter on the first
 row, **Ask Ghostex AI**, and the question goes to Ghostex AI, whose chat opens in a popup window
 beside the docs. It answers from the docs and can open the part that answers it in the Docs
-window. The docs need the internet the first time; after that the window searches the copy
-from your last visit and the page shows when you are back online. Docs and Settings share a
+window. The first download needs internet. After that, read and search pages offline.
+Ghostex checks for updates in the background when you use an older copy.
+Run `ghostex guide` to find the local Markdown and `ghostex docs export` to print
+the whole guide. It may describe a newer version of Ghostex. Docs and Settings share a
 window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
 app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
 the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`
@@ -7586,7 +7609,7 @@ you turn them back on.
   it; a chat Ghostex AI or another GBot starts there asks for your approval
   first, since the box gets your agent logins and the GBot's instructions and
   memory, and runs and bills while it works. Use the screen and apps
-  lets it drive apps on that computer with SpaceO or cua-driver; it shows only
+  lets it drive apps on that computer in the background. It shows only
   when that computer is a Mac (elsewhere the tab says it needs a Mac). Off,
   its chats start without those tools (a Codex GBot at Full permissions can still run
   their command-line tools from a shell). Its folder, memory and routine runs
@@ -8350,7 +8373,11 @@ agents, a connection from either side is enough.
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
   and Try again when it failed). Saved computers shows this machine's
-  outgoing connections and Add a computer. Devices also includes
+  outgoing connections and Add a computer. The desktop sidebar and New
+  Session also show computers reachable over an existing computer link.
+  With Agent access on, you can pick a project, start a chat and stop it.
+  For terminal, files and remote screen, add the computer under
+  Settings > Devices > Saved computers. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
@@ -8942,7 +8969,7 @@ agents, a connection from either side is enough.
   coordinator's threads on a computer that runs only gxserver report back like
   threads here. Connecting is the permission: an agent that can
   type into a session on the other computer can run commands there, as you
-  could. Turn **Agent access** off, under Advanced in the machine's Edit dialog, to stop agents
+  could. Turn **Agent access** off in the computer’s **•••** menu to stop agents
   on either computer from using the other.
   Files and folders you drop onto a remote terminal or add with its attach
   (paperclip) button are uploaded to that computer first, so the terminal gets
@@ -9275,7 +9302,9 @@ the tile's tooltip says "screen available" while it is on). Open screen is also
 in the tile's right-click menu, in its dialog in Settings > Devices, and
 "Open screen: <name>" in Quick Access. In a chat that runs on another computer,
 the monitor button above the chat box, right after the project and branch, opens
-that computer's screen too. The screen opens in its own window. The first time a
+that computer's screen too. In a chat over a computer link, the project and
+computer icon stay visible and the monitor button opens computer setup.
+The screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
 minute). While the computer you view is locked, its window says so above the
@@ -9315,19 +9344,21 @@ On the phone, tap the computer you are on in the computer strip for its card
 with Open screen, or open a computer's page and tap Open screen.
 
 When a screen can't open, or opens without mouse and keyboard, its window (and
-the phone) says why and what to do on that computer. On a Mac, turn on
-GhostexScreen in System Settings > Privacy & Security > Screen & System Audio
-Recording to see and hear it (one switch covers both; sound needs nothing more),
-then open the screen again, and Accessibility to control it: a screen already
-open takes your mouse and keyboard a few seconds after that switch goes on, and
-its notice goes away. If GhostexScreen is not in that list, add it with + (Copy
-fix steps gives its path); other Ghostex entries there, such as
-ghostex.app.bundle, don't control Remote screen. Every open tries again, so a
-newly allowed switch works without restarting Ghostex. Turning Remote
-screen on in a Mac's Settings asks macOS for both and, while one is still off,
-shows a notification plus a line under Remote screen with Open Screen Recording
-and Open Accessibility buttons; other devices see the same "still needs" line
-under Open screen for that Mac. On Linux, the computer needs a signed-in
+the phone) says why and what to do on that computer. On a Mac, drag
+GhostexScreen from the floating window into Screen & System Audio Recording,
+then Accessibility for control. The guide skips permissions already on and
+opens the next list automatically. If a switch looks on after an update but
+the guide still asks, select the old GhostexScreen entry, click minus and
+drag in the new icon. Leave the viewer open while you do this. It resumes
+automatically. Reopen the guide in Ghostex under Settings > Devices >
+Remote screen > Set up permissions.
+A Mac can list a sleeping display that it cannot share. Open the lid, wake the
+display and open Remote screen again. Leave recording permission alone if it
+is already on. For an external screen with the lid closed, connect power,
+an external keyboard and mouse and make sure the screen is active. If the
+screen helper itself fails, retry and use Copy fix steps if it fails again.
+
+On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
 Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
@@ -9626,11 +9657,17 @@ voice agent's xAI and OpenAI key fields, where the key is then read from
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
 whether it worked.
 
-Only you answer a secret request, and only you can have Ghostex read a
-1Password reference: from Ghostex on your computer or your paired phone. An
-agent, a script using the token file, the browser version (`ghostex web`) and
-another computer's agents are refused, for the card, for "Check a 1Password reference"
-and for a reference pasted into a voice key.
+Choose Attach > Secret or type /secret in an empty chat box and select Secret.
+Enter a public name and a private value. Choose Save privately. The attachment appears
+above your draft and below your sent message. The agent gets the name and
+file path. Pasting a recognized key fills an open request or offers a new
+private file. Paste as text puts it in the ordinary message instead.
+The agent's computer keeps the file until you delete it at that path, unless
+you pick 1 week or 1 month under Keep. Select the attachment and choose
+Copy private file path to locate it. Removing the attachment leaves its file in place.
+
+Only the owner can save a secret or ask Ghostex to read a 1Password reference.
+Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
@@ -10979,7 +11016,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   for the commands, `ghostex help guide` for Ghostex Help, `ghostex visual guide
   visuals|forms|pages` for Ghostex visuals, forms and Live pages, `ghostex
   secret guide`, `ghostex agents guide`, `ghostex board guide`, `ghostex
-  browser --help` and `ghostex spaceo guide`. Ghostex's other skills (Ghostex
+  browser --help`. Ghostex's other skills (Ghostex
   CLI, Ghostex Help, Ghostex Visuals, Ghostex Agents, Project Board Beads,
   Ghostex Computer Use, Ghostex Browser Use, Ghostex SpaceO, the coordinator
   and GBot playbooks and the rest) are retired: copies Ghostex installed
@@ -11039,41 +11076,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   versions.
   On an Apple Silicon Mac with macOS 14 or later, the Computer use on a hidden
   screen section holds SpaceO and its permissions.
-  SpaceO gives agents their own hidden screen: apps open on a
-  virtual display, so agents click, type and take screenshots there while you
-  keep your own screen, pointer and focus. Install SpaceO runs its official
-  installer and keeps SpaceO running in the background; it installs no skill
-  and does not add SpaceO to your agents' MCP settings. Its row
-  gets the same update, reinstall and uninstall buttons: Settings checks
-  SpaceO's latest GitHub release the way it checks Fast Computer Use's, the update button turns blue when a newer version is out (hover it
-  for the versions; click the check mark to check again), and an update
-  runs SpaceO's official installer, then restarts SpaceO once the agents
-  using it finish. Its Accessibility and Screen Recording permissions carry
-  over an update; if one is still missing afterwards, the update says so.
-  Uninstalling ends agents' SpaceO sessions and keeps the permissions. On a Mac, both tools get an Accessibility row and a
-  Screen Recording row that always show Granted, Not granted or Needs restart
-  and update on their own while Settings is open. Grant makes the tool itself
-  ask macOS for the permission, so it is listed in System Settings (SpaceO as
-  "spaceo", Fast Computer Use as "Cua Driver"), and opens that
-  Privacy & Security pane; turn the switch on there and the row turns to
-  Granted. For SpaceO, a small Ghostex tag sits on the right edge of System
-  Settings (its left edge when the right has no room), pointing into its app
-  list: drag its spaceo tile into the list, which adds SpaceO and switches it
-  on. The tag shows Waiting for the drop until macOS has the permission, then
-  opens the other permission's pane (Screen Recording first, then
-  Accessibility). If SpaceO started before a permission, it restarts by
-  itself once no agent is using it (the tag says Restarts when SpaceO is free
-  while one is), then shows SpaceO is ready and closes; the rows' Needs
-  restart has a Restart SpaceO button that waits the same way. Fast Computer
-  Use has no tag: if it isn't listed, click + and add
+  If Fast Computer Use isn't listed in macOS permissions, click + and add
   /Applications/CuaDriver.app. During a Grant it restarts by itself once macOS
   has both permissions, and its Needs restart row has a Restart Cua Driver
   button, which ends what agents are doing with it right then. If it is
   already on but the row stays Not granted, the entry is out of date: select
-  it, remove it with the minus button, and click Grant again. Close the tag
-  any time with its x. SpaceO is macOS only: on Windows and Linux its rows
-  are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
-  drive a Mac app on its hidden display.
+  it, remove it with the minus button, and click Grant again.
 - Settings > Browser Use (right after Integrations) is about how agents use
   websites (`ghostex settings open --tab browserUse`). Its Your own Chrome
   section shows whether OpenCode Browse (below) is set up on this computer:
@@ -11085,7 +11093,6 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   points to Settings > Browser, which holds the Chromium runtime (CEF); agents
   control Ghostex's browser panes with `ghostex browser` (`ghostex browser
   --help`).
-  Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
   Firefox through `browse firefox`): they open background tabs of their own,
@@ -11218,25 +11225,28 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   its address, the rules, removing a connection or app, signing out, a
   Claude login's own connectors and Executor's install, self-hosted address
   and This computer stay yours in Settings › Connectors. Settings › Connectors
-  opens **By app**. Open an app to see who can use it, which connections
-  are shared and which belong to one account. Switch to **By account** to
-  check one agent account without changing access. **Compare all** shows
-  the full map. **Add app** recommends a setup for each app.
-  **Manage connections** lets you reconnect or remove a shared connection
-  and see Composio and Executor apps. **Sign-ins** holds the accounts and
-  tools behind those connections, including Composio, Executor, GitHub CLI
-  and Google Workspace CLI. **Rules** holds each workspace's Ask, Allow and
-  Never choices. For servers found in an agent's settings, **Move to hub**
-  starts a shared connection and copies the command to remove the original.
-  Ghostex does not edit the agent's settings. Check the shared connection
-  before removing a copy marked **Loads twice**.
-  On the phone, choose a computer and workspace, then switch between **By app**
-  and **By account**. **Add app** shows the recommended setup. Supported
-  Composio apps can open in the phone's browser. Rules and computer sign-ins
-  stay on the computer.
+  opens on what your agents can use: **Needs attention** lists anything
+  broken, **Shared with all agents** the apps Ghostex shares, and **Built
+  into your agents** each agent that brings connectors of its own (a Claude
+  login's claude.ai connectors, the servers in an agent's own settings).
+  Open an app to see which agents can use it and how it's shared, with
+  Disconnect, Sign in again and Remove there; open an agent to see what it
+  brings and which shared apps it gets. **Connect app** recommends a setup
+  for each app and marks the ones already shared **Added**. **Approvals and
+  sign-ins** holds the workspace's Ask, Allow and Never choice, **Rules for
+  single tools**, and **Sign-ins** for Composio, Executor, GitHub CLI and
+  Google Workspace CLI. For a server found in an agent's own settings,
+  **Share with all agents** connects the service once for every agent; the
+  agent keeps its own copy, and both load. Ghostex does not edit the
+  agent's settings.
+  The phone has the same page: pick a computer, then Needs attention,
+  Shared with all agents and Built into your agents. **Connect app** shows
+  the recommended setup, and supported Composio apps open in the phone's
+  browser. Rules and computer sign-ins stay on the computer.
   `ghostex connectors map` prints the map.
-  When a Claude login already has the app, Ghostex skips the shared copy
-  for that login. To set up a separate connection for another login, open
+  When a Claude login already has the app, both copies load: the login's
+  own claude.ai connector and the shared one. To set up a separate
+  connection for another login, open
   the app and choose **Add on claude.ai**. Ghostex opens claude.ai's connector
   page in each login's own browser, one login after another; connect the
   service there, come back to Settings, and Check confirms it landed before
@@ -11300,7 +11310,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   part of Connectors and also experimental.
 - Services' own MCP servers are a third way: Linear, Notion, Atlassian (Jira
   and Confluence), Sentry, Supabase and Stripe, or any other remote MCP
-  server by its https:// address. Settings › Connectors › By app › Add app lists the services Ghostex knows, each with the way that works
+  server by its https:// address. Settings › Connectors › Connect app lists the services Ghostex knows, each with the way that works
   best for it: a browser sign-in to the service's own server, signed in once
   for every agent in the workspace; GitHub through the GitHub CLI sign-in
   above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Discord and
@@ -12113,6 +12123,15 @@ yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwak
 On macOS, Keep Awake in the sidebar's menu keeps the computer and its screen on for a chosen
 time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts,
 you change one of them, or you start Keep Awake again.
+For Remote screen with the lid closed, enable Prevent lid-close sleep in
+Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid.
+Approve the helper installation on the Mac if prompted. With Remote screen
+enabled, Keep Remote screen available with the lid closed (on by default,
+`keepAwakeRemoteDisplay`) asks macOS to wake and hold the display during
+that period. This uses battery and can delay automatic locking. Turn it off
+to release the display request, or end Keep Awake to release both requests.
+Always keep this computer awake alone does not prevent lid sleep. macOS can
+still suspend a closed Mac or remove the built-in screen from capture.
 With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
 while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
 battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).

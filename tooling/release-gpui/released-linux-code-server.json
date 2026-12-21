@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "version": "13.10.0",
+  "githubRepo": "maddada/Ghostex",
+  "assets": {},
+  "components": {
+    "code-server": {
+      "name": "code-server",
+      "componentVersion": "8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8",
+      "downloadTag": "code-server-8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8",
+      "githubRepo": "maddada/ghostex-components",
+      "platforms": {
+        "linux-x64": {
+          "assetName": "code-server-8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8-linux-x64.tar.gz",
+          "sha256SidecarName": "code-server-8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8-linux-x64.tar.gz.sha256",
+          "sha256": "d6c9ed32e92b672a2ee3b02c756f4c0dfe7df23b12a1aaa0f0aa37d24764cf08",
+          "sizeBytes": 268586896,
+          "signature": "KUDTKxNjyW+12TZ2jpr5T+WBitQo+27nfvtpC2vm5w8eVscGaew1KogxPXl2uo6gnOHUgASW98MQ38/RaKCADw=="
+        },
+        "linux-arm64": {
+          "assetName": "code-server-8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8-linux-arm64.tar.gz",
+          "sha256SidecarName": "code-server-8323dfdf17b3-p2-a92ce2917f5b5e9d269afc653d5479d2cc25031d7538079198b76b21e1f9efa8-linux-arm64.tar.gz.sha256",
+          "sha256": "e454403a45400b86c6c693f160b047b2a4ae5e2b27f966ef9870e7e49f7f1a2c",
+          "sizeBytes": 266247340,
+          "signature": "uvhhHigxwtJVVNPsaK2r1qKfQfO3/jvA16zUKAZETz1cHbArgZlZr9YqfOocoAH/lfq8YpTe5JlPRkWF31D/Cw=="
+        }
+      }
+    }
+  }
+}

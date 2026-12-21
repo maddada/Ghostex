@@ -12,7 +12,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::{
-    approvals::{self, ApprovalDecision},
+    approvals::{self, ApprovalDecision, ApprovalResolution},
     diagnose, gate, helper, lock, permissions,
     proxy::REMOTE_SCREEN_PROXY_PREFIX,
 };
@@ -32,7 +32,7 @@ pub(crate) const REMOTE_SCREEN_APPROVE_ENDPOINT: &str = "/api/remoteScreenApprov
 pub(crate) const REMOTE_SCREEN_REVOKE_ENDPOINT: &str = "/api/remoteScreenRevoke";
 pub(crate) const REMOTE_SCREEN_RESET_PORTAL_TOKEN_ENDPOINT: &str =
     "/api/remoteScreenResetPortalToken";
-/// Shows macOS's prompts for GhostexScreen's permissions on this Mac (its own Settings asks).
+/// Opens or checks the floating permission guide on this Mac (its own Settings asks).
 pub(crate) const REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT: &str = "/api/remoteScreenAskPermissions";
 pub(crate) const REMOTE_SCREEN_DISPLAYS_ENDPOINT: &str = "/api/remoteScreenDisplays";
 pub(crate) const REMOTE_SCREEN_SCREENSHOT_ENDPOINT: &str = "/api/remoteScreenScreenshot";
@@ -97,8 +97,14 @@ fn may_answer_screen_request(caller: &Principal) -> bool {
 
 /// `remoteScreenStateChanged`: the whole status, with the frame header every client checks.
 pub(super) fn broadcast_state_changed(state: &AppState) {
-    let enabled = gate::remote_screen_enabled(&state.paths);
-    let mut payload = status_json(state, enabled);
+    broadcast_screen(state, false);
+}
+
+pub(super) fn broadcast_screen(state: &AppState, guide: bool) {
+    let mut payload = status_json(state);
+    if guide {
+        payload["openPermissionGuide"] = Value::Bool(true);
+    }
     super::watch::LAST_RUNNING.store(
         payload.get("running").and_then(Value::as_bool) == Some(true),
         std::sync::atomic::Ordering::Relaxed,
@@ -123,6 +129,14 @@ async fn ensure_helper_for_agent(
 ) -> Result<helper::HelperTarget, (StatusCode, &'static str, String)> {
     if let Some(target) = helper::active_target() {
         return Ok(target);
+    }
+    if cfg!(target_os = "macos") && helper::current().is_some() {
+        // A display-list request from the phone must not replace its waiting ticket.
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            diagnose::NEEDS_SCREEN_RECORDING,
+            "Waiting for screen access on the Mac.".into(),
+        ));
     }
     let options = helper::StartOptions {
         view_only: false,
@@ -220,6 +234,13 @@ pub(crate) async fn handle_remote_screen_http(
             rpc_error(code, message, Some(request_id.clone())),
         )
     };
+    let screen_off = || {
+        fail(
+            StatusCode::FORBIDDEN,
+            "remoteScreenOff",
+            "Remote screen is off on this computer.".to_string(),
+        )
+    };
     let is_agent_route = matches!(
         endpoint_path.as_str(),
         REMOTE_SCREEN_DISPLAYS_ENDPOINT
@@ -242,7 +263,6 @@ pub(crate) async fn handle_remote_screen_http(
             "Only your own apps and paired phones can open this computer's screen.".to_string(),
         );
     }
-    let enabled = gate::remote_screen_enabled(&state.paths);
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return fail(StatusCode::BAD_REQUEST, "badRequest", error.message),
@@ -250,7 +270,7 @@ pub(crate) async fn handle_remote_screen_http(
     let result = match endpoint_path.as_str() {
         REMOTE_SCREEN_STATUS_ENDPOINT => {
             let _ = tokio::task::spawn_blocking(permissions::current).await;
-            status_json(state, enabled)
+            status_json(state)
         }
         REMOTE_SCREEN_ASK_PERMISSIONS_ENDPOINT => {
             if !may_manage_screen(caller) {
@@ -260,9 +280,26 @@ pub(crate) async fn handle_remote_screen_http(
                     "Only this computer can ask for its own permissions.".to_string(),
                 );
             }
-            let _ = tokio::task::spawn_blocking(permissions::ask).await;
-            broadcast_state_changed(state);
-            status_json(state, enabled)
+            if params.get("probeGuide").and_then(Value::as_bool) == Some(true) {
+                let previous = permissions::cached();
+                let result = tokio::task::spawn_blocking(permissions::guide_probe)
+                    .await
+                    .unwrap_or_default();
+                if previous != permissions::cached() {
+                    broadcast_state_changed(state);
+                }
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                );
+            }
+            let now = tokio::task::spawn_blocking(permissions::check_now)
+                .await
+                .ok()
+                .flatten();
+            broadcast_screen(state, now.is_some_and(|p| !p.all_on()));
+            status_json(state)
         }
         REMOTE_SCREEN_STOP_ENDPOINT => {
             let stopped = helper::stop();
@@ -312,8 +349,19 @@ pub(crate) async fn handle_remote_screen_http(
                     "Decision must be once, always, or decline.".to_string(),
                 );
             };
-            match approvals::resolve_approval(&state.paths, approval_id, decision) {
-                Ok(Some(info)) => {
+            let expected_epoch =
+                match super::state_machine::parse_expected_epoch(params.get("sharingEpoch")) {
+                    Ok(epoch) => epoch,
+                    Err(message) => {
+                        return fail(StatusCode::BAD_REQUEST, "badRequest", message.to_string());
+                    }
+                };
+            match approvals::resolve_approval(&state.paths, approval_id, decision, expected_epoch) {
+                Ok(ApprovalResolution::SharingOff) => {
+                    broadcast_state_changed(state);
+                    return screen_off();
+                }
+                Ok(ApprovalResolution::Answered(info)) => {
                     broadcast_state_changed(state);
                     json!({
                         "resolved": true,
@@ -322,7 +370,7 @@ pub(crate) async fn handle_remote_screen_http(
                         "deviceName": info.device_name,
                     })
                 }
-                Ok(None) => {
+                Ok(ApprovalResolution::NotFound) => {
                     return fail(
                         StatusCode::NOT_FOUND,
                         "notFound",
@@ -380,12 +428,8 @@ pub(crate) async fn handle_remote_screen_http(
             json!({ "cleared": cleared })
         }
         REMOTE_SCREEN_DISPLAYS_ENDPOINT => {
-            if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+            if !gate::remote_screen_enabled(&state.paths) {
+                return screen_off();
             }
             if matches!(caller, Principal::Session { .. })
                 && !gate::remote_screen_agent_access_enabled(&state.paths)
@@ -557,12 +601,8 @@ pub(crate) async fn handle_remote_screen_http(
             }
         }
         REMOTE_SCREEN_START_ENDPOINT => {
-            if !enabled {
-                return fail(
-                    StatusCode::FORBIDDEN,
-                    "remoteScreenOff",
-                    "Remote screen is off on this computer.".to_string(),
-                );
+            if !gate::remote_screen_enabled(&state.paths) {
+                return screen_off();
             }
 
             let viewer_name_param = params
@@ -584,8 +624,11 @@ pub(crate) async fn handle_remote_screen_http(
                             .get("waitForApproval")
                             .and_then(Value::as_bool)
                             .unwrap_or(true);
-                        let (pending, rx, created) =
-                            approvals::request_approval(device_id, &display_name);
+                        let Some((pending, rx, created)) =
+                            approvals::request_approval(&state.paths, device_id, &display_name)
+                        else {
+                            return screen_off();
+                        };
                         if created {
                             state.event_hub.broadcast(json!({
                                 "type": "remoteScreenApprovalRequested",
@@ -615,7 +658,14 @@ pub(crate) async fn handle_remote_screen_http(
                                 ),
                             );
                         }
-                        match tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await {
+                        let answer = tokio::time::timeout(approvals::APPROVAL_TIMEOUT, rx).await;
+                        // Sharing may have stopped during the wait, even after an Allow.
+                        if !gate::remote_screen_enabled(&state.paths)
+                            || approvals::generation(&state.paths) != pending.generation
+                        {
+                            return screen_off();
+                        }
+                        match answer {
                             Ok(Ok(ApprovalDecision::Always | ApprovalDecision::Once)) => {}
                             Ok(Ok(ApprovalDecision::Decline)) => {
                                 return fail(
@@ -677,14 +727,21 @@ pub(crate) async fn handle_remote_screen_http(
                 viewer_name,
             };
             let viewer = options.viewer_name.clone();
-            let (status, problem) = match helper::start(&state.paths, options).await {
+            // Probe only after the existing viewer approval gate. Keep the approved ticket
+            // through setup, even when macOS cannot start capture yet.
+            let grants = if cfg!(target_os = "macos") {
+                tokio::task::spawn_blocking(permissions::check_now)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let (status, problem) = match helper::start_viewer(&state.paths, options, grants).await
+            {
                 Ok(info) => {
                     diagnose::record(&state.paths, viewer.as_deref(), &info.problems);
-                    // The screen showed, so a check that still says Screen Recording is off is old.
-                    if permissions::cached().is_some_and(|now| !now.screen_recording) {
-                        let _ = tokio::task::spawn_blocking(permissions::check_now).await;
-                    }
-                    broadcast_state_changed(state);
+                    broadcast_screen(state, grants.is_some_and(|p| !p.all_on()));
                     return routed_json(
                         Some(endpoint_path),
                         StatusCode::OK,
@@ -740,10 +797,13 @@ fn session_json(info: &helper::ScreenSessionInfo) -> Value {
     })
 }
 
-pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
+pub(super) fn status_json(state: &AppState) -> Value {
     let session = helper::current();
+    let snap = approvals::status_snapshot(&state.paths);
+    let cached_permissions = permissions::cached();
     json!({
-        "enabled": enabled,
+        "enabled": snap.enabled,
+        "sharingEpoch": snap.sharing_epoch,
         "helperInstalled": helper::helper_binary().is_some(),
         "running": session.is_some(),
         "locked": lock::is_screen_locked(),
@@ -758,7 +818,7 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
         }),
         "platform": gate::platform_label(),
         // macOS only: whether GhostexScreen may record the screen and use Accessibility.
-        "permissions": permissions::cached().map(permissions::Permissions::json),
+        "permissions": cached_permissions,
         "portalTokenSaved": gate::portal_token_saved(&state.paths),
         "askOnce": gate::remote_screen_ask_once(&state.paths),
         "fileTransferEnabled": gate::remote_screen_file_transfer_enabled(&state.paths),
@@ -771,6 +831,6 @@ pub(super) fn status_json(state: &AppState, enabled: bool) -> Value {
             .is_some_and(|info| super::watch::listening(&info.ticket)),
         "agentAccessEnabled": gate::remote_screen_agent_access_enabled(&state.paths),
         "approvedDevices": approvals::list_approved(&state.paths),
-        "pendingApprovals": approvals::list_pending(),
+        "pendingApprovals": snap.pending,
     })
 }

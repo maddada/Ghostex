@@ -11,7 +11,6 @@ use serde_json::Value;
 
 use crate::server::AppState;
 
-use super::super::map::left_out_message;
 use super::super::servers;
 use super::calls::{blocking, permission, text_result, Permission};
 use super::cards::CARD_TIMEOUT;
@@ -30,8 +29,7 @@ pub(super) async fn call(
 ) -> Value {
     let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
     if tool == servers::SEARCH_TOOL {
-        let own = session.own_services.clone();
-        return match blocking(move || servers::search(&paths, &workspace, &own, &arguments)).await {
+        return match blocking(move || servers::search(&paths, &workspace, &arguments)).await {
             Some(Ok(text)) => text_result(text, false),
             Some(Err(error)) => text_result(error, true),
             None => text_result("The call stopped unexpectedly.", true),
@@ -47,9 +45,6 @@ pub(super) async fn call(
         Ok(planned) => planned,
         Err(error) => return text_result(error, true),
     };
-    if session.own_services.contains(&planned.connection.service) {
-        return text_result(left_out_message(&planned.connection.service), true);
-    }
     let tool_arguments = arguments
         .get("arguments")
         .filter(|value| value.is_object())

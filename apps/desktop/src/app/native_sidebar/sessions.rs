@@ -265,17 +265,20 @@ impl GhostexGpuiApp {
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
         let worker_working_dot = hides_status && session.worker_working_dot;
-        let question = !hides_status
-            && session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
+        let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
+        let server_pending_questions = session
+            .details
+            .get("pendingQuestionCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let server_has_question =
+            session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
+        let effective_pending_questions = optimistic_pings.unwrap_or(server_pending_questions);
+        let question =
+            !hides_status && optimistic_pings.map_or(server_has_question, |count| count > 0);
         let question_fill = super::status::pending_question_fill(
             &hud["settings"],
-            !hides_status
-                && session
-                    .details
-                    .get("pendingQuestionCount")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    > 0,
+            !hides_status && effective_pending_questions > 0,
         );
         let failed = !hides_status
             && (session.model_selection_failed || session.program_status_failed || session.stuck);

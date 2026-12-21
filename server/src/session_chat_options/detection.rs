@@ -452,7 +452,14 @@ fn acp_terminal_notice(
     if let Some(note) = acp_state
         .and_then(|s| s.get("notices"))
         .and_then(Value::as_array)
-        .and_then(|notices| notices.first())
+        // Hosts started before the Settings change can still send the old card.
+        .and_then(|notices| {
+            notices.iter().find(|note| {
+                let title = note["title"].as_str().unwrap_or_default();
+                title != "MCP server did not start"
+                    && !title.ends_with(" MCP servers did not start")
+            })
+        })
     {
         let text = |key: &str| {
             note.get(key)

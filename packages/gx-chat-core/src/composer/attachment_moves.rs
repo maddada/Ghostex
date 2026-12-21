@@ -11,7 +11,10 @@ use crate::composer::reference_pills::{composer_references, is_attachment_label}
 pub fn attachment_reference_paths(text: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for reference in composer_references(text) {
-        if is_attachment_label(&reference.label) && !paths.contains(&reference.path) {
+        if is_attachment_label(&reference.label)
+            && !crate::composer::links::private_secret_file(&reference.path)
+            && !paths.contains(&reference.path)
+        {
             paths.push(reference.path);
         }
     }

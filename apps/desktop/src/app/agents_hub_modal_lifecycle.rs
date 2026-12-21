@@ -1,13 +1,8 @@
 //! Open, commands and answers for the native Agents Hub.
 //!
-//! CDXC:AgentLauncher 2026-09-28 WHY:
-//! The React Hub asked for its catalog, file bodies, saves and Agent Sync runs through
-//! `sidebarCommand` bridge messages and got the answers back as `sidebarState` JSON. The native
-//! Hub calls the same Rust functions (apps/desktop/src/app/helpers/agents_hub/) on the
-//! background executor and hands their answers to the window as typed values, so nothing
-//! crosses a web bridge. The paths a command names are still validated against a fresh catalog
-//! before any read or write, exactly as the bridge did.
-//! SEE-ALSO: apps/desktop/src/app/window/agents_hub/ (the window), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/agents_hub.rs (the React bridge arms, dead once the React Hub is deleted).
+//! CDXC:AgentLauncher 2026-12-21 WHY:
+//! The library (what it lists, file reads and saves, skill modes, adds and fixes) is gxserver's (server/src/agents_hub/), so the phone and the web build show and change the same thing; the app only passes the Hub's calls to gxserver on the background executor and hands the answers back. Agent Sync still runs in-process through the shared ghostex-agent-sync crate, the code `ghostex agent-sync` runs.
+//! SEE-ALSO: apps/desktop/src/app/window/agents_hub/ (the window), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/agents_hub.rs (the React bridge arms, dead since the React Hub was deleted).
 use crate::app::helpers::*;
 use crate::app::window::*;
 use crate::*;
@@ -20,10 +15,13 @@ pub(crate) enum AgentsHubTarget {
     Takeover,
 }
 
+/// Where the Hub opens when nothing asks for another place: the library's Home.
+const AGENTS_HUB_FIRST_TAB: AgentsHubTab = AgentsHubTab::Skills;
+
 impl GhostexGpuiApp {
-    /// Opens the Hub for the `agentsHub` modal's open message. `initialTab` picks the first tab
-    /// (the React host never sent it, so the Hub opens on MDs as the React one did), and
-    /// `initialAgent` an Agent Sync agent whose card to show.
+    /// Opens the Hub for the `agentsHub` modal's open message. `initialTab` picks where it opens
+    /// (Home when it is missing, see [`AGENTS_HUB_FIRST_TAB`]), `initialSkill` a skill's page, and
+    /// `initialAgent` an agent's card under Sharing between agents.
     pub(crate) fn open_gpui_agents_hub_modal(
         &mut self,
         message: &serde_json::Value,
@@ -33,7 +31,7 @@ impl GhostexGpuiApp {
             .get("initialTab")
             .and_then(serde_json::Value::as_str)
             .and_then(AgentsHubTab::from_id)
-            .unwrap_or(AgentsHubTab::Mds);
+            .unwrap_or(AGENTS_HUB_FIRST_TAB);
         let config = AgentsHubModalConfig {
             palette: self.gpui_native_panel_palette(),
             initial_tab,
@@ -82,7 +80,7 @@ impl GhostexGpuiApp {
         }
         let config = AgentsHubModalConfig {
             palette: self.gpui_native_panel_palette(),
-            initial_tab: AgentsHubTab::Mds,
+            initial_tab: AGENTS_HUB_FIRST_TAB,
             initial_skill: None,
             initial_skill_path: None,
             initial_agent: None,
@@ -132,39 +130,18 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match command {
-            AgentsHubModalCommand::RequestCatalog => {
-                self.run_gpui_agents_hub_task(
-                    target,
-                    || AgentsHubCatalog::from_json(gpui_agents_hub_catalog_message()),
-                    |modal, catalog, window, cx| {
-                        if let Some(catalog) = catalog {
-                            modal.receive_catalog(catalog, window, cx);
-                        }
-                    },
-                    cx,
-                );
-            }
-            AgentsHubModalCommand::RequestFileContent {
-                file_path,
+            AgentsHubModalCommand::Rpc {
+                path,
+                params,
                 request_id,
             } => {
-                self.run_gpui_agents_hub_task(
-                    target,
-                    move || {
-                        AgentsHubFileContent::from_json(gpui_agents_hub_file_content_message(
-                            file_path, request_id,
-                        ))
-                    },
-                    |modal, answer, window, cx| {
-                        if let Some(answer) = answer {
-                            modal.receive_file_content(answer, window, cx);
-                        }
-                    },
-                    cx,
-                );
+                self.run_gpui_agents_hub_rpc(path, params, request_id, target, cx);
             }
-            AgentsHubModalCommand::SaveFile { file_path, content } => {
-                self.save_gpui_agents_hub_file(file_path, content, target, cx);
+            AgentsHubModalCommand::OpenConnectors => {
+                self.open_gpui_settings_tab("connectors", None, cx);
+            }
+            AgentsHubModalCommand::Toast { tone, title, body } => {
+                self.dispatch_gpui_app_modal_toast(tone, &title, &body, cx);
             }
             AgentsHubModalCommand::OpenPath { path } => {
                 self.open_gpui_agents_hub_path(path, cx);
@@ -313,51 +290,47 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// CDXC:AgentLauncher 2026-06-24-12:26:
-    /// Agents Hub saves are real file writes, and the writer validates the file against the current catalog-derived allowlist before touching disk. It never logs file content, keeps no fallback draft store, and never claims success without refreshing the Hub's catalog.
-    fn save_gpui_agents_hub_file(
+    /// One of the Hub's gxserver calls (server/src/agents_hub/), answered back to the Hub that
+    /// asked. The library opens on the project the window is on: `/api/readAgentsHub` gets that
+    /// project's folder when the Hub names none.
+    fn run_gpui_agents_hub_rpc(
         &mut self,
-        file_path: String,
-        content: String,
+        path: String,
+        mut params: serde_json::Value,
+        request_id: String,
         target: AgentsHubTarget,
         cx: &mut gpui::Context<Self>,
     ) {
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let result = background
-                .spawn(async move {
-                    gpui_save_agents_hub_file(file_path, content).map(AgentsHubCatalog::from_json)
-                })
-                .await;
-            let _ = this.update(cx, |app, cx| match result {
-                Ok(catalog) => {
-                    if let Some(catalog) = catalog {
-                        app.update_agents_hub(
-                            target,
-                            cx,
-                            |modal: &mut GpuiAgentsHubModalWindow, window, cx| {
-                                modal.receive_catalog(catalog, window, cx)
-                            },
-                        );
-                    }
-                    app.dispatch_gpui_app_modal_toast(
-                        "success",
-                        "File saved",
-                        "Agents Hub refreshed the saved file metadata.",
-                        cx,
-                    );
-                }
-                Err(message) => {
-                    app.dispatch_gpui_app_modal_toast(
-                        "warning",
-                        "Could not save Agents Hub file",
-                        &message,
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
+        if path == "/api/readAgentsHub"
+            && let Some(map) = params.as_object_mut()
+            && !map.contains_key("projectPath")
+            && let Some(project) = self.agents_hub_project_path()
+        {
+            map.insert("projectPath".into(), serde_json::Value::String(project));
+        }
+        // Reading or adding a skill from GitHub takes longer than a local read.
+        let timeout = match path.as_str() {
+            "/api/searchAgentsHubSkills"
+            | "/api/previewAgentsHubSkill"
+            | "/api/addAgentsHubSkill" => std::time::Duration::from_secs(60),
+            _ => std::time::Duration::from_secs(20),
+        };
+        self.run_gpui_agents_hub_task(
+            target,
+            move || gpui_gxserver_rpc_result_waiting_out_restart(&path, &params, timeout),
+            move |modal, result, window, cx| modal.receive_rpc(&request_id, result, window, cx),
+            cx,
+        );
+    }
+
+    /// The active project's folder on this computer, when there is one.
+    fn agents_hub_project_path(&self) -> Option<String> {
+        self.latest_sidebar_project_snapshot
+            .as_ref()
+            .filter(|snapshot| !snapshot.is_quick_projectless)
+            .and_then(|snapshot| snapshot.in_memory_project_path.clone())
+            .filter(|path| path.is_dir())
+            .map(|path| path.to_string_lossy().to_string())
     }
 
     /// The Hub steps aside before "Open in built-in editor" moves to the Code view: the native

@@ -839,7 +839,7 @@ pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
+/// tooltip }], note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -929,13 +929,29 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
             } else {
                 settled_words(&shown)
             };
+            // CDXC:SessionChat 2026-12-20 DECISION: Show what was allowed and for which
+            // thread on the answered row, with the same local clock as its neighbours.
+            let thread = crate::questions::approval_text::plain_visible_prose(text(card, "title"));
+            let settled_detail = if status == "open" {
+                String::new()
+            } else {
+                [thread.trim(), title_display.preview_text.trim()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .replace(['\n', '\r'], " ")
+            };
+            let settled_time = crate::jstime::parse_iso_millis_utc(text(card, "settledAt"))
+                .map(|at| crate::transcript::message_time::clock_label(at as i64, context))
+                .unwrap_or_default();
             json!({
                 "key": key,
                 "projectId": text(card, "projectId"),
                 "sessionId": text(card, "sessionId"),
                 // Drawn as plain strings (the card's detail line, a tooltip), so their markers
                 // are written into them.
-                "threadTitle": crate::questions::approval_text::plain_visible_prose(text(card, "title")),
+                "threadTitle": thread,
                 "globalRef": text(card, "globalRef"),
                 "kind": text(card, "kind"),
                 "status": status,
@@ -975,6 +991,8 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "autopilot": autopilot,
                 "busy": busy,
                 "error": local.errors.get(key).cloned().unwrap_or_default(),
+                "settledDetail": settled_detail,
+                "settledTime": settled_time,
                 "settledTone": settled_tone,
                 "settledLead": crate::questions::approval_text::plain_visible(&settled_lead),
                 "settledText": crate::questions::approval_text::plain_visible(&settled_text),
@@ -1113,7 +1131,13 @@ pub fn answer(
         "label": picked.label,
     });
     local.errors.remove(&key);
+    if !label.is_empty() {
+        // Optimistic immediate transition: leaves open Inbox rows and drops counts on the click;
+        // rolled back with an error if gxserver refuses.
+        local.sent.insert(key.clone(), label.clone());
+    }
     local.calls.insert(request_id, (key, label));
+    state.core.request_publish();
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSessionChatPrompt,
@@ -1121,8 +1145,9 @@ pub fn answer(
     })
 }
 
-/// Takes the answer to [`answer`]: applied, the card reads "answered here" until gxserver's frame
-/// says so; refused, the card shows why and stays open. `false` when `request_id` is not one.
+/// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
+/// card ended; refused, rolls back the optimistic answer so the card returns open with its error.
+/// `false` when `request_id` is not one.
 pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
     let local = &mut state.extras.relayed_approvals;
     let Some((key, label)) = local.calls.remove(&request_id) else {
@@ -1135,26 +1160,48 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
             local.sent.insert(key, label);
         }
         Err(message) => {
+            local.sent.remove(&key);
             let message = if message.trim().is_empty() {
                 "Could not answer the thread's card. Try again.".to_string()
             } else {
                 message
             };
             local.errors.insert(key, message);
+            state.core.request_publish();
         }
     }
     true
 }
 
-/// Forgets what this client sent for cards gxserver no longer lists open.
+/// Forgets what this client sent for cards gxserver no longer lists open, while preserving any
+/// in-flight call and protecting against older servers that omit `inboxVersion`.
 pub fn receive(state: &mut ChatState) {
     let open: Vec<String> = relayed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")
         .map(|card| text(card, "key").to_string())
         .collect();
+    let has_inbox_version = state.session.server_inbox_version.is_some();
     let local = &mut state.extras.relayed_approvals;
-    local.sent.retain(|key, _| open.contains(key));
+    let in_flight: std::collections::BTreeSet<String> = local
+        .calls
+        .values()
+        .map(|(key, _)| key.clone())
+        .collect();
+    if has_inbox_version {
+        local
+            .sent
+            .retain(|key, _| open.contains(key) || in_flight.contains(key));
+    } else {
+        // Without a server inboxVersion guard, keep settled keys bounded so an out-of-order frame
+        // cannot resurrect an already-answered approval card.
+        const MAX_KEPT: usize = 128;
+        if local.sent.len() > MAX_KEPT {
+            local
+                .sent
+                .retain(|key, _| open.contains(key) || in_flight.contains(key));
+        }
+    }
     local.errors.retain(|key, _| open.contains(key));
     local.autopilot_left.retain(|key| open.contains(key));
 }
@@ -1368,6 +1415,32 @@ mod tests {
         assert_eq!(params["kind"], "terminalChoice");
         assert_eq!(params["choiceIndex"], 2);
         assert_eq!(params["noticeDetectedAt"], "2026-11-05T10:00:00.000Z");
+    }
+
+    #[test]
+    fn settled_rows_use_the_chat_clock_and_keep_arguments_out_of_the_preview() {
+        let mut context = crate::state::ChatContext::default();
+        context.utc_offset_minutes = 240;
+        context.clock_format.hour24 = true;
+        for (status, answer, tone) in [
+            ("answeredHere", "Allow", "good"),
+            ("answeredHere", "Deny", "bad"),
+            ("expired", "", "warn"),
+        ] {
+            let mut raw = connector_card();
+            raw["status"] = json!(status);
+            raw["answer"] = json!(answer);
+            raw["settledAt"] = json!("2026-12-20T16:49:00Z");
+            let state = state_with(json!([raw]));
+            let card = &project(&state, &context)[0];
+            assert_eq!(card["settledTime"], "20:49");
+            assert_eq!(card["settledTone"], tone);
+            assert_eq!(card["settledDetail"], "Outdated deps audit · Allow this agent to run COMPOSIO_REMOTE_BASH_TOOL through Composio?");
+        }
+        let waiting = state_with(json!([connector_card()]));
+        let card = &project(&waiting, &context)[0];
+        assert_eq!(card["open"], true);
+        assert_eq!(card["settledDetail"], "");
     }
 
     #[test]

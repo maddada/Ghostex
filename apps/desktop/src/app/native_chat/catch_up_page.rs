@@ -15,9 +15,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Window, div, px, svg,
+    ParentElement as _, Styled as _, Task, Window, div, px, svg,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
@@ -35,6 +35,11 @@ pub(super) struct CatchUpPage {
     url: String,
     load_url: String,
     surface: Option<Entity<CefSurface>>,
+    /// The resolved page URL currently loaded, shared with the submit bridge.
+    current_url: Rc<RefCell<String>>,
+    /// Reads Live page Send / Archive handoffs from `PAGE_SUBMIT_SCRIPT` so Catch up clears
+    /// and advances in the same frame via `pending_actions`.
+    _page_bridge: Option<Task<()>>,
     /// The computer that owns the card currently shown, shared with the surface's link handler so
     /// reusing one browser across cards from different computers routes links accurately.
     remote_project: Rc<RefCell<Option<GpuiRemoteProjectReference>>>,
@@ -142,6 +147,7 @@ impl NativeChatView {
         };
 
         *self.board.catch_up_page.remote_project.borrow_mut() = remote_project;
+        *self.board.catch_up_page.current_url.borrow_mut() = resolved_url.clone();
         self.board.catch_up_page.hidden = false;
 
         if let Some(surface) = self.board.catch_up_page.surface.clone() {
@@ -294,6 +300,73 @@ impl NativeChatView {
                         CefSurface::hold_until_first_paint(&surface, cx);
                         let callbacks = catch_up_find_callbacks(cx);
                         surface.read(cx).set_find_callbacks(Some(callbacks));
+                        if let Some(mut bridge) = CefSurface::install_page_bridge(
+                            &surface,
+                            crate::app::window::visual_page_modal::PAGE_SUBMIT_SCRIPT,
+                            cx,
+                        ) {
+                            let url_cell = this.board.catch_up_page.current_url.clone();
+                            let remote_cell = this.board.catch_up_page.remote_project.clone();
+                            let chat_machine_id = this.config.machine_id.clone();
+                            this.board.catch_up_page._page_bridge =
+                                Some(cx.spawn(async move |_, cx| {
+                                    while let Some(raw) = bridge.next().await {
+                                        let Ok(message) = serde_json::from_str::<Value>(&raw)
+                                        else {
+                                            continue;
+                                        };
+                                        if message["type"].as_str() != Some("submit") {
+                                            continue;
+                                        }
+                                        let current_url = url_cell.borrow().clone();
+                                        let Some(current_id) =
+                                            crate::app::window::visual_page_modal::page_id(
+                                                &current_url,
+                                            )
+                                        else {
+                                            continue;
+                                        };
+                                        let from_this_page = message["path"]
+                                            .as_str()
+                                            .and_then(
+                                                crate::app::window::visual_page_modal::page_id,
+                                            )
+                                            .is_some_and(|id| id == current_id);
+                                        let Some(body) =
+                                            message["body"].as_str().filter(|_| from_this_page)
+                                        else {
+                                            continue;
+                                        };
+                                        let subject = message["title"]
+                                            .as_str()
+                                            .map(str::trim)
+                                            .filter(|title| !title.is_empty())
+                                            .unwrap_or("Page")
+                                            .to_string();
+                                        let machine_id = remote_cell
+                                            .borrow()
+                                            .as_ref()
+                                            .map(|remote| remote.remote_machine_id.clone())
+                                            .or_else(|| {
+                                                (!chat_machine_id.is_empty()
+                                                    && chat_machine_id
+                                                        != ghostex_gx_core::LOCAL_MACHINE_ID)
+                                                    .then(|| chat_machine_id.clone())
+                                            });
+                                        let body = body.to_string();
+                                        let _ = cx.update(|cx| {
+                                            crate::app::pending_actions::enqueue_live_page_submit(
+                                                &current_id,
+                                                &current_url,
+                                                &body,
+                                                subject,
+                                                machine_id,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                }));
+                        }
                         surface.update(cx, |surface, _| {
                             surface.show_when_placed();
                             surface.set_visible(true);

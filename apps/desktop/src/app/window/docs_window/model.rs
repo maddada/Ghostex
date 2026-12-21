@@ -16,6 +16,7 @@ pub(crate) struct DocsPage {
     /// The page's path under the site, `""` for the start page.
     pub(crate) route: String,
     pub(crate) title: String,
+    pub(crate) blocks: Vec<(String, gpui::SharedString)>,
     /// Its `##` headings: anchor and title.
     pub(crate) sections: Vec<(String, String)>,
 }
@@ -56,6 +57,22 @@ pub(crate) fn groups_from(index: &Value) -> Vec<DocsGroup> {
                 .map(|page| DocsPage {
                     route: text(page, "route"),
                     title: text(page, "title"),
+                    blocks: list(page, "sections")
+                        .iter()
+                        .map(|s| {
+                            let heading = text(s, "heading");
+                            let body = text(s, "text");
+                            let md = if heading.is_empty() {
+                                body
+                            } else {
+                                format!(
+                                    "{} {heading}\n\n{body}",
+                                    "#".repeat(if s["level"] == 2 { 2 } else { 3 })
+                                )
+                            };
+                            (text(s, "id"), md.into())
+                        })
+                        .collect(),
                     sections: list(page, "sections")
                         .iter()
                         .filter(|section| section.get("level").and_then(Value::as_u64) == Some(2))

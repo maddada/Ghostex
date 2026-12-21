@@ -280,8 +280,8 @@ pub(super) async fn route_sessions_http(
                 {
                     empty_session_cleanup_runtime::schedule_empty_session_cleanup(
                         state.clone(),
-                        project_id,
-                        session_id,
+                        project_id.clone(),
+                        session_id.clone(),
                     );
                 }
                 // Logged once the coordinator exists and its first message is queued (failed
@@ -289,7 +289,29 @@ pub(super) async fn route_sessions_http(
                 if let Some(log) = as_user_log {
                     log.record(role_error.clone().map_or(Ok(()), Err));
                 }
-                let mut response = json!({ "session": session });
+                // Web and phone open after create. Seed from this exact launch plan,
+                // even if the launcher list predates a pick or project override.
+                let family = crate::agents::session_agent_family_id(&project, &session);
+                let agent = crate::session_chat_options::session_chat_option_agent(family.as_deref());
+                let options = crate::session_chat_options::read_session_chat_launch_selection(
+                    repository, &project_id, &session_id, agent,
+                );
+                let mut launch = json!({
+                    "agent": family,
+                    "sessionAgentId": session.get("agentId"),
+                    "nonCliMode": crate::acp::session_is_non_cli(&session),
+                    "selectedOptions": null,
+                });
+                if let Some(options) = options {
+                    for (key, choice) in [("model", options.model), ("effort", options.effort)] {
+                        if let Some(choice) = choice {
+                            launch["selectedOptions"][key] = json!({
+                                "value": choice.value, "label": choice.label, "source": "launch"
+                            });
+                        }
+                    }
+                }
+                let mut response = json!({ "session": session, "launchPresentation": launch });
                 if let Some(role) = saved_standing_role {
                     response["standingRole"] = json!(role);
                 }
@@ -1051,7 +1073,10 @@ pub(super) async fn route_sessions_http(
                         db,
                         repository,
                         params,
-                        caller.is_users_own_caller(),
+                        // Dispatch admits a peer here only for a verified user card action.
+                        caller.is_users_own_caller()
+                            || (path == crate::connected_computers::BOARD_ENDPOINT
+                                && matches!(caller, Principal::Peer { .. })),
                     )
                 },
             ).await;

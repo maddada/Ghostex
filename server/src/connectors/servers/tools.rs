@@ -96,12 +96,11 @@ fn tools_of(paths: &GxserverPaths, workspace: &str, connection: &Connection) -> 
     connections::with_live(paths, &connection.id, |live| live.tools.clone())
 }
 
-/// The workspace's usable connections, less the services this session's Claude login has on
-/// claude.ai (decision 7, connectors/map/own_wins.rs).
-fn usable(paths: &GxserverPaths, workspace: &str, own_services: &[String]) -> Vec<Connection> {
+/// The workspace's usable connections.
+fn usable(paths: &GxserverPaths, workspace: &str) -> Vec<Connection> {
     connections::list(paths, workspace)
         .into_iter()
-        .filter(|connection| connection.ready() && !own_services.contains(&connection.service))
+        .filter(Connection::ready)
         .collect()
 }
 
@@ -160,7 +159,6 @@ fn words(text: &str) -> Vec<String> {
 pub(crate) fn search(
     paths: &GxserverPaths,
     workspace: &str,
-    own_services: &[String],
     arguments: &Value,
 ) -> Result<String, String> {
     let query = words(
@@ -174,7 +172,7 @@ pub(crate) fn search(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|only| !only.is_empty());
-    let connections: Vec<Connection> = usable(paths, workspace, own_services)
+    let connections: Vec<Connection> = usable(paths, workspace)
         .into_iter()
         .filter(|connection| only.is_none_or(|only| connection.named(only)))
         .collect();

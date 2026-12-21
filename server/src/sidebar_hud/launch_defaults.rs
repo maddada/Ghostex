@@ -19,6 +19,7 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     hud: &mut Value,
     paths: &crate::paths::GxserverPaths,
     db: &rusqlite::Connection,
+    projects: &[Value],
 ) {
     let home_dir = paths.agent_config_home_dir();
     let merged_settings = merged_launch_settings(paths, db);
@@ -32,6 +33,36 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
                 }
             } else if let Some(agent_id) = row.get("agentId").and_then(Value::as_str) {
                 installed.push(agent_id.to_string());
+            }
+            // The global launcher comes from one project. A different project's saved
+            // command wins over that row's command in create_agent_session_params_for_project.
+            let mut overrides = serde_json::Map::new();
+            if let Some(id) = row["agentId"].as_str() {
+                for project in projects {
+                    let Some(project_id) = project["projectId"].as_str() else {
+                        continue;
+                    };
+                    let Some(saved) = crate::agents::saved_custom_agent(project, id) else {
+                        continue;
+                    };
+                    let Some(command) = saved
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                    else {
+                        continue;
+                    };
+                    if row["command"] == command {
+                        continue;
+                    }
+                    let mut preview = serde_json::json!({"agentId":id,"icon":saved.get("icon").unwrap_or(&row["icon"]),"command":command});
+                    annotate_row_launch_defaults(&mut preview, &merged_settings);
+                    preview.as_object_mut().unwrap().remove("command");
+                    overrides.insert(project_id.to_string(), preview);
+                }
+            }
+            if !overrides.is_empty() {
+                row["projectLaunchDefaults"] = Value::Object(overrides);
             }
             annotate_row_launch_defaults(row, &merged_settings);
         }
@@ -104,6 +135,24 @@ fn annotate_row_launch_defaults(row: &mut Value, settings: &serde_json::Map<Stri
             obj.insert("nonCliMode".to_string(), Value::Bool(true));
         }
     }
+    if let Some(key) = crate::agent_model_pins::pin_family(family) {
+        let fixed = command.as_deref().is_some_and(|cmd| {
+            crate::agents::command_names_model(cmd, key)
+                || (agent_id.starts_with("custom-")
+                    && crate::acp::custom_command::runs_own_command(key, cmd))
+        }) || (key == "cursor"
+            && crate::agent_model_pins::cursor_config_default_model().is_some());
+        if fixed {
+            obj.insert("fixedLaunchModel".into(), Value::Bool(true));
+        } else if crate::agent_model_pins::explicit_settings_default_model(key, Some(settings))
+            .is_none()
+        {
+            obj.insert("modelPinFamily".into(), Value::String(key.into()));
+            if let Some(stamp) = crate::agent_model_pins::default_recorded_at(key) {
+                obj.insert("modelPinRecordedAt".into(), Value::String(stamp));
+            }
+        }
+    }
     if let Some(pin) = crate::agent_model_pins::preview_launch_default(
         &agent_id,
         family,
@@ -158,4 +207,24 @@ fn configured_default_agent_ids(
             crate::agents::DEFAULT_PROMPT_AGENT_ID.to_string(),
         ))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn launch_previews_respect_commands_and_settings_before_newer_picks() {
+        let settings = json!({"agentDefaultModels":{"claude":"haiku"}});
+        for (command, expected) in [("claude --model sonnet", "sonnet"), ("claude", "haiku")] {
+            let mut row = json!({"agentId":"claude","command":command});
+            annotate_row_launch_defaults(&mut row, settings.as_object().unwrap());
+            assert_eq!(row["defaultModel"], expected);
+            assert!(row["modelPinFamily"].is_null());
+        }
+        let mut row = json!({"agentId":"claude","command":"claude"});
+        annotate_row_launch_defaults(&mut row, &Default::default());
+        assert_eq!(row["modelPinFamily"], "claude");
+    }
 }

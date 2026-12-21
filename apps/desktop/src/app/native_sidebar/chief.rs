@@ -67,15 +67,23 @@ pub(crate) fn native_home(
 const STATIC_ROW_KEY: &str = "chief-row";
 
 /// The status dot a Chief row draws, the same dots and order as a session card's.
-pub(crate) fn chief_status(chief: &NativeSidebarChief, scale: f32) -> Option<AnyElement> {
-    use super::status::{activity_indicator, approval_indicator, question_indicator};
+pub(crate) fn chief_status(
+    chief: &NativeSidebarChief,
+    scale: f32,
+    cx: &gpui::App,
+) -> Option<AnyElement> {
+    use super::status::{
+        OptimisticSidebarPings, activity_indicator, approval_indicator, question_indicator,
+    };
     if chief.awaiting_approval {
         return Some(approval_indicator(scale));
     }
     if chief.failed {
         return activity_indicator(&chief.activity, false, true, scale);
     }
-    if chief.has_question {
+    let has_question = OptimisticSidebarPings::get(&chief.sidebar_session_id, cx)
+        .map_or(chief.has_question, |count| count > 0);
+    if has_question {
         return Some(question_indicator(
             &chief.activity,
             scale,
@@ -148,7 +156,7 @@ impl GhostexGpuiApp {
             focused,
             local.is_none(),
             focused.then(|| super::decorations::selected_outline(appearance)),
-            local.and_then(|chief| chief_status(chief, scale)),
+            local.and_then(|chief| chief_status(chief, scale, cx)),
         )
         .on_prepaint(super::menus::record_menu_owner(&owner))
         .on_prepaint(self.main_hub_card_row_probe(STATIC_ROW_KEY))
@@ -238,7 +246,7 @@ impl GhostexGpuiApp {
                 chief
                     .is_focused
                     .then(|| super::decorations::selected_outline(appearance)),
-                chief_status(chief, scale),
+                chief_status(chief, scale, cx),
             )
             .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();

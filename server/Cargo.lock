@@ -1590,6 +1590,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "rquickjs",
  "rusqlite",
+ "rustix",
  "ruzstd",
  "semver",
  "serde",

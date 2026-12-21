@@ -1,5 +1,5 @@
-//! Settings > Experience: a preview of Ghostex on top, the three levels for the whole app under
-//! it, then one row per area (the chat box, the chat, the sessions list) that says in plain words
+//! Settings > Experience: a pinned preview beside or above the three levels for the whole app,
+//! then one row per area (the chat box, the chat, the sessions list) that says in plain words
 //! what its level shows, with Chill, Regular, Advanced and Custom. Picking any of them, or
 //! flipping one of an area's Custom switches, only tries it on the preview; Apply saves what was
 //! tried and Cancel puts the saved settings back (`draft.rs`). The presets and the user's earlier
@@ -11,13 +11,14 @@ use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
     ButtonVariant, ROW_GAP, ROW_PADDING_X, RowCardTone, RowSpec, custom_note, reset_key, row_card,
-    select_field, settings_button, settings_section, settings_section_heading,
-    settings_segmented_repress, toggle_field_with, with_row_card,
+    select_field, settings_button, settings_section, settings_section_heading, settings_select,
+    toggle_field_with, with_row_card,
 };
 use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::{SettingsStore, SettingsValues};
 use super::super::{GeneralCx, GeneralTab};
+use super::layout::Layout;
 use super::preview::{PreviewState, preview};
 use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use ghostex_settings_catalog::experience::{self, AREAS, Area, Preset};
@@ -118,14 +119,9 @@ pub(in super::super) fn sections(
     }
     let mut blocks = Vec::new();
     blocks.extend(language_section(page, g, window, cx));
-    if g.visible(SECTION, "experiencePreset") {
-        // The preview stays on top while only the rows under it scroll (page.rs).
-        page.pinned = Some(PinnedPreview::Top(preview_card(page, &g.p, &saved, cx)));
-        blocks.push(PageBlock::section(
-            SECTION,
-            level_cards(page, &g.p, &saved, cx),
-        ));
-    }
+    let size = window.viewport_size();
+    let layout = Layout::for_window(size.width.into(), size.height.into());
+    let show_levels = g.visible(SECTION, "experiencePreset");
     let rows: Vec<AnyElement> = [
         ("chatBox", "experienceChatBox"),
         ("chat", "experienceChat"),
@@ -134,8 +130,23 @@ pub(in super::super) fn sections(
     .into_iter()
     .filter(|(_, key)| g.visible(SECTION, key))
     .filter_map(|(area, _)| experience::area(area))
-    .map(|area| area_row(page, &g.p, area, &saved, cx))
+    .map(|area| area_row(page, &g.p, area, &saved, window, cx))
     .collect();
+    // A search can match an area without matching the level cards. The
+    // draft still needs its preview and Cancel/Apply in that case.
+    if show_levels || !rows.is_empty() {
+        let card = preview_card(page, &g.p, &saved, layout, cx);
+        page.pinned = Some(match layout {
+            Layout::Left => PinnedPreview::Left(div().w(px(444.0)).child(card).into_any_element()),
+            Layout::Top => PinnedPreview::Top(card),
+        });
+    }
+    if show_levels {
+        blocks.push(PageBlock::section(
+            SECTION,
+            level_cards(page, &g.p, &saved, layout, cx),
+        ));
+    }
     blocks.extend(
         settings_section(
             &g.p,
@@ -251,6 +262,7 @@ fn preview_card(
     page: &GeneralTab,
     p: &SettingsPalette,
     saved: &SettingsValues,
+    layout: Layout,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let draft = &page.experience;
@@ -270,10 +282,8 @@ fn preview_card(
     } else if draft.saved {
         ghostex_i18n::tr("Saved. This is your Ghostex now.").into()
     } else {
-        ghostex_i18n::tr(
-            "This is your Ghostex now. Pick a level or a switch below to try it here first.",
-        )
-        .into()
+        ghostex_i18n::tr("This is your Ghostex now. Pick a level or a switch to try it here first.")
+            .into()
     };
     // Picking Advanced for the whole app shows the Power User Flags; leaving it hides them.
     let flags_chip = changed
@@ -316,7 +326,7 @@ fn preview_card(
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
-        .child(preview(p, &state))
+        .child(preview(p, &state, layout))
         .child(
             h_flex()
                 .w_full()
@@ -365,8 +375,9 @@ fn preview_card(
                     .w_full()
                     .px(px(4.0))
                     .pb(px(2.0))
-                    .flex_wrap()
                     .gap(px(4.0))
+                    .id("experience-changes")
+                    .overflow_x_scroll()
                     .children(chips),
             )
         })
@@ -404,6 +415,7 @@ fn level_cards(
     page: &GeneralTab,
     p: &SettingsPalette,
     saved: &SettingsValues,
+    layout: Layout,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let draft = &page.experience;
@@ -421,10 +433,10 @@ fn level_cards(
             .role(gpui::Role::RadioButton)
             .aria_label(preset.label())
             .aria_toggled(a11y_toggled(selected))
-            .flex_1()
+            .when(layout == Layout::Top, |this| this.flex_1())
             .min_w_0()
             .px(px(14.0))
-            .py(px(12.0))
+            .py(px(8.0))
             .rounded(px(12.0))
             .border_1()
             .border_color(hsla(p.hairline))
@@ -476,7 +488,7 @@ fn level_cards(
             tried.is_none().then(|| custom_note(p)),
         ))
         .child(
-            h_flex()
+            div().flex().when(layout == Layout::Left, |this| this.flex_col())
                 .w_full()
                 .gap(px(10.0))
                 .items_stretch()
@@ -487,15 +499,34 @@ fn level_cards(
 
 /// One area: its name, what its level shows, the levels and Custom, and its switches.
 fn area_row(
-    page: &GeneralTab,
+    page: &mut GeneralTab,
     p: &SettingsPalette,
     area: &'static Area,
     saved: &SettingsValues,
+    window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
+    let level = experience::shown(area, &|key| page.experience.value(saved, key));
+    // Show the matching level even while Custom is expanded.
+    let selected = level.map(Preset::id).unwrap_or("custom");
+    let control = settings_select(
+        page,
+        p,
+        format!("experience-{}", area.id),
+        &level_options(),
+        selected,
+        Some(126.0),
+        false,
+        None,
+        move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
+            Some(preset) => try_writes(page, experience::writes(area, preset), cx),
+            None => toggle_custom(page, area.id, cx),
+        },
+        window,
+        cx,
+    );
     let draft = &page.experience;
     let value = |key: &str| draft.value(saved, key);
-    let level = experience::shown(area, &value);
     let motion = draft.custom.get(area.id);
     let words: SharedString = match level {
         Some(level) => ghostex_i18n::tr(area.words[level as usize]).into(),
@@ -505,20 +536,6 @@ fn area_row(
         area.controls
             .iter()
             .map(|control| chip(p, control.label, control.shown(&value(control.key)))),
-    );
-    // The level the area matches stays pressed while its switches are open; Custom is pressed
-    // only when it matches none, and a click on Custom opens or closes the switches either way.
-    let selected = level.map(Preset::id).unwrap_or("custom");
-    let control = settings_segmented_repress(
-        p,
-        area.id,
-        &level_options(),
-        Some(selected),
-        move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
-            Some(preset) => try_writes(page, experience::writes(area, preset), cx),
-            None => toggle_custom(page, area.id, cx),
-        },
-        cx,
     );
     let header = h_flex()
         .w_full()

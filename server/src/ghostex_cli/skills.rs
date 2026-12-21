@@ -351,10 +351,7 @@ pub fn install_computer_use_skill_command(args: &[String]) -> CliResult<()> {
     install_cua_driver_skill(args)
 }
 
-/// How to drive Mac apps on SpaceO's hidden displays (spaceo_guide.md), which `ghostex spaceo guide` prints.
-///
-/// CDXC:AgentSkills 2026-11-20 DECISION:
-/// User (Q4262 "B"): Ghostex's own skills are retired for CLI help; the `ghostex-spaceo` skill's text lives here now.
+/// Keep the existing guide command available for private preview safety.
 const SPACEO_GUIDE_MD: &str = include_str!("spaceo_guide.md");
 
 pub fn spaceo_command(args: &[String]) -> CliResult<()> {
@@ -380,7 +377,7 @@ pub fn spaceo_command(args: &[String]) -> CliResult<()> {
 /// CDXC:ManagedTools 2026-10-14 DECISION:
 /// User: "SpaceO is macOS-only for now": on Windows and Linux every SpaceO surface is hidden, and the CLI refuses with a clear "SpaceO is only available on macOS" instead of failing oddly.
 pub fn install_spaceo_skill_command(args: &[String]) -> CliResult<()> {
-    retired_skill_install(args, GHOSTEX_SPACEO_SKILL_NAME, "`ghostex spaceo guide`")
+    retired_skill_install(args, GHOSTEX_SPACEO_SKILL_NAME, "`ghostex guide`")
 }
 
 pub fn cli_command(args: &[String]) -> CliResult<()> {

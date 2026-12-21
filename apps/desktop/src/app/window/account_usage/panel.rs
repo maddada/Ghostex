@@ -474,15 +474,35 @@ impl AccountUsagePanel {
         let p = self.palette;
         // CDXC:AgentProviders 2026-10-31 DECISION:
         // User: "please dont say live limits here, isntead just show updated how long ago (15 seconds ago etc). keep it short tho (not full actual time etc)". The row names the reading's age, so the clock-time tooltip goes. This keeps the 2026-10-11 rule that the card must not contradict itself: when gxserver marks the reading stale (refreshing has failed since it was taken) the same words show in amber.
-        let color = if self.account["usageStale"] == true {
-            amber()
-        } else {
-            p.accent_text
-        };
+        let stamp = text(&self.account, "usageUpdatedAt");
+        let old = crate::app::titlebar::account_readings::overdue(&self.account, self.now);
+        let stale = self.account["usageStale"] == true;
+        let color = if stale || old { amber() } else { p.accent_text };
         let age = if self.refreshing {
             "Refreshing…".to_string()
         } else {
-            updated_age(text(&self.account, "usageUpdatedAt"), self.now)
+            let age = updated_age(stamp, self.now);
+            let source = text(&self.account, "readingFrom");
+            let reason = if self.account["readingOffline"] == true {
+                "Offline"
+            } else if self.account["signedOutHere"] == true && !old && !stale {
+                "Signed out here"
+            } else if stale && self.account["provider"] == "claude" {
+                "Refresh failed"
+            } else if old {
+                "No newer reading"
+            } else {
+                ""
+            };
+            if reason.is_empty() && source.is_empty() {
+                age
+            } else {
+                [reason, source, age.trim_start_matches("Updated ")]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
         };
         let reading = h_flex()
             .id("account-usage-refresh")
@@ -493,7 +513,14 @@ impl AccountUsagePanel {
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(div().size(px(6.0)).rounded_full().bg(color))
-            .child(age);
+            .child(
+                div()
+                    .max_w(px(220.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(age),
+            );
         // Refresh now (CDXC:AgentProviders 2026-11-13 in server/src/accounts/usage_screen.rs): a
         // Claude account's limits are read off Claude Code's own usage screen, a Codex account's
         // from its usage service.
@@ -538,10 +565,14 @@ impl AccountUsagePanel {
         }
         self.refreshing = true;
         cx.notify();
-        let (id, app, panel) = (self.id, self.main_app.clone(), cx.entity().downgrade());
+        let key = self.account["readingKey"]
+            .as_str()
+            .unwrap_or(self.id.as_str())
+            .to_owned();
+        let (app, panel) = (self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(id.as_str(), cx, move |cx| {
+                app.refresh_account_usage_now(&key, cx, move |cx| {
                     let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
                 });
             });
@@ -934,8 +965,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
     let codex = text(&account, "provider") == "codex";
     let provider = super::provider::UsageProvider::of(&account);
     let windows = array(&account, "usage");
-    let scoped = windows.iter().any(|w| !text(w, "model").is_empty());
-    let bars = 2 + usize::from(!codex && scoped);
+    let bars = crate::app::titlebar::account_readings::limit_rows(windows, codex).len();
     let shown_others = windows
         .iter()
         .filter(|w| w["id"] != "spend")

@@ -664,6 +664,7 @@ impl GhostexGpuiApp {
                 systems.insert(id.clone(), system);
             }
         }
+        systems.extend(self.linked_computer_systems());
         systems
     }
 }

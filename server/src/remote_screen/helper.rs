@@ -48,9 +48,22 @@ pub(crate) struct HelperTarget {
     pub(crate) password: String,
 }
 
-struct RunningHelper {
+struct Capture {
     child: Child,
     target: HelperTarget,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct RunningHelper {
+    capture: Option<Capture>,
+    last_viewer: Instant,
+    viewer_waiting: bool,
     info: ScreenSessionInfo,
 }
 
@@ -182,6 +195,7 @@ fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf
         return Err(io::Error::other(format!("ditto exited with {status}")));
     }
     if app.try_exists()? {
+        super::permissions::remember_previous(&app);
         let from = CString::new(copy.as_os_str().as_bytes())?;
         let to = CString::new(app.as_os_str().as_bytes())?;
         // SAFETY: both paths are live NUL-terminated strings. The old copy goes into staging.
@@ -195,51 +209,56 @@ fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf
     Ok(app)
 }
 
-/// The running session, after dropping one whose helper has exited.
+mod recovery;
+pub(super) use recovery::{refresh, waiting};
+
 pub(crate) fn current() -> Option<ScreenSessionInfo> {
     let mut guard = running();
-    if let Some(helper) = guard.as_mut() {
-        if !matches!(helper.child.try_wait(), Ok(None)) {
+    let session = guard.as_mut()?;
+    if session
+        .capture
+        .as_mut()
+        .is_some_and(|c| !matches!(c.child.try_wait(), Ok(None)))
+    {
+        // macOS can terminate the process as the grant changes. Keep the ticket until
+        // the next fresh check can distinguish a revocation from a crash.
+        if !cfg!(target_os = "macos") {
             *guard = None;
+            return None;
         }
     }
-    guard.as_ref().map(|helper| helper.info.clone())
+    Some(session.info.clone())
 }
 
-/// Takes the problem `code` off the running stream with this ticket; whether it had it.
-pub(crate) fn clear_problem(ticket: &str, code: &str) -> bool {
+impl RunningHelper {
+    fn matches(&self, ticket: &str) -> bool {
+        let expected = self.info.ticket.as_bytes();
+        ticket.len() == expected.len() && bool::from(ticket.as_bytes().ct_eq(expected))
+    }
+}
+
+fn live_target(ticket: Option<&str>) -> Option<HelperTarget> {
     let mut guard = running();
-    let Some(helper) = guard.as_mut().filter(|helper| helper.info.ticket == ticket) else {
-        return false;
-    };
-    let before = helper.info.problems.len();
-    helper.info.problems.retain(|problem| problem.code != code);
-    helper.info.problems.len() != before
+    let session = guard.as_mut()?;
+    if ticket.is_some_and(|ticket| !session.matches(ticket)) {
+        return None;
+    }
+    let capture = session.capture.as_mut()?;
+    if !matches!(capture.child.try_wait(), Ok(None)) {
+        if !cfg!(target_os = "macos") {
+            *guard = None;
+        }
+        return None;
+    }
+    Some(capture.target.clone())
 }
 
-/// The helper behind `ticket`, compared in constant time.
 pub(crate) fn target_for_ticket(ticket: &str) -> Option<HelperTarget> {
-    let mut guard = running();
-    let helper = guard.as_mut()?;
-    if !matches!(helper.child.try_wait(), Ok(None)) {
-        *guard = None;
-        return None;
-    }
-    let expected = helper.info.ticket.as_bytes();
-    let matches = ticket.len() == expected.len() && bool::from(ticket.as_bytes().ct_eq(expected));
-    matches.then(|| helper.target.clone())
+    live_target(Some(ticket))
 }
 
-/// The running helper's loopback target, for internal gxserver calls (displays, screenshot, wait,
-/// and gated agent input).
 pub(crate) fn active_target() -> Option<HelperTarget> {
-    let mut guard = running();
-    let helper = guard.as_mut()?;
-    if !matches!(helper.child.try_wait(), Ok(None)) {
-        *guard = None;
-        return None;
-    }
-    Some(helper.target.clone())
+    live_target(None)
 }
 
 /// Lets the running helper's viewers hear this computer, or stops their sound at once.
@@ -251,7 +270,7 @@ pub(crate) fn active_target() -> Option<HelperTarget> {
 pub(crate) fn sync_sound(paths: &GxserverPaths) {
     if let Some(stdin) = running()
         .as_mut()
-        .and_then(|helper| helper.child.stdin.as_mut())
+        .and_then(|helper| helper.capture.as_mut()?.child.stdin.as_mut())
     {
         // Read under the same lock as the write: two callers at once must not leave the helper with
         // the older choice.
@@ -266,7 +285,7 @@ pub(crate) fn sync_sound(paths: &GxserverPaths) {
 pub(crate) fn sync_quality(paths: &GxserverPaths) {
     if let Some(stdin) = running()
         .as_mut()
-        .and_then(|helper| helper.child.stdin.as_mut())
+        .and_then(|helper| helper.capture.as_mut()?.child.stdin.as_mut())
     {
         let fps = super::gate::remote_screen_quality(paths).motion_framerate();
         let line = format!("motion-framerate {fps}\n");
@@ -360,7 +379,18 @@ pub(crate) async fn start(
     paths: &GxserverPaths,
     options: StartOptions,
 ) -> Result<ScreenSessionInfo, StartError> {
+    start_viewer(paths, options, None).await
+}
+
+pub(super) async fn start_viewer(
+    paths: &GxserverPaths,
+    options: StartOptions,
+    grants: Option<super::permissions::Permissions>,
+) -> Result<ScreenSessionInfo, StartError> {
     let _starting = STARTING.lock().await;
+    if grants.is_some() && !super::gate::remote_screen_enabled(paths) {
+        return Err(StartError::Failed("Remote screen is off.".into()));
+    }
     if let Some(info) = current() {
         // CDXC:RemoteScreen 2026-11-26 WHY: one helper streams one size, so a viewer asking for
         // another (the phone's ~1080p after the desktop's full size, or view-only) restarts it with
@@ -370,10 +400,63 @@ pub(crate) async fn start(
             && info.display == options.display
             && info.max_pixels == options.max_pixels
         {
+            if let Some(now) = grants {
+                if let Some(s) = running().as_mut() {
+                    s.update_notice(now);
+                    if !now.screen_recording {
+                        s.viewer_waiting = false;
+                        s.capture.take();
+                        s.last_viewer = Instant::now();
+                    }
+                    return Ok(s.info.clone());
+                }
+            }
             return Ok(info);
         }
         stop();
     }
+    let (capture, problems) = if grants.is_some_and(|p| !p.screen_recording) {
+        (None, Vec::new())
+    } else {
+        let (capture, problems) = launch(paths, &options).await?;
+        (Some(capture), problems)
+    };
+    let ticket = random_hex(32);
+    let info = ScreenSessionInfo {
+        ticket,
+        view_only: options.view_only,
+        started_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as u64)
+            .unwrap_or(0),
+        display: options.display,
+        max_pixels: options.max_pixels,
+        viewer_device_id: options.viewer_device_id,
+        viewer_name: options.viewer_name,
+        problems,
+    };
+    if grants.is_some() && !super::gate::remote_screen_enabled(paths) {
+        return Err(StartError::Failed("Remote screen is off.".into()));
+    }
+    let mut session = RunningHelper {
+        capture,
+        last_viewer: Instant::now(),
+        viewer_waiting: false,
+        info,
+    };
+    if let Some(now) = grants {
+        session.update_notice(now);
+    }
+    let info = session.info.clone();
+    *running() = Some(session);
+    sync_sound(paths);
+    Ok(info)
+}
+
+async fn launch(
+    paths: &GxserverPaths,
+    options: &StartOptions,
+) -> Result<(Capture, Vec<super::diagnose::Problem>), StartError> {
     use_logs_dir(paths);
     let Some(binary) = helper_binary() else {
         trail("start refused: this Ghostex has no screen helper");
@@ -387,7 +470,6 @@ pub(crate) async fn start(
     ));
     let port = free_loopback_port().map_err(|error| StartError::Failed(error.to_string()))?;
     let password = random_hex(32);
-    let ticket = random_hex(32);
     let log_path = paths.logs_dir.join(HELPER_LOG_FILE);
     let _ = std::fs::create_dir_all(&paths.logs_dir);
     let log = OpenOptions::new()
@@ -435,6 +517,8 @@ pub(crate) async fn start(
         let token_path = super::gate::portal_token_path(paths);
         command.arg(format!("--portal-token-file={}", token_path.display()));
     }
+    #[cfg(target_os = "macos")]
+    command.env("GHOSTEX_SCREEN_GUIDED", "1");
     let mut child = command.spawn().map_err(|error| {
         StartError::Failed(format!("Could not start {}: {error}", binary.display()))
     })?;
@@ -465,14 +549,12 @@ pub(crate) async fn start(
             let _ = child.kill();
             let _ = child.wait();
             trail(&format!("start failed: {message}"));
-            let problems = super::diagnose::from_helper_log(&log_since(&log_path, log_start));
+            let log = log_since(&log_path, log_start);
+            let problems = super::diagnose::from_helper_log(&log);
             if problems.iter().any(|problem| problem.blocking) {
                 return Err(StartError::Diagnosed(problems));
             }
-            return Err(StartError::Failed(format!(
-                "{message} {}",
-                log_tail(&log_path)
-            )));
+            return Err(StartError::Failed(format!("{message} {}", log_tail(&log))));
         }
     };
     trail("the screen helper is ready");
@@ -480,37 +562,17 @@ pub(crate) async fn start(
         .into_iter()
         .filter(|problem| !problem.blocking)
         .collect();
-    let info = ScreenSessionInfo {
-        ticket,
-        view_only: options.view_only,
-        started_at_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis() as u64)
-            .unwrap_or(0),
-        display: options.display,
-        max_pixels: options.max_pixels,
-        viewer_device_id: options.viewer_device_id,
-        viewer_name: options.viewer_name,
+    Ok((
+        Capture {
+            child,
+            target: HelperTarget { port, password },
+        },
         problems,
-    };
-    *running() = Some(RunningHelper {
-        child,
-        target: HelperTarget { port, password },
-        info: info.clone(),
-    });
-    // The switch may have moved while the helper started.
-    sync_sound(paths);
-    Ok(info)
+    ))
 }
 
-/// Stops the helper; every viewer's stream ends with it. Whether one was running.
 pub(crate) fn stop() -> bool {
-    let Some(mut helper) = running().take() else {
-        return false;
-    };
-    let _ = helper.child.kill();
-    let _ = helper.child.wait();
-    true
+    running().take().is_some()
 }
 
 fn free_loopback_port() -> std::io::Result<u16> {
@@ -541,8 +603,7 @@ fn log_since(path: &std::path::Path, start: u64) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-fn log_tail(path: &std::path::Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+fn log_tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().rev().take(5).collect();
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }

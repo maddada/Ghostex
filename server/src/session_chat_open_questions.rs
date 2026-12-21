@@ -48,7 +48,8 @@ use crate::storage::open_gxserver_database;
 mod answers_sent;
 mod tag_question;
 pub(crate) use answers_sent::{
-    mark as mark_answers_sent, refresh_soon, take_back as take_back_answers_sent,
+    mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
+    take_back as take_back_answers_sent,
 };
 pub(crate) use tag_question::chat_question;
 
@@ -373,6 +374,7 @@ fn recorded_count(session: &Value, ids_key: &str, count_key: &str, read: &[Strin
                 && !removed.iter().any(|skip| skip == id)
                 && !opened.iter().any(|skip| skip.eq_ignore_ascii_case(id))
                 && !read.iter().any(|skip| skip.eq_ignore_ascii_case(id))
+                && !crate::session_chat_resources::is_page_answered_immediately(id)
         })
         .count();
     if remaining == 0 {
@@ -575,6 +577,7 @@ fn write_id_list(
         )?
     };
     if changed > 0 {
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
         if let Some(session) = repository.get_session(project_id, session_id)? {
             crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
@@ -611,6 +614,7 @@ pub(crate) fn set_later(
         }
     }
     write_until(&db, project_id, session_id, &until)?;
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     if let Some(at) = ends_at {
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
@@ -622,6 +626,7 @@ pub(crate) fn set_later(
         let mut shutdown = state.shutdown_tx.subscribe();
         let wait_ms = (at - now_ms()).max(0) as u64 + 500;
         let run_wake = move || {
+            crate::session_chat_queue::bump_inbox_version(&project_id, &session_id);
             if let Ok(db) = open_gxserver_database(&state.paths) {
                 let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
                 if let Ok(Some(session)) = repository.get_session(&project_id, &session_id) {
@@ -761,6 +766,7 @@ pub(crate) fn unset_removed(
         removed.retain(|known| known != id);
         if removed.len() != before {
             remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
+            crate::session_chat_resources::forget_page_answered_immediately(id);
             crate::session_chat_resources::invalidate_cache();
             write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
             true

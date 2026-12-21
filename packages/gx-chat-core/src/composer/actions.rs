@@ -615,6 +615,10 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
             }
             None => return Vec::new(),
         };
+        if command.name == "secret" && state.session.can_attach_secret {
+            crate::extras::secret_requests::open_attachment(state);
+            return apply_suggestion_completion(state, String::new(), 0, true);
+        }
         if command.insert_text.is_none()
             && key == Some("enter")
             && state.composer.suggestions.text == format!("/{}", command.name)
@@ -850,7 +854,9 @@ fn save_draft(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let content = string_param(action, "content");
     track_draft_attachments(state, content);
     // Text that looks like a key is never saved as a draft (`draft_sync::keeps_out_of_drafts`).
-    if crate::composer::draft_sync::keeps_out_of_drafts(content) {
+    if !state.composer.transport.set_draft
+        || crate::composer::draft_sync::keeps_out_of_drafts(content)
+    {
         crate::composer::draft_sync::cancel_pending_push(state);
         return Vec::new();
     }
@@ -955,6 +961,7 @@ fn open_reference(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         )];
     }
     match classify_link_href(href) {
+        LinkTarget::File(path) if crate::composer::links::private_secret_file(&path) => Vec::new(),
         LinkTarget::File(path) => {
             let position = file_position_from_href(href);
             vec![Effect::Open(crate::effect::OpenTarget::File {
