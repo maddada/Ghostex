@@ -91,6 +91,8 @@ struct SessionQueueGate {
     /// The head row whose last try found only a shell in the agent's terminal: its input-box
     /// wait says the agent isn't running.
     agent_not_running: Option<String>,
+    /// The report whose last guarded paste found a draft in the terminal.
+    terminal_draft: Option<String>,
 }
 
 /// A blocking notice fails the head row only when it is still on screen this long after a fresh
@@ -1028,7 +1030,11 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::Settling);
         }
         if self.composer_holds.waiting(key, &head.id, now) {
-            let reason = if acp_session {
+            let reason = if self.gates.lock().is_ok_and(|gates| {
+                gates.get(key).and_then(|gate| gate.terminal_draft.as_ref()) == Some(&head.id)
+            }) {
+                WaitReason::TerminalDraft
+            } else if acp_session {
                 if prompt_waits {
                     WaitReason::Answer
                 } else if working {

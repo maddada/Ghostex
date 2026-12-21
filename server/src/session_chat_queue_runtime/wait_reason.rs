@@ -76,6 +76,7 @@ pub(super) enum WaitReason {
     Starting,
     Compacting,
     Working,
+    TerminalDraft,
     Answer,
     Settling,
     InputBox(InputBoxStep),
@@ -107,6 +108,7 @@ impl WaitReason {
             Self::Starting => "Waiting for the agent to start.",
             Self::Compacting => "Waiting for the agent to finish compacting the conversation.",
             Self::Working => "Delivers when the current reply ends.",
+            Self::TerminalDraft => "Sends when you finish typing and the terminal input is empty.",
             Self::Answer => "Waiting for you to answer the agent's question.",
             Self::Settling => "Delivers once the current reply finishes.",
             Self::InputBox(InputBoxStep::Reading) => {
@@ -143,6 +145,7 @@ impl WaitReason {
             Self::Starting => "Starting",
             Self::Compacting => "Compacting",
             Self::Working => "Agent working",
+            Self::TerminalDraft => "Unsent text",
             Self::Answer => "Needs your answer",
             Self::Settling => "Finishing reply",
             Self::InputBox(InputBoxStep::Reading) => "Reading screen",
@@ -167,6 +170,7 @@ impl WaitReason {
             Self::Starting => "starting",
             Self::Compacting => "compacting",
             Self::Working => "working",
+            Self::TerminalDraft => "terminalDraft",
             Self::Answer => "answer",
             Self::Settling => "settling",
             Self::InputBox(_) | Self::Retrying | Self::AgentNotRunning => "inputBox",
@@ -183,7 +187,11 @@ impl WaitReason {
     pub(super) fn shown_at_once(&self) -> bool {
         matches!(
             self,
-            Self::MissingLogin | Self::AccountRecovery | Self::AgentUpdating | Self::AgentExited
+            Self::MissingLogin
+                | Self::AccountRecovery
+                | Self::AgentUpdating
+                | Self::AgentExited
+                | Self::TerminalDraft
         )
     }
 

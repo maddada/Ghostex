@@ -1135,7 +1135,10 @@ async fn send_session_chat_message_locked(
         }
     };
     let target = resolve_session_chat_send_target(state, &params, "sendSessionChatMessage")?;
-    let draft_before_send = if source == SessionChatMessageSource::Composer {
+    let incoming_report = draft_version.is_none()
+        && !own_words
+        && crate::coordinators::split_agent_message(text).is_some();
+    let draft_before_send = if source == SessionChatMessageSource::Composer && !incoming_report {
         open_gxserver_database(&state.paths).ok().and_then(|db| {
             read_session_chat_queue_snapshot_with(&db, &target.project_id, &target.session_id).draft
         })
@@ -1780,19 +1783,25 @@ async fn send_session_chat_message_locked(
         .await
     };
     /*
-    Chat owns the terminal composer when it sends. Discard anything already
+    The user's Chat send owns the terminal composer. Discard anything already
     sitting on that hidden input line instead of turning it into a user-facing
     Saved Prompt: `build_session_chat_message_steps` starts with the measured
     agent-specific clear, verifies it where supported, and only then pastes this message.
     Terminal -> Chat view switching remains the separate, loss-safe draft
     transfer path for text the user actually wants to carry between views.
     */
-    let mut steps = crate::session_chat_send::build_session_chat_message_steps(
-        terminal_agent.as_deref(),
-        text,
-        image_paths,
-        dismiss_claude_panel,
-    );
+    // A Grok report needs the terminal only while it is free (grok_report_steps).
+    let mut steps =
+        if incoming_report && terminal_agent.as_deref() == Some("grok") && image_paths.is_empty() {
+            crate::session_chat_send::grok_report_steps(text)
+        } else {
+            crate::session_chat_send::build_session_chat_message_steps(
+                terminal_agent.as_deref(),
+                text,
+                image_paths,
+                dismiss_claude_panel,
+            )
+        };
     if terminal_agent.as_deref() == Some("claude") {
         crate::session_chat_send::remember_claude_sent_pictures(
             &target.project_id,
@@ -2086,6 +2095,12 @@ async fn send_session_chat_message_locked(
                     ),
                 );
             }
+        }
+        if error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT,
+                message: error.message,
+            });
         }
         // CDXC:SessionChat 2026-08-26: the in-worker wait raises
         // the same code the pre-send gate does, so a client has one case to

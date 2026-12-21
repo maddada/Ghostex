@@ -518,6 +518,8 @@ pub struct SessionChatQueueDelivery {
     /// The hold was a running Native agent that must finish its current reply first: waits
     /// without spending the missing-input-box budget.
     pub held_for_busy: bool,
+    /// A report can go as soon as the user finishes editing in the terminal.
+    pub held_for_draft: bool,
     /// The hold was the send's guard finding only a shell in the agent's terminal: the row says
     /// the agent isn't running instead of that its input box is hidden.
     pub held_agent_not_running: bool,
@@ -847,6 +849,7 @@ pub async fn deliver_session_chat_queued_prompt(
                 held: true,
                 held_for_prompt: false,
                 held_for_busy: false,
+                held_for_draft: false,
                 held_agent_not_running: false,
                 error_message: None,
                 snapshot: read_snapshot(&db, project_id, session_id)?,
@@ -962,6 +965,9 @@ impl ClaimedDelivery {
         )
         .await;
         let db = open_gxserver_database(paths).map_err(internal_error)?;
+        let held_for_draft = outcome.as_ref().err().is_some_and(|error| {
+            error.code == crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
+        });
         let (held, held_for_prompt, held_for_busy, error_message, snapshot) =
             with_write_tx(&db, |db| {
                 let mut held = false;
@@ -984,6 +990,7 @@ impl ClaimedDelivery {
                         if (hold_when_composer_missing && error.code == "composerNotReady")
                             || held_for_prompt
                             || held_for_busy
+                            || held_for_draft
                             || error.code
                                 == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
                     {
@@ -1069,6 +1076,7 @@ impl ClaimedDelivery {
             held,
             held_for_prompt,
             held_for_busy,
+            held_for_draft,
             held_agent_not_running,
             error_message,
             snapshot,

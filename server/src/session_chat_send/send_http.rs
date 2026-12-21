@@ -791,7 +791,13 @@ pub(super) async fn send_session_chat_message_attempt(
                 json!({ "queued": true, "textBytes": text_bytes }),
             ),
         ),
-        Err(error) if error.code == crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY => {
+        Err(error)
+            if matches!(
+                error.code,
+                crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+                    | crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
+            ) =>
+        {
             crate::session_chat_send_wake::queue_startup_send_with_reason(
                 state,
                 endpoint_path,
