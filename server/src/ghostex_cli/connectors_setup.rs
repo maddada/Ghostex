@@ -265,7 +265,7 @@ fn own_reach(
         let label = text(agent, "/label");
         if ways.contains(&"claudeAi") {
             reach.push(format!(
-                "{label}: its own claude.ai connector (it wins over the hub's)"
+                "{label}: its own claude.ai connector too (both load)"
             ));
         } else if ways.contains(&"own") {
             reach.push(format!("{label}: its own MCP settings"));
@@ -303,7 +303,7 @@ fn best_way(service: &Service, composio_signed_in: bool) -> (Vec<String>, String
         ),
         "custom" => (
             vec![
-                "A server by its address is added by the user: Settings > Connectors > By app > Add app > Custom MCP server.".to_string(),
+                "A server by its address is added by the user: Settings > Connectors > Connect app > Custom MCP server.".to_string(),
             ],
             "ghostex connectors open services".to_string(),
         ),

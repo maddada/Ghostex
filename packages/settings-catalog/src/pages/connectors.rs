@@ -1,7 +1,8 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings › Connectors (the Connectors Hub: By app, By account, Sign-ins and Rules), shown only
-/// while its switch in Settings > Extensions > Experimental is on.
+/// Settings › Connectors (the Connectors Hub: a home list of the apps agents can use, with an app's,
+/// an agent's, the sign-ins' and the rules' own views), shown only while its switch in Settings >
+/// Extensions > Experimental is on.
 pub(crate) fn page() -> Page {
     Page {
         id: "connectors",
@@ -20,17 +21,17 @@ pub(crate) fn page() -> Page {
 pub(crate) fn map() -> Section {
     section(
         "map",
-        "By app",
+        "Apps your agents use",
         vec![
             row(
                 "connectorsMap",
-                "By app and By account",
-                "Open an app to see who can use it. Switch to By account for one agent or Compare all for the full connectors map. A Claude login with its own claude.ai connection skips the shared copy.",
+                "Shared with all agents and Built into your agents",
+                "The apps every agent gets, then each agent with the connectors and servers it has in its own settings. Open an app or an agent to see who can use what. An agent's own copy of an app loads next to the shared one.",
             ),
             row(
                 "connectorsFoundInAgents",
-                "Agent settings",
-                "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.",
+                "Agents' own settings",
+                "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Share with all agents to connect the service once for every agent.",
             ),
         ],
     )
@@ -39,22 +40,22 @@ pub(crate) fn map() -> Section {
 pub(crate) fn services() -> Section {
     section(
         "services",
-        "Manage connections",
+        "Connect app",
         vec![
             row(
                 "connectorsConnectService",
-                "Add app",
-                "Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup. Manage connections lists shared services, including custom MCP servers.",
+                "Connect app",
+                "Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup, and apps already shared say Added. Any MCP server can be added by its address.",
             ),
             row(
                 "composioApps",
                 "Composio apps",
-                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents. Disconnect one from its page under Shared with all agents.",
             ),
             row(
                 "executorApps",
                 "Executor apps",
-                "The apps the Executor CLI reaches; add apps and their accounts in Executor itself.",
+                "The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.",
             ),
         ],
     )
@@ -68,7 +69,7 @@ pub(crate) fn composio() -> Section {
             row(
                 "composioSignIn",
                 "Composio sign-in",
-                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.",
+                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.",
             ),
         ],
     )
@@ -106,7 +107,7 @@ pub(crate) fn rules() -> Section {
             row(
                 "connectorRulesTools",
                 "Rules for one tool",
-                "The tools set to always allow or never run, for example after Always allow on a card.",
+                "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
             ),
         ],
     )

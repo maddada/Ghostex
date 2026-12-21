@@ -1144,18 +1144,18 @@ How to use this file:
 - **Team-flow steps** `teamFlowSteps` (Settings UI row without a settings key; use `ghostex settings open`): The steps each ticket shows in the Issues view, shared by the whole team: reorder, rename, remove or add them, or reset to the default. Only the team's owners can change them.
 ## Connectors (tab `connectors`)
 
-### By app
+### Apps your agents use
 
-- **By app and By account** `connectorsMap` (Settings UI row without a settings key; use `ghostex settings open`): Open an app to see who can use it. Switch to By account for one agent or Compare all for the full connectors map. A Claude login with its own claude.ai connection skips the shared copy.
-- **Agent settings** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.
-### Manage connections
+- **Shared with all agents and Built into your agents** `connectorsMap` (Settings UI row without a settings key; use `ghostex settings open`): The apps every agent gets, then each agent with the connectors and servers it has in its own settings. Open an app or an agent to see who can use what. An agent's own copy of an app loads next to the shared one.
+- **Agents' own settings** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Share with all agents to connect the service once for every agent.
+### Connect app
 
-- **Add app** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup. Manage connections lists shared services, including custom MCP servers.
-- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
-- **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches; add apps and their accounts in Executor itself.
+- **Connect app** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup, and apps already shared say Added. Any MCP server can be added by its address.
+- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents. Disconnect one from its page under Shared with all agents.
+- **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
 ### Composio
 
-- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.
+- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.
 ### Executor
 
 - **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.
@@ -1166,7 +1166,7 @@ How to use this file:
 ### When agents change something
 
 - **Ask, Allow or Never** `connectorRulesDefault` (Settings UI row without a settings key; use `ghostex settings open`): What a workspace does before an agent sends, posts, creates, changes or deletes something through a connector: ask on a card, allow it, or never run it.
-- **Rules for one tool** `connectorRulesTools` (Settings UI row without a settings key; use `ghostex settings open`): The tools set to always allow or never run, for example after Always allow on a card.
+- **Rules for one tool** `connectorRulesTools` (Settings UI row without a settings key; use `ghostex settings open`): The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.
 ## Dictation (tab `dictation`)
 
 ### Speech to text

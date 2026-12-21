@@ -22,7 +22,7 @@ pub(crate) use connections::{recheck_connected, recheck_connected_soon, start_co
 pub(crate) use disconnect::disconnect;
 pub(crate) use names::pretty_name;
 pub(crate) use oauth_route::{serve_oauth_redirect, OAUTH_REDIRECT_PATH};
-pub(crate) use read_rule::{call_decision, call_label, rule_tools, toolkit_of, ComposioDecision};
+pub(crate) use read_rule::{call_decision, call_label, rule_tools, ComposioDecision};
 pub(crate) use signin::{sign_in, sign_in_unreadable, sign_out, signed_in};
 pub(crate) use tools::{apps, call_tool, mcp_tools, refresh};
 

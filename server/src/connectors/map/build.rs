@@ -1,9 +1,11 @@
-//! `/api/readConnectorsMap`: Settings > Connectors > Map's answer, per workspace: which services
-//! each agent account reaches and how (through the hub, as its Claude login's own claude.ai
-//! connector, or from its own MCP settings), the services reached two ways, and what the agents'
-//! own settings hold, with Move to hub where a hub source can take it. Computed here so the
-//! desktop, the web build and later the phone show the same map; read-only, and never waits on
-//! Composio.
+//! `/api/readConnectorsMap`: Settings > Connectors' answer, per workspace: which services each
+//! agent account reaches and how (through the hub, as its Claude login's own claude.ai connector,
+//! or from its own MCP settings), and what the agents' own settings hold, with Move to hub where a
+//! hub source can take it. Computed here so the desktop, the web build and the phone show the same
+//! map; read-only, and never waits on Composio.
+//!
+//! CDXC:Connectors 2026-12-21 DECISION:
+//! User (Q2122, "Keep both", settling Q2121): when an agent has its own copy of an app the hub shares (a Claude login's claude.ai connector, or a server in the agent's own settings), both copies load and nothing warns about it: "duplicating the tools is fine since it would unblock the agent and these tools for each connector aren't that heavy anyways since agents use progressive exposure with tool search now". Supersedes Q1102 ("the account's own wins"), which left the hub's copy out for such a Claude login and refused its calls; so a cell lists every way an agent reaches the app, and there is no `leftOut` or `twoWays` any more (older phones read both as false).
 //!
 //! CDXC:Connectors 2026-12-11 DECISION:
 //! User (Connectors Hub, Q1096 A, "Ghostex is the hub"): gxserver's `ghostex-connectors` tool server is the gateway; Composio, Executor, official remote MCP servers, local servers and gh/gws plug in underneath as sources. So the map lists sources by name under one hub column per agent, and an agent's own servers are offered Move to hub rather than Ghostex editing their files.
@@ -150,6 +152,27 @@ struct HubService {
     sources: BTreeSet<String>,
     /// Reached by every agent's environment (gh, gws), not only the agents with the hub's tools.
     every_agent: bool,
+    /// The Composio app that holds it, for Settings' Disconnect.
+    composio_app: Option<String>,
+    /// The remote MCP server connections that reach it (their ids), for Sign in again and Remove.
+    connection_ids: Vec<String>,
+}
+
+/// Adds `source` to the hub's entry for `slug`, which it makes when it has none.
+fn add_to_hub<'a>(
+    hub: &'a mut BTreeMap<String, HubService>,
+    slug: &str,
+    name: &str,
+    source: &str,
+    every_agent: bool,
+) -> &'a mut HubService {
+    let entry = hub.entry(service_key(slug)).or_default();
+    if entry.name.is_empty() {
+        entry.name = service_name(&service_key(slug), name);
+    }
+    entry.sources.insert(source.to_string());
+    entry.every_agent |= every_agent;
+    entry
 }
 
 fn hub_services(
@@ -158,16 +181,8 @@ fn hub_services(
     executor: &Value,
 ) -> BTreeMap<String, HubService> {
     let mut hub: BTreeMap<String, HubService> = BTreeMap::new();
-    let mut add = |slug: &str, name: &str, source: &str, every_agent: bool| {
-        let entry = hub.entry(service_key(slug)).or_default();
-        if entry.name.is_empty() {
-            entry.name = service_name(&service_key(slug), name);
-        }
-        entry.sources.insert(source.to_string());
-        entry.every_agent |= every_agent;
-    };
     for slug in super::super::api::composio_connected_apps(&state.paths, workspace) {
-        add(&slug, "", "Composio", false);
+        add_to_hub(&mut hub, &slug, "", "Composio", false).composio_app = Some(slug.clone());
     }
     if executor.get("usable").and_then(Value::as_bool) == Some(true) {
         for app in executor
@@ -179,7 +194,7 @@ fn hub_services(
             let slug = app.get("slug").and_then(Value::as_str).unwrap_or_default();
             let name = app.get("name").and_then(Value::as_str).unwrap_or_default();
             if !slug.is_empty() {
-                add(slug, name, "Executor", false);
+                add_to_hub(&mut hub, slug, name, "Executor", false);
             }
         }
     }
@@ -188,20 +203,23 @@ fn hub_services(
     let connections = super::super::servers::connections_of(&state.paths, workspace);
     for connection in &connections {
         if connection.ready() {
-            add(
+            add_to_hub(
+                &mut hub,
                 &connection.service,
                 &connection.service_name,
                 &connection.display_name(),
                 false,
-            );
+            )
+            .connection_ids
+            .push(connection.id.clone());
         }
     }
     let cli = super::super::cli::status(&state.paths, workspace);
     if cli.pointer("/gh/signedIn").and_then(Value::as_bool) == Some(true) {
-        add("github", "GitHub", "gh", true);
+        add_to_hub(&mut hub, "github", "GitHub", "gh", true);
     }
     if cli.pointer("/gws/signedIn").and_then(Value::as_bool) == Some(true) {
-        add("googleworkspace", "Google Workspace", "gws", true);
+        add_to_hub(&mut hub, "googleworkspace", "Google Workspace", "gws", true);
     }
     // A custom server's service goes by its host ("mcp.example.com"), which `service_name`
     // can't spell from the key.
@@ -242,30 +260,18 @@ fn workspace_map(
     for (key, service_label) in &services {
         let hub_service = hub.get(key);
         let mut cells = Map::new();
-        let mut row_two_ways = false;
         for column in columns {
-            let has_claude_ai = column.claude_ai.contains_key(key);
-            let in_hub = hub_service.is_some_and(|hub| column.gets_hub() || hub.every_agent);
-            // Decision 7 (own_wins.rs): the login's own claude.ai connector wins over the hub's
-            // Composio or Executor copy; gh and gws reach it through its environment anyway.
-            let left_out =
-                in_hub && has_claude_ai && hub_service.is_some_and(|hub| !hub.every_agent);
             let mut ways = Vec::new();
-            if in_hub && !left_out {
+            if hub_service.is_some_and(|hub| column.gets_hub() || hub.every_agent) {
                 ways.push("hub");
             }
-            if has_claude_ai {
+            if column.claude_ai.contains_key(key) {
                 ways.push("claudeAi");
             }
             if column.own_services().contains(key) {
                 ways.push("own");
             }
-            let two_ways = ways.len() > 1;
-            row_two_ways |= two_ways;
-            cells.insert(
-                column.id.clone(),
-                json!({ "ways": ways, "leftOut": left_out, "twoWays": two_ways }),
-            );
+            cells.insert(column.id.clone(), json!({ "ways": ways }));
         }
         // The Claude logins helper (connectors/claude_logins/): the saved logins without this
         // service on claude.ai, and the service's own MCP server Ghostex can add to a login.
@@ -282,17 +288,17 @@ fn workspace_map(
             "name": service_label,
             "sources": hub_service.map(|hub| hub.sources.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
             "inHub": hub_service.is_some(),
+            "composioApp": hub_service.and_then(|hub| hub.composio_app.clone()),
+            "connectionIds": hub_service.map(|hub| hub.connection_ids.clone()).unwrap_or_default(),
             "cells": cells,
-            "twoWays": row_two_ways,
             "claudeMissing": claude_missing,
             "claudeHas": claude_has,
             "ownServer": super::super::servers::own_server_service(key),
         }));
     }
-    // Rows reached two ways first, then the hub's, then the rest, each by name.
+    // The hub's rows first, then the rest, each by name.
     rows.sort_by_key(|row| {
         (
-            row["twoWays"] != true,
             row["inHub"] != true,
             row["name"].as_str().unwrap_or_default().to_lowercase(),
         )
@@ -317,10 +323,10 @@ fn workspace_map(
                 "path": settings.path.to_string_lossy(),
                 "secretsInline": server.secrets_inline,
                 "inHub": in_hub,
-                "twoWays": in_hub && column.gets_hub(),
                 // Move to hub: connect the service on the hub (its own server where it has one
-                // the hub can sign in to, else Composio), then remove the agent's own copy with
-                // `removeHint` (Ghostex never edits an agent's files).
+                // the hub can sign in to, else Composio). The agent keeps its own copy (Q2122);
+                // `removeHint` is the command that would remove it (Ghostex never edits an
+                // agent's files).
                 "moveToHub": can_move.then(|| match super::super::servers::own_server_service(&server.service) {
                     Some(service) => json!({ "source": "server", "server": service, "needsSignIn": false }),
                     None => json!({
