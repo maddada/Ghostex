@@ -11709,7 +11709,7 @@ while none of its sessions is working, the other tools while no agent is
 working). On Ghostex's own card, and on a remote machine's, it is that
 machine's Keep this machine up to date.
 
-The **update button** (a download arrow) in the chat's top bar, left of the
+The **update button** (a down arrow) in the chat's top bar, left of the
 project name, shows how many updates need you: Ghostex, the agents you use,
 Claude Swap, Codex Swap, Fast Computer Use and SpaceO when installed, the VS
 Code view when it is on, the Chromium runtime, and anything whose update

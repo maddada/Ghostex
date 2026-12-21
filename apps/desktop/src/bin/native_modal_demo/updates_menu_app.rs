@@ -123,6 +123,7 @@ pub(crate) mod actions {
 
 pub(crate) mod consts {
     pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
+    pub(crate) const TITLEBAR_ICON_UPDATE_BUTTON: &str = "titlebar/arrow-down.svg";
     pub(crate) const TITLEBAR_ICON_SETTINGS: &str = "titlebar/settings.svg";
     pub(crate) const TITLEBAR_POPUP_ACTION_ROW_HEIGHT: f32 = 44.0;
     pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 11.0;
