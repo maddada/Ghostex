@@ -1,4 +1,4 @@
-//! App toasts in the page. The desktop draws them in a bottom-centre popup window because native terminal and CEF views cover its work area; the page is one canvas, so the same toast stack (`window/toast.rs`, the desktop's file) is drawn as an overlay at the bottom centre of the shell.
+//! The shared Undo overlay below the header and ordinary notices at the bottom of the page.
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
     div, px,
@@ -22,6 +22,7 @@ use crate::app::window::toast::{
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
     view: Option<Entity<GpuiAppToastWindow>>,
+    undo_view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
 }
@@ -260,30 +261,22 @@ impl GhostexGpuiApp {
                 self.app_notice_insert(notice, cx);
             }
         }
-        let toasts = self.web_host.toasts.toasts.clone();
-        match &self.web_host.toasts.view {
-            Some(view) => view.update(cx, |view, cx| view.set_toasts(toasts, cx)),
-            None if !toasts.is_empty() => {
-                let app = cx.weak_entity();
-                self.web_host.toasts.view = Some(cx.new(|_| GpuiAppToastWindow {
-                    app,
-                    toasts,
-                    hovered_toast_id: None,
-                    hovered_switch_button: None,
-                    blur_region: Vec::new(),
-                }));
-            }
-            None => {}
-        }
-        cx.notify();
+        let state = &mut self.web_host.toasts;
+        let remaining = GpuiAppToastWindow::sync_undo(&mut state.undo_view, &state.toasts, cx);
+        GpuiAppToastWindow::sync_view(&mut state.view, remaining, cx);
     }
 
-    /// The toast stack, bottom-centre over the shell; nothing while there is no toast.
-    pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
+    pub(crate) fn render_web_toasts(&self) -> impl Iterator<Item = AnyElement> {
+        self.web_host
+            .toasts
+            .undo_view
+            .iter()
+            .map(GpuiAppToastWindow::undo_overlay)
+            .chain(self.render_bottom_toasts())
+    }
+
+    fn render_bottom_toasts(&self) -> Option<AnyElement> {
         let toasts = &self.web_host.toasts;
-        if toasts.toasts.is_empty() {
-            return None;
-        }
         let view = toasts.view.clone()?;
         Some(
             div()

@@ -515,6 +515,7 @@ impl GhostexGpuiApp {
                 main_window_display_id,
                 app_toast_window: None,
                 app_toast_view: None,
+                undo_toast_view: None,
                 app_toast_window_height: px(0.0),
                 hovered_app_toast_id: None,
                 app_toast_anchor: None,

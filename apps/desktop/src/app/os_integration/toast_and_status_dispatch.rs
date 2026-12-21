@@ -88,11 +88,21 @@ impl GhostexGpuiApp {
                 self.app_notice_insert(notice, cx);
             }
         }
+        // A removed card gets no pointer-leave event. Sidebar actions reuse one ID, so a stale
+        // hover would hold the next Undo open.
+        if self
+            .hovered_app_toast_id
+            .as_ref()
+            .is_some_and(|id| !self.app_toasts.iter().any(|toast| &toast.id == id))
+        {
+            self.hovered_app_toast_id = None;
+        }
+        let toasts = GpuiAppToastWindow::sync_undo(&mut self.undo_toast_view, &self.app_toasts, cx);
         if crate::app::window::toast::app_toasts_draw_in_window() {
-            self.sync_in_window_app_toasts(cx);
+            GpuiAppToastWindow::sync_view(&mut self.app_toast_view, toasts, cx);
             return;
         }
-        if self.app_toasts.is_empty() {
+        if toasts.is_empty() {
             self.app_toast_window_height = px(0.0);
             if let Some(handle) = self.app_toast_window.take() {
                 let _ = handle.update(cx, |_, toast_window, _| {
@@ -104,8 +114,7 @@ impl GhostexGpuiApp {
         let Some(anchor) = self.app_toast_anchor else {
             return;
         };
-        let stack_height = px(gpui_app_toast_stack_height(&self.app_toasts));
-        let toasts = self.app_toasts.clone();
+        let stack_height = px(gpui_app_toast_stack_height(&toasts));
         if let Some(handle) = self.app_toast_window {
             if self.app_toast_window_height == stack_height {
                 let main_window_native_view = self.parent_ns_view;
@@ -184,35 +193,16 @@ impl GhostexGpuiApp {
         self.app_toast_window_height = stack_height;
     }
 
-    /// The toast stack drawn inside the main window (`app_toasts_draw_in_window`): the same view the
-    /// pop-up window holds, kept as an entity the root draws.
-    fn sync_in_window_app_toasts(&mut self, cx: &mut gpui::Context<Self>) {
-        let toasts = self.app_toasts.clone();
-        match &self.app_toast_view {
-            Some(view) => view.update(cx, |view, cx| view.set_toasts(toasts, cx)),
-            None if !toasts.is_empty() => {
-                let app = cx.weak_entity();
-                self.app_toast_view = Some(cx.new(|_| GpuiAppToastWindow {
-                    app,
-                    toasts,
-                    hovered_toast_id: None,
-                    hovered_switch_button: None,
-                    blur_region: Vec::new(),
-                }));
-            }
-            None => {}
-        }
-        cx.notify();
+    /// Undo stays above the chat controls on every platform. Linux also draws ordinary notices here.
+    pub(crate) fn render_in_window_app_toasts(&self) -> impl Iterator<Item = gpui::AnyElement> {
+        self.undo_toast_view
+            .iter()
+            .map(GpuiAppToastWindow::undo_overlay)
+            .chain(self.render_bottom_toasts())
     }
 
-    /// The in-window toast stack, bottom centre over everything in the window; nothing while there
-    /// is no toast. Its frame covers any web page under it (`page_cover`), which shows its picture
-    /// meanwhile, and takes the pointer so a click on a toast never reaches the pane below.
-    pub(crate) fn render_in_window_app_toasts(&self) -> Option<gpui::AnyElement> {
+    fn render_bottom_toasts(&self) -> Option<gpui::AnyElement> {
         use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
-        if self.app_toasts.is_empty() {
-            return None;
-        }
         let view = self.app_toast_view.clone()?;
         Some(
             gpui::deferred(
