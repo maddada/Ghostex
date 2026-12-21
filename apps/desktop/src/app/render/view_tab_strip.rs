@@ -221,7 +221,9 @@ impl GhostexGpuiApp {
                     )
                     .map(|row| {
                         if entries.is_empty() {
-                            row.child(self.render_view_tab_strip_close_panel_button(cx))
+                            row.child(
+                                self.render_view_tab_strip_close_panel_button(in_panel_window, cx),
+                            )
                         } else {
                             row.child(self.render_view_tab_add_button(
                                 entries.len(),
@@ -705,9 +707,14 @@ impl GhostexGpuiApp {
     /// corner. The picker filling the panel already opens a view, so the `+` is not needed there.
     fn render_view_tab_strip_close_panel_button(
         &self,
+        in_panel_window: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let tooltip = titlebar_tooltip_label("Close side panel", "toggleViewPanel");
+        let tooltip = if in_panel_window {
+            titlebar_tooltip_label("Close side panel window", "popOutSidePanel")
+        } else {
+            titlebar_tooltip_label("Close side panel", "toggleViewPanel")
+        };
         Self::render_view_tab_strip_icon_button(
             "ghostex-gpui-view-tab-close-panel",
             TITLEBAR_ICON_X,
@@ -716,10 +723,16 @@ impl GhostexGpuiApp {
         )
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+            cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                this.close_view_panel(cx);
+                if in_panel_window {
+                    // The pop-out always draws the picker without a view. Let its owner
+                    // close this project's window just as Bring Back does.
+                    this.toggle_side_panel_popped_out(cx);
+                } else {
+                    this.close_view_panel(cx);
+                }
             }),
         )
         .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
