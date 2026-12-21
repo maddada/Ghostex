@@ -29,6 +29,7 @@ use ghostex_gx_chat_core::transcript::open_questions::{
 };
 use ghostex_gx_chat_core::transcript::page_answers::answers_page_ids;
 use ghostex_gx_chat_core::transcript::question_forms::{question_forms, QuestionForm};
+use ghostex_gx_protocol::snooze;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
@@ -65,7 +66,8 @@ const LATER_KEY: &str = "sessionChatQuestionsForLater";
 /// CDXC:SessionChat 2026-11-10 DECISION:
 /// User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or cancel it".
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
-/// itself, also after a restart (the lists below leave out an end that has passed).
+/// itself, also after a restart (the lists below leave out an end that has passed). The lengths,
+/// and the end of a snooze that has none, are in gx-protocol snooze.rs.
 const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
 /// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
 /// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
@@ -594,14 +596,12 @@ pub(crate) fn set_later(
     session_id: &str,
     id: &str,
     later: bool,
-    hours: Option<u64>,
+    snooze_end: Option<i64>,
 ) -> anyhow::Result<()> {
     let db = open_gxserver_database(&state.paths)?;
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
     let mut until = read_until(&db, project_id, session_id);
-    let ends_at = hours
-        .filter(|_| later)
-        .map(|hours| now_ms() + hours as i64 * 3_600_000);
+    let ends_at = snooze_end.filter(|_| later);
     if let Some(map) = until.as_object_mut() {
         map.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
         match ends_at {
@@ -615,7 +615,7 @@ pub(crate) fn set_later(
     }
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
-    if let Some(at) = ends_at {
+    if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
         let (state, project_id, session_id) = (
@@ -3929,7 +3929,10 @@ fn session_has_pending_sweep_timers(
     let has_snooze = session
         .pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"))
         .and_then(Value::as_object)
-        .is_some_and(|map| !map.is_empty());
+        .is_some_and(|map| {
+            map.values()
+                .any(|at| !at.as_i64().is_some_and(snooze::is_indefinite))
+        });
     if has_snooze {
         return true;
     }
@@ -4305,6 +4308,19 @@ mod tests {
         let snoozed = snoozes_running(Some(&until));
         let (_, _, still) = leave_out_later(Vec::new(), Vec::new(), &later, &snoozed);
         assert_eq!(still, vec!["unread-page".to_string()]);
+    }
+
+    /// A snooze with no end is read as still running, also by a gxserver started later.
+    #[test]
+    fn an_indefinite_snooze_of_a_form_never_ends() {
+        let until = json!({ "form": snooze::INDEFINITE_MS });
+        assert!(snoozes_running(Some(&until)).contains("form"));
+        let session = json!({ "runtimeSettings": { LATER_KEY: ["form"], LATER_UNTIL_KEY: until } });
+        let in_a_century = now_ms() + 100 * 365 * 86_400_000;
+        assert_eq!(
+            next_question_snooze_deadline_ms(&session, in_a_century),
+            Some(snooze::INDEFINITE_MS)
+        );
     }
 
     /// A page published to be marked seen (`awaitsSeen`, no questions) waits like a page that asks,

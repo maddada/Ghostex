@@ -6033,5 +6033,21 @@
  "Bots and automation": "Bot dan otomatisasi",
  "Beta": "Beta",
  "Sound volume": "Volume suara",
- "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Seberapa keras Ghostex memutar suaranya, dalam persen: 0 senyap, 100 volume penuh. Berlaku untuk suara agen selesai, agen perlu Anda, perintah selesai, tidak ada kemajuan, dan salin."
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Seberapa keras Ghostex memutar suaranya, dalam persen: 0 senyap, 100 volume penuh. Berlaku untuk suara agen selesai, agen perlu Anda, perintah selesai, tidak ada kemajuan, dan salin.",
+ "1 Day": "1 Hari",
+ "Indefinite": "Tanpa batas",
+ "Custom…": "Kustom…",
+ "Back {when}": "Kembali {when}",
+ "Type a number.": "Ketik angka.",
+ "Type a time like 09:00.": "Ketik waktu seperti 09:00.",
+ "Pick a time in the future.": "Pilih waktu yang akan datang.",
+ "Pick a time within 10 years.": "Pilih waktu dalam 10 tahun.",
+ "minutes": "menit",
+ "hours": "jam",
+ "days": "hari",
+ "weeks": "minggu",
+ "Previous month": "Bulan sebelumnya",
+ "Next month": "Bulan berikutnya",
+ "Time": "Waktu",
+ "Snooze for": "Tunda selama"
 }

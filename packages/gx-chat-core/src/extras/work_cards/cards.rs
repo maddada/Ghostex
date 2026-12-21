@@ -410,6 +410,6 @@ pub fn snoozes_end_at(state: &ChatState, now_ms: i64) -> Option<i64> {
         .chain(local)
         .chain(questions)
         .chain(undo)
-        .filter(|until| *until > now_ms)
+        .filter(|until| *until > now_ms && !ghostex_gx_protocol::snooze::is_indefinite(*until))
         .min()
 }

@@ -1205,20 +1205,19 @@ impl NativeChatView {
                 );
             }
         }
-        // Snooze opens the app's dropdown at the button with its lengths (1 hour, 6 hours, 24
-        // hours, 1 week); picking one snoozes, and the row of buttons never changes.
+        // Snooze opens the app's dropdown at the button with its lengths (gx-protocol snooze.rs);
+        // picking one snoozes, and the row of buttons never changes.
         //
         // CDXC:Coordinators 2026-11-10 DECISION:
         // User, of the row turning into "Snooze for · 1 hour · 6 hours · 24 hours": "i don't like
         // how snooze turns to \"Snooze for\" just please show a dropdown menu instead for the
         // choices".
-        let snooze: Vec<Value> = actions["snooze"].as_array().cloned().unwrap_or_default();
-        if !snooze.is_empty() {
+        if actions["snooze"]
+            .as_array()
+            .is_some_and(|choices| !choices.is_empty())
+        {
             any = true;
-            let rows: Vec<Value> = snooze
-                .iter()
-                .map(|choice| json!({ "label": text(choice, "label"), "command": choice["command"] }))
-                .collect();
+            let rows = super::option_menu::snooze_rows(&actions["snooze"], None);
             let popover_key = key.to_string();
             row = row.child(
                 self.work_icon_button(

@@ -136,7 +136,9 @@ pub(crate) fn row_deadline_ms(row: &SessionRow, now_ms: u64) -> Option<u64> {
         row.timing
             .created_ms
             .map(|created| created + NEW_SESSION_PRIORITY_MS),
-        row.timing.snoozed_until_ms,
+        row.timing
+            .snoozed_until_ms
+            .filter(|wake_at| !ghostex_gx_protocol::snooze::is_indefinite(*wake_at)),
         super::threads::recent_thread_deadline_ms(row),
     ]
     .into_iter()

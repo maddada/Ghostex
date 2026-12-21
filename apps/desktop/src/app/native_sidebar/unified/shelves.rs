@@ -19,8 +19,12 @@ use crate::app::helpers::chrome_color;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 
-/// `in 12m`, `in 3h`, `in 2d`: when a snoozed session wakes.
+/// `in 12m`, `in 3h`, `in 2d`: when a snoozed session wakes; `Indefinitely` when only the user
+/// wakes it (the shelf's own name says Snoozed).
 fn wake_label(wake_at_ms: i64, now: i64) -> String {
+    if ghostex_gx_protocol::snooze::is_indefinite(wake_at_ms) {
+        return ghostex_i18n::tr("Indefinitely").to_string();
+    }
     let minutes = ((wake_at_ms - now) / 60_000).max(1);
     match minutes {
         0..60 => format!("in {minutes}m"),

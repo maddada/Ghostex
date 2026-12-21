@@ -83,6 +83,13 @@ pub(crate) struct NeedsYouItem {
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the row's mark).
 pub(crate) const REMINDER_KIND: &str = "reminder";
 
+/// A snooze's end as an ask or a to-do keeps it (`snoozedUntil`).
+pub(crate) fn snooze_end_iso(until_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(until_ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
 /// Whether a snooze the user set has run out: the ask is back in the dock by the clock, as a
 /// reminder ([`REMINDER_KIND`]). An Unsnooze clears the snooze, so a row the user brought back
 /// themselves is not one.

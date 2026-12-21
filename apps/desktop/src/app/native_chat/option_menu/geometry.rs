@@ -59,6 +59,9 @@ impl MenuMetrics {
 
 /// The narrowest width from the sidebar menu's 178px floor, up to `max`, that shows every row of a pointer menu unclipped.
 pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, cx: &App) -> f32 {
+    if let Some(width) = snooze_picker_width(rows) {
+        return width;
+    }
     if rows
         .iter()
         .any(|row| row["switchModesCard"].is_object() || row["rowHint"].is_object())
@@ -66,6 +69,12 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
         return max;
     }
     natural_width(rows, appearance, cx).clamp(178.0_f32.min(max), max)
+}
+
+/// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
+fn snooze_picker_width(rows: &[Value]) -> Option<f32> {
+    rows.first()?.get("snoozePicker")?;
+    Some(crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + MenuMetrics::REGULAR.chrome())
 }
 
 /// The width a panel needs for its rows' hotkeys (`detail`): a fixed panel width was sized for the
@@ -77,6 +86,9 @@ pub(super) fn width_for_details(
     appearance: &ChatAppearance,
     cx: &App,
 ) -> f32 {
+    if let Some(width) = snooze_picker_width(rows) {
+        return width;
+    }
     let detailed: Vec<Value> = rows
         .iter()
         .filter(|row| row["detail"].is_string())
@@ -205,6 +217,9 @@ pub(super) fn measure_rows(
             }
             if row["pillMenu"].is_object() {
                 return Ok(row["pillMenu"]["height"].as_f64().unwrap_or(0.0) as f32);
+            }
+            if row["snoozePicker"].is_object() {
+                return Ok(crate::app::window::snooze_picker::SNOOZE_PICKER_HEIGHT);
             }
             if row["switchModesCard"].is_object() {
                 return Ok(row["switchModesCard"]["height"].as_f64().unwrap_or(0.0) as f32);

@@ -914,6 +914,8 @@ pub fn handle_board_request(
                     "item": name,
                     "ask": params.get("ask"),
                     "hours": params.get("hours"),
+                    "snoozeUntil": params.get("snoozeUntil"),
+                    "snoozeIndefinite": params.get("snoozeIndefinite"),
                     "answer": params.get("answer"),
                 }))?;
                 return Ok((json!({ "item": format!("B{number}"), "work": changed }), true));

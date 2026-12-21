@@ -48,7 +48,7 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(hotkey) = item["hotkey"].as_str() {
         row["hotkeyAction"] = json!(hotkey);
     }
-    for flag in ["checked", "disabled", "danger", "confirm"] {
+    for flag in ["checked", "disabled", "danger", "confirm", "custom"] {
         if item[flag] == true {
             row[flag] = json!(true);
         }

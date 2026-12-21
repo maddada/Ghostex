@@ -1924,9 +1924,13 @@ where they are while you open, change and close views.
   pull request merges (`autoParkWhenPullRequestMerges`, on by default, under
   Power User Flags). Both are in Settings > Sessions. A parked session is never
   deleted: it waits under Parked.
-- Snooze puts a session away until a chosen time: right-click it and choose
-  Snooze (or use the Snooze hover button), then pick 1 hour, 3 hours,
-  Tomorrow (9:00), Next week (Monday 9:00) or Pick a time…. The session moves into a
+- Snooze puts a session away for a while: right-click it and choose
+  Snooze (or use the Snooze hover button), then pick 1 Hour, 1 Day, Indefinite
+  or Custom…. Every Snooze menu in Ghostex has these four. Indefinite keeps it
+  snoozed until you bring it back yourself. Custom… takes a number of minutes,
+  hours, days or weeks, or a date and time, and says when it comes back before
+  you confirm (Enter snoozes, Escape goes back; the phone shows its date and
+  time wheels, up to about half a year ahead). The session moves into a
   collapsible Snoozed section below Parked and is put to sleep. When the time
   passes it returns to its usual place, still asleep until you open it.
   Unsnooze brings it back early. Snooze needs no setting; it is always
@@ -6065,8 +6069,8 @@ version of the Projects features in Cursor and Claude Code.
   coordinator has waited on for over 24 hours, or an older coordinator's open
   ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
-  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 6
-  hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
+  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
+  day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
@@ -6155,7 +6159,7 @@ version of the Projects features in Cursor and Claude Code.
   inside the same card: a Live page to answer there, any other ask with its
   description and its answer buttons in the bar, then **Reply** (as the Inbox
   row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
-  hour to 1 week, or S) and **Not needed**; answering it moves on to the next. Escape,
+  hour, 1 day, Indefinite or Custom…, or S) and **Not needed**; answering it moves on to the next. Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what
@@ -6191,8 +6195,9 @@ version of the Projects features in Cursor and Claude Code.
   your words" and settle the question), **Open** for a form or page, and a ⋯
   menu with **Show in chat** (scrolls to the reply of the turn that asked it),
   **Dismiss** (takes it away for good and tells the agent), **Snooze** (1 hour,
-  6 hours, 24 hours or 1 week: it leaves the list and the counts and comes back by
-  itself, also after a restart), **Copy as Markdown** and **Mention** (puts the
+  1 day or a Custom… time: it leaves the list and the counts and comes back by
+  itself, also after a restart; Indefinite keeps it under Snoozed until you
+  choose Unsnooze or it is settled), **Copy as Markdown** and **Mention** (puts the
   item in the chat box to talk about it). An answer, Open, a link or a ⋯ pick
   closes the panel, a Reply closes it once the reply is taken, and its X or
   Escape close it too (Enter picks nothing). When the ask is settled somewhere
@@ -9736,7 +9741,8 @@ A Ghostex form or page you want to answer another time can be put off
 with For later on its card: it stops counting as unanswered (no pink dot, no count
 on the chat's ? pill, no notification) but stays answerable, and Back to
 unanswered on the card undoes it. Answering it ends For later by itself. To put
-one off for a while instead, Snooze it for 1 hour, 6 hours, 24 hours or 1 week: a form
+one off for a while instead, Snooze it for 1 hour, 1 day, a Custom… time or Indefinite (until you bring it
+back): a form
 has Snooze beside Skip all (on its card and in its popup), and a page's floating
 window has Snooze in its ⋯ menu, which also closes the window. A snoozed form or
 page leaves the list of things that need you and the unanswered counts until its

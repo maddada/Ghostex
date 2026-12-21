@@ -753,8 +753,24 @@ pub(crate) struct BoardCardMenu {
     at: gpui::Point<gpui::Pixels>,
     tags: bool,
     snooze: bool,
+    /// Custom…'s picker, in place of the Snooze lengths.
+    picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
     parent: gpui::AnyWindowHandle,
     viewport: gpui::Size<gpui::Pixels>,
+}
+
+impl BoardCardMenu {
+    /// Its width, unscaled.
+    fn width(&self) -> f32 {
+        if self.picker.is_some() {
+            // The picker inside the panel's inset and hairline.
+            crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + 2.0 * BOARD_MENU_PADDING + 2.0
+        } else if self.snooze {
+            BOARD_SNOOZE_MENU_WIDTH
+        } else {
+            BOARD_MENU_WIDTH
+        }
+    }
 }
 
 /// The card menu's width and inset (unscaled); its rows are the sidebar menu's.
@@ -2737,6 +2753,7 @@ impl NativeChatView {
             at,
             tags: false,
             snooze: false,
+            picker: None,
             parent: window.window_handle(),
             viewport: window.viewport_size(),
         });
@@ -2774,9 +2791,52 @@ impl NativeChatView {
             at,
             tags: false,
             snooze: true,
+            picker: None,
             parent: window.window_handle(),
             viewport: window.viewport_size(),
         });
+        self.sync_board_card_menu_host(cx);
+        cx.notify();
+    }
+
+    /// Custom… in the card's Snooze lengths: its picker takes their place, so the floating Work
+    /// card stays open (window/snooze_picker.rs).
+    fn open_board_card_snooze_picker(
+        &mut self,
+        command: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = window.focused(cx);
+        let view = cx.weak_entity();
+        let answer = std::rc::Rc::new(
+            move |end: Option<i64>, window: &mut Window, cx: &mut gpui::App| {
+                if let Some(previous) = &previous {
+                    previous.focus(window, cx);
+                }
+                let _ = view.update(cx, |this, cx| match end {
+                    Some(end) => {
+                        this.close_board_card_menu(cx);
+                        this.invoke(
+                            ghostex_gx_protocol::snooze::with_custom_end(&command, end),
+                            cx,
+                        );
+                    }
+                    None => {
+                        if let Some(menu) = this.board.menu.as_mut() {
+                            menu.picker = None;
+                        }
+                        this.sync_board_card_menu_host(cx);
+                        cx.notify();
+                    }
+                });
+            },
+        );
+        let appearance = ChatAppearance::current(&self.snapshot);
+        let picker = super::option_menu::snooze_picker(&appearance, answer, window, cx);
+        if let Some(menu) = self.board.menu.as_mut() {
+            menu.picker = Some(picker);
+        }
         self.sync_board_card_menu_host(cx);
         cx.notify();
     }
@@ -2823,8 +2883,19 @@ impl NativeChatView {
     fn board_card_menu_frame(&self, menu: &BoardCardMenu) -> Option<gpui::Bounds<gpui::Pixels>> {
         let row = self.board_menu_row(&menu.key)?;
         let s = ChatAppearance::current(&self.snapshot).scale;
-        let rows = if menu.snooze {
-            board_snooze_choices(&row).len() as f32 * SIDEBAR_MENU_ROW_HEIGHT
+        let rows = if menu.picker.is_some() {
+            crate::app::window::snooze_picker::SNOOZE_PICKER_HEIGHT
+        } else if menu.snooze {
+            board_snooze_choices(&row)
+                .iter()
+                .map(|choice| {
+                    if choice["separator"] == true {
+                        SIDEBAR_MENU_SEPARATOR_HEIGHT
+                    } else {
+                        SIDEBAR_MENU_ROW_HEIGHT
+                    }
+                })
+                .sum()
         } else if menu.tags {
             let options = self
                 .board_value()
@@ -2835,11 +2906,7 @@ impl NativeChatView {
         } else {
             board_menu_entries(&row).len() as f32 * SIDEBAR_MENU_ROW_HEIGHT
         };
-        let width = if menu.snooze {
-            BOARD_SNOOZE_MENU_WIDTH
-        } else {
-            BOARD_MENU_WIDTH
-        };
+        let width = menu.width();
         let size = gpui::size(
             px(width * s),
             px((rows + 2.0 * BOARD_MENU_PADDING) * s + 2.0),
@@ -3024,19 +3091,26 @@ impl NativeChatView {
                         )
                     })
             };
+        let separator = || {
+            div()
+                .h(px(SIDEBAR_MENU_SEPARATOR_HEIGHT * s))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .h(px(1.0))
+                        .w_full()
+                        .bg(titlebar_popup_menu_border_color()),
+                )
+        };
         let mut panel = div()
             .id("chat-board-card-menu")
             .role(gpui::Role::Menu)
             .aria_label("Card actions")
             .font_family(crate::ui_fonts::UI_FONT)
             .when(frosted, |panel| panel.size_full())
-            .when(!frosted, |panel| {
-                panel.w(px(if menu.snooze {
-                    BOARD_SNOOZE_MENU_WIDTH
-                } else {
-                    BOARD_MENU_WIDTH
-                } * s))
-            })
+            .when(!frosted, |panel| panel.w(px(menu.width() * s)))
             .flex()
             .flex_col()
             .p(px(BOARD_MENU_PADDING * s))
@@ -3072,9 +3146,16 @@ impl NativeChatView {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation());
-        if menu.snooze {
+        if menu.picker.is_some() {
+            panel = panel.children(menu.picker.clone());
+        } else if menu.snooze {
             for (index, choice) in board_snooze_choices(&row).into_iter().enumerate() {
+                if choice["separator"] == true {
+                    panel = panel.child(separator());
+                    continue;
+                }
                 let command = choice["command"].clone();
+                let custom = choice["custom"] == true;
                 let view = view.clone();
                 panel = panel.child(
                     item(
@@ -3083,10 +3164,14 @@ impl NativeChatView {
                         None,
                         false,
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         let command = command.clone();
                         view.update(cx, |this, cx| {
+                            if custom {
+                                this.open_board_card_snooze_picker(command, window, cx);
+                                return;
+                            }
                             this.close_board_card_menu(cx);
                             this.invoke(command, cx);
                         });
@@ -3107,19 +3192,7 @@ impl NativeChatView {
                     back.update(cx, |this, cx| this.show_board_card_menu_tags(false, cx));
                 }),
             );
-            panel = panel.child(
-                div()
-                    .h(px(SIDEBAR_MENU_SEPARATOR_HEIGHT * s))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .h(px(1.0))
-                            .w_full()
-                            .bg(titlebar_popup_menu_border_color()),
-                    ),
-            );
+            panel = panel.child(separator());
             let current = text(&row, "tag");
             let set_tag = row["setTag"].clone();
             let pick = |command: Value| {

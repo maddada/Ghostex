@@ -252,9 +252,7 @@ fn question_rows_of(
             let form = matches!(asker.kind, crate::transcript::open_questions::AskerKind::Form);
             let open = asker.waiting(None);
             let noun = if open == 1 { "question" } else { "questions" };
-            let snooze = snooze_choices(
-                |hours| json!({ "type": "snoozeQuestion", "id": asker.id, "hours": hours }),
-            );
+            let snooze = snooze_choices(json!({ "type": "snoozeQuestion", "id": asker.id }));
             let show_in_chat = if asker.message_id.is_empty() {
                 Value::Null
             } else {

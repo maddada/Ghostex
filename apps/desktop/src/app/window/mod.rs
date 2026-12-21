@@ -73,7 +73,7 @@ pub(crate) mod settings_modal;
 pub(crate) mod share_link_popover;
 pub(crate) mod share_popover_view;
 #[cfg(not(ghostex_web))]
-pub(crate) mod snooze_until_modal;
+pub(crate) mod snooze_picker;
 pub(crate) mod space_editor_modal;
 pub(crate) mod terminal_paste_confirm_modal;
 pub(crate) mod text_field_menu;
@@ -129,7 +129,6 @@ pub(crate) use security_upgrade_modal::*;
 pub(crate) use session_handoff_modal::*;
 pub(crate) use session_note_modal::*;
 #[cfg(not(ghostex_web))]
-pub(crate) use snooze_until_modal::*;
 pub(crate) use space_editor_modal::*;
 pub(crate) use terminal_paste_confirm_modal::*;
 pub(crate) use titlebar_panels::*;

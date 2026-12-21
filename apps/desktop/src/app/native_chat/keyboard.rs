@@ -935,18 +935,8 @@ impl NativeChatView {
             return true;
         }
         if action_id == "inboxSnooze" {
-            let snooze: Vec<serde_json::Value> = row["snooze"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|choice| {
-                    json!({
-                        "label": choice["label"].as_str().unwrap_or_default(),
-                        "iconPath": "modals/settings/moon.svg",
-                        "command": choice["command"],
-                    })
-                })
-                .collect();
+            let snooze =
+                super::option_menu::snooze_rows(&row["snooze"], Some("modals/settings/moon.svg"));
             if !snooze.is_empty() {
                 let y = self.board.dock_top.get().unwrap_or(gpui::px(240.0));
                 let x = gpui::px(360.0);

@@ -242,6 +242,9 @@ pub(crate) struct SidebarMenuPanel {
     /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
+    /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
+    /// came from are the last of `pages`.
+    pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
     /// How many times the list was sent back to its top, which a removal must not do. The handle
     /// only moves when it next lays out, so a test can't read the move from it.
     #[cfg(test)]
@@ -287,6 +290,7 @@ impl SidebarMenuPanel {
             armed: None,
             armed_at: None,
             quick_fit: None,
+            picker: None,
             #[cfg(test)]
             back_to_top: 0,
         }
@@ -359,7 +363,9 @@ impl SidebarMenuPanel {
     /// CDXC:Sidebar 2026-11-01 DECISION:
     /// User, after the Unified filter dropdown's rows were made as tall as a session card: "wtf did you do with the height of the filter buttons here??? please fix! Each button's height needs to fit". Each row fits its own content: a one-line row is a compact menu row, as in the sidebar's other menus, and a row with a detail line (a project's machines, a remote Space's machine) gets just the height of its two lines. The X keeps a session row's hover button size. This supersedes the 2026-10-31 rule that matched rows to a Unified card. Other sidebar menus keep their rows as they were.
     pub(crate) fn item_height(&self, item: &Value) -> f32 {
-        if item["separator"] == true {
+        if self.picker.is_some() {
+            crate::app::window::snooze_picker::SNOOZE_PICKER_HEIGHT
+        } else if item["separator"] == true {
             SIDEBAR_MENU_SEPARATOR_HEIGHT
         } else if let Some(buttons) = item["quick"].as_array() {
             self.quick_row_height(buttons)
@@ -620,6 +626,9 @@ impl SidebarMenuPanel {
     fn fitted_width(&self, nested: bool) -> f32 {
         if self.is_agent_launcher() {
             return super::agent_launcher_menu::AGENT_LAUNCHER_MENU_WIDTH;
+        }
+        if self.picker.is_some() {
+            return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
         let min = if self.search.is_some() {
             // The field's placeholder has to fit.

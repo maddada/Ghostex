@@ -134,8 +134,8 @@ pub use resolve::{
 pub use sleep_sweep::{running_local_session_ids, titlebar_sleep_inactive_ids};
 pub use snooze::{
     apply_snooze_answer, iso_string_from_ms, owns_snooze_action, owns_snooze_message,
-    plan_snooze_action, plan_snooze_request, snooze_wake_ms, SnoozeAction, SnoozeCall, SnoozeClock,
-    SnoozeFollowUp, SnoozeRequest, SESSION_SNOOZE_PRESETS, SNOOZE_MESSAGE_TYPES,
+    plan_snooze_action, plan_snooze_request, SnoozeAction, SnoozeCall, SnoozeFollowUp,
+    SnoozeRequest, SNOOZE_MESSAGE_TYPES,
 };
 pub use sort::{plan_sort_action, SORT_ACTIONS};
 pub use terminal_lifecycle::{provider_transition_committed, terminal_lifecycle_fallback_focus};

@@ -6148,5 +6148,21 @@
  "AI sites inside Ghostex": "Ghostex 内の AI サイト",
  "Bots and automation": "ボットと自動化",
  "Sound volume": "サウンドの音量",
- "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex がサウンドを再生する音量（パーセント）。0 は無音、100 は最大音量です。エージェント完了、エージェント要対応、コマンド完了、進行停止、コピーのサウンドに適用されます。"
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "Ghostex がサウンドを再生する音量（パーセント）。0 は無音、100 は最大音量です。エージェント完了、エージェント要対応、コマンド完了、進行停止、コピーのサウンドに適用されます。",
+ "1 Day": "1日",
+ "Indefinite": "無期限",
+ "Custom…": "カスタム…",
+ "Back {when}": "{when} に戻ります",
+ "Type a number.": "数字を入力してください。",
+ "Type a time like 09:00.": "09:00 のように時刻を入力してください。",
+ "Pick a time in the future.": "未来の時刻を選んでください。",
+ "Pick a time within 10 years.": "10年以内の時刻を選んでください。",
+ "minutes": "分",
+ "hours": "時間",
+ "days": "日",
+ "weeks": "週間",
+ "Previous month": "前の月",
+ "Next month": "次の月",
+ "Time": "時刻",
+ "Snooze for": "スヌーズする長さ"
 }

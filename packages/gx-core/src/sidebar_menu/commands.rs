@@ -11,6 +11,7 @@
 //! the deleted sidebar page's `controller.ts` (the one dispatcher), and
 //! apps/desktop/src/app/native_sidebar/actions.rs.
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 /// A menu row's action, as the renderer and the runtime exchange it.
@@ -59,27 +60,26 @@ impl MenuCommand {
         Self(json!({ "type": "sessionAction", "sessionId": session_id, "action": action }))
     }
 
-    pub(crate) fn snooze(session_id: &str, preset: &str) -> Self {
-        Self(json!({
+    /// A Snooze row's command (gx-protocol snooze.rs); `None` is Custom…, whose end the renderer's
+    /// picker writes in (`snooze::with_custom_end`).
+    pub(crate) fn snooze(session_id: &str, length: Option<SnoozeFor>) -> Self {
+        let mut command = json!({
             "type": "sessionAction",
             "sessionId": session_id,
             "action": "snooze",
-            "preset": preset,
-        }))
-    }
-
-    /// The Snooze submenu's Pick a time… row (`SNOOZE_PICK_TIME_ACTION`).
-    pub(crate) fn snooze_pick_time(session_id: &str) -> Self {
-        Self(json!({
-            "type": "sessionAction",
-            "sessionId": session_id,
-            "action": super::session::SNOOZE_PICK_TIME_ACTION,
-        }))
+        });
+        match length {
+            Some(SnoozeFor::Hours(hours)) => command["hours"] = json!(hours),
+            Some(SnoozeFor::Until(until)) => command["snoozeUntil"] = json!(until),
+            Some(SnoozeFor::Indefinite) => command["snoozeIndefinite"] = json!(true),
+            None => {}
+        }
+        Self(command)
     }
 
     /// The snooze command with the tag the submenu row would set (`null` clears it).
-    pub(crate) fn snooze_with_tag(session_id: &str, preset: &str, tag: Option<&str>) -> Self {
-        let mut object = Self::snooze(session_id, preset).0;
+    pub(crate) fn snooze_with_tag(session_id: &str, length: SnoozeFor, tag: Option<&str>) -> Self {
+        let mut object = Self::snooze(session_id, Some(length)).0;
         object["sessionTag"] = tag.map_or(Value::Null, |tag| Value::String(tag.to_string()));
         Self(object)
     }

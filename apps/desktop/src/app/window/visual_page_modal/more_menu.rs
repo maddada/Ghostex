@@ -11,12 +11,12 @@
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "in the desktop's floating Ghostex page window, add a ⋯ (three dots) button next to the close and minimize buttons, and move Export page, Import answers and Open externally (open in browser) into its menu instead of separate buttons. Same menu look as other Ghostex ⋯ menus." Supersedes the round Open in browser button of the 2026-11-04 DECISION in visual_page_modal.rs and the round Export button added the same day as exported pages (server/src/visual_pages/exported.rs). Since 2026-11-26 the Keep open pin sits between the ⋯ button and Hide (the user's "in live page swap pin with 3 dots button pls", the DECISION in visual_page_modal.rs `top_band`).
 //! CDXC:SessionChat 2026-11-13 DECISION:
-//! User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." Snooze is the dock's: For later with an end, 1 hour, 6 hours, 24 hours or 1 week (gx-chat-core questions/later.rs `snooze`), sent to the session that published the page (gxserver's `readVisualPageSource` names it), so the page leaves the dock and the unanswered counts until gxserver brings it back, and the agent is told nothing. Snoozing closes the window. The form card's Snooze is apps/desktop/src/app/native_chat/question_form.rs.
+//! User: "add snooze to the inline page under the 3 dots menu (top). Also same, we need a snooze button for inline questions (Ghostex Forms)." Snooze is the dock's: For later with an end, the app's Snooze lengths (gx-protocol snooze.rs, gx-chat-core questions/later.rs `snooze_at`), sent to the session that published the page (gxserver's `readVisualPageSource` names it), so the page leaves the dock and the unanswered counts until gxserver brings it back, and the agent is told nothing. Snoozing closes the window. The form card's Snooze is apps/desktop/src/app/native_chat/question_form.rs.
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
 
 use super::more_menu_panel::{
-    MENU_WIDTH, MenuInk, MenuLine, SNOOZE_HOURS, SUBMENU_WIDTH, first_row_top, height, menu_lines,
-    panel, snooze_lines,
+    MENU_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, first_row_top, height, menu_lines, panel,
+    snooze_lines,
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
@@ -24,6 +24,7 @@ use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
+use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
 use serde_json::json;
 use std::rc::Rc;
@@ -84,9 +85,9 @@ fn actions(
 /// The open menu: where it is, its window, and whether its Snooze lengths show beside it.
 #[derive(Clone, Copy)]
 pub(super) struct OpenMoreMenu {
-    frame: Bounds<Pixels>,
-    parent: gpui::AnyWindowHandle,
-    snooze: bool,
+    pub(super) frame: Bounds<Pixels>,
+    pub(super) parent: gpui::AnyWindowHandle,
+    pub(super) snooze: bool,
 }
 
 impl GpuiVisualPageModalWindow {
@@ -214,7 +215,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Shows the menu (and its Snooze lengths when open) in its host windows.
-    fn show_more_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_more_menu(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self.more_menu else {
             return;
         };
@@ -281,10 +282,10 @@ impl GpuiVisualPageModalWindow {
                     sub_lines.clone(),
                     None,
                     Rc::new(move |index, cx| {
-                        let Some((hours, _)) = SNOOZE_HOURS.get(index).copied() else {
-                            return;
-                        };
-                        view.update(cx, |this, cx| this.snooze_page(hours, cx));
+                        view.update(cx, |this, cx| match SNOOZE_CHOICES.get(index) {
+                            Some(choice) => this.snooze_page(choice.length, cx),
+                            None => this.open_snooze_popover(sub, cx),
+                        });
                     }),
                 )
             }),
@@ -295,6 +296,7 @@ impl GpuiVisualPageModalWindow {
 
     /// Takes the menu and its submenu down, if they are up.
     pub(super) fn close_more_menu(&mut self, cx: &mut Context<Self>) {
+        self.close_snooze_popover(cx);
         if self.more_menu.take().is_some() {
             hide_frosted_host(FrostedHostKind::PageWindowMenu, cx);
             hide_frosted_host(FrostedHostKind::PageWindowSubmenu, cx);
@@ -424,32 +426,30 @@ impl GpuiVisualPageModalWindow {
         .detach();
     }
 
-    /// Snoozes the page for `hours` on the session that published it, then closes the window; a
+    /// Snoozes the page for `length` on the session that published it, then closes the window; a
     /// refusal says why and leaves the window open.
-    fn snooze_page(&mut self, hours: u64, cx: &mut Context<Self>) {
+    pub(super) fn snooze_page(&mut self, length: SnoozeFor, cx: &mut Context<Self>) {
         self.close_more_menu(cx);
         let (Some(page_id), Some((project_id, session_id))) =
             (self.page_id.clone(), self.page_session.clone())
         else {
             return;
         };
+        let mut request = json!({
+            "kind": "questionForLater",
+            "questionId": page_id,
+            "later": true,
+            "projectId": project_id,
+            "sessionId": session_id,
+        });
+        if let Some(params) = request.as_object_mut() {
+            length.write(params, chrono::Utc::now().timestamp_millis());
+        }
         let remote = self.remote.clone();
         // Saved first, so the page keeps what the reader picked for when it comes back.
         self.flush_draft(cx);
         cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(
-                remote,
-                "/api/answerSessionChatPrompt",
-                json!({
-                    "kind": "questionForLater",
-                    "questionId": page_id,
-                    "later": true,
-                    "hours": hours,
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                }),
-            )
-            .await;
+            let answer = gx_rpc(remote, "/api/answerSessionChatPrompt", request).await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(_) => (this.host)(VisualPageModalCommand::Close, cx),
                 Err(error) => (this.host)(
@@ -558,7 +558,7 @@ impl GpuiVisualPageModalWindow {
 ///
 /// CDXC:SessionChat 2026-12-01 DECISION:
 /// User, asking for the Live page ⋯ menu to be darker on Windows and macOS ("please make this kind of dropdown darker on windows and mac"), picked option B (Q5629, "deep-charcoal"): #1A1A1E at 80% on macOS and 88% on Windows (higher alpha on Windows counters DWM Acrylic's grey luminosity wash), solid #1A1A1E without glass. Light mode is unchanged. Supersedes the 2026-11-25 dark-mode #2C2C32 at 70% fill.
-fn menu_ink(light: bool) -> MenuInk {
+pub(super) fn menu_ink(light: bool) -> MenuInk {
     let frosted = host_windows_blur();
     if light {
         MenuInk {

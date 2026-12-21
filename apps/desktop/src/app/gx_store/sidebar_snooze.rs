@@ -2,25 +2,18 @@
 //!
 //! CDXC:Sessions 2026-09-20 WHY:
 //! The decision is gx-core's (`sidebar_actions/snooze.rs`); this file is the three edges it cannot
-//! have. Two are the usual ones, the daemon call and the toast. The third is the CLOCK, and it is
-//! the reason this action is different from every other one in the surface: "Tomorrow" and "Next
-//! week" mean 09:00 local time on a later day, so the host reads the instant AND the local UTC
-//! offset that will be in force at each candidate morning, and hands both over as data. Reading
-//! only today's offset would build a wake time an hour out for any snooze that crosses a
-//! daylight-saving change, which is exactly the kind of once-in-six-months wrongness nobody would
-//! ever trace back to a port.
+//! have: the daemon call, the toast and the clock.
 //!
-//! The menu row posts rather than calls: it resolves the preset and sends the same two ordinary
+//! The menu row posts rather than calls: it resolves the length and sends the same two ordinary
 //! commands the renderer sends, the tag first and the snooze second, back through the one
 //! dispatcher. So the tag reaches the flags path that already owns it and the snooze reaches the
 //! call below, and neither grows a second copy here.
 //!
 //! SEE-ALSO: packages/gx-core/src/sidebar_actions/snooze.rs.
 
-use chrono::{Days, Local, NaiveTime, TimeZone as _};
 use ghostex_gx_core::{
-    SnoozeCall, SnoozeClock, SnoozeFollowUp, SnoozeRequest, apply_snooze_answer,
-    owns_snooze_action, owns_snooze_message, plan_snooze_action, plan_snooze_request,
+    SnoozeCall, SnoozeFollowUp, SnoozeRequest, apply_snooze_answer, owns_snooze_action,
+    owns_snooze_message, plan_snooze_action, plan_snooze_request,
 };
 use serde_json::{Value, json};
 
@@ -34,7 +27,7 @@ pub(crate) struct SidebarSnoozeCounters {
     pub(crate) actions: u64,
     /// Of those, the ones that also set a tag first.
     pub(crate) actions_with_tag: u64,
-    /// A menu row whose answer is deliberately nothing: no tag and no preset.
+    /// A menu row whose answer is deliberately nothing: no tag and no length.
     pub(crate) actions_empty: u64,
     pub(crate) snoozes: u64,
     pub(crate) unsnoozes: u64,
@@ -68,15 +61,15 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_snooze.declined_source += 1;
             return false;
         }
-        let clock = gx_store_snooze_clock();
-        let Some(action) = plan_snooze_action(self.gx_store.sidebar_list.view(), command, &clock)
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let Some(action) = plan_snooze_action(self.gx_store.sidebar_list.view(), command, now_ms)
         else {
             self.gx_store.sidebar_snooze.declined_row += 1;
             return false;
         };
         self.gx_store.sidebar_snooze.actions += 1;
         // Asked of the messages by name rather than by counting them: a command can carry a tag
-        // and no preset, which is one message and is still a tag.
+        // and no length, which is one message and is still a tag.
         if action
             .messages
             .iter()
@@ -195,31 +188,4 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_snooze,
         );
     }
-}
-
-/// The clock facts the wake-time rule needs, read once per click.
-///
-/// `morning_offset_ms[d]` is the offset at 09:00 local `d` local days from today, which is the one
-/// JavaScript's `setHours(9, 0, 0, 0)` would use for that target. A local 09:00 that does not
-/// exist (a daylight-saving gap that swallows it, which no mainstream zone has) keeps today's
-/// offset rather than inventing one.
-fn gx_store_snooze_clock() -> SnoozeClock {
-    let now = Local::now();
-    let offset_ms = i64::from(now.offset().local_minus_utc()) * 1_000;
-    let mut clock = SnoozeClock::fixed(now.timestamp_millis(), offset_ms);
-    let Some(morning) = NaiveTime::from_hms_opt(9, 0, 0) else {
-        return clock;
-    };
-    for (days, slot) in clock.morning_offset_ms.iter_mut().enumerate() {
-        let Some(date) = now.date_naive().checked_add_days(Days::new(days as u64)) else {
-            continue;
-        };
-        if let Some(instant) = Local
-            .from_local_datetime(&date.and_time(morning))
-            .earliest()
-        {
-            *slot = i64::from(instant.offset().local_minus_utc()) * 1_000;
-        }
-    }
-    clock
 }

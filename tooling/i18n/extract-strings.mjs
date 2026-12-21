@@ -22,6 +22,7 @@ const SOURCES = [
   'apps/desktop/src/app/helpers/os_cli/main_menus.rs',
   'apps/desktop/src/app/helpers/titlebar',
   'packages/gx-core/src/sidebar_menu',
+  'packages/gx-protocol/src/snooze.rs',
   'packages/settings-catalog/src',
 ];
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */

@@ -1,8 +1,8 @@
 //! The Inbox's Pings header: the asks at the top of the open Inbox get a header of their own, as
 //! Statuses has, that folds them and, while they show, carries Snooze all and Mark all read.
 //!
-//! Snooze all runs every ping's own Snooze for the length picked (the dock's `snooze_choices`: 1
-//! hour, 6 hours, 24 hours, 1 week), so each one moves to Snoozed exactly as a single Snooze moves
+//! Snooze all runs every ping's own Snooze for the length picked (the dock's `snooze_choices`,
+//! or an end picked in Custom…), so each one moves to Snoozed exactly as a single Snooze moves
 //! it and comes back with its own Unsnooze. A ping with no Snooze of its own (an approval the agent
 //! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
 //! stays where it is.
@@ -51,6 +51,7 @@
 
 use std::collections::BTreeSet;
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 use crate::effect::Effect;
@@ -164,7 +165,7 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
                 if snoozable == 1 { "1 ping".to_string() } else { format!("all {snoozable}") }
             ),
             "choices": super::work_cards::snooze_choices(
-                |hours| json!({ "type": "inboxPings", "op": "snooze", "hours": hours }),
+                json!({ "type": "inboxPings", "op": "snooze" }),
             ),
         })
     };
@@ -188,7 +189,7 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
 }
 
 /// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, or `snooze`
-/// every ping that has a Snooze for `hours`.
+/// every ping that has a Snooze for the length picked.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -220,8 +221,8 @@ pub fn handle(
             mark_keys_read(state, keys, next_request_id()).0
         }
         "snooze" => {
-            let hours = params.get("hours").and_then(Value::as_u64).unwrap_or(1);
-            snooze_all(state, context, hours, next_request_id)
+            let length = SnoozeFor::from_params(params).unwrap_or(SnoozeFor::Hours(1));
+            snooze_all(state, context, length, next_request_id)
         }
         _ => Vec::new(),
     }
@@ -301,15 +302,19 @@ fn send_pings(
     }
 }
 
-/// Runs every ping's own Snooze for `hours`: the same call a single Snooze sends (a work ask or
+/// Runs every ping's own Snooze for `length`: the same call a single Snooze sends (a work ask or
 /// to-do's `snoozeWorkAsk`, a form or page's `snoozeQuestion`), so each moves to Snoozed on its
 /// own and comes back with its own Unsnooze.
 fn snooze_all(
     state: &mut ChatState,
     context: &ChatContext,
-    hours: u64,
+    length: SnoozeFor,
     next_request_id: &mut impl FnMut() -> u64,
 ) -> Vec<Effect> {
+    // One refusal for the lot, not one per ping.
+    if let Err(message) = length.ends_at(context.now_millis()) {
+        return vec![super::actions::snooze_refused(message)];
+    }
     let dock = super::work_cards::dock(state, context);
     let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
     let commands: Vec<Value> = with_duplicates(&rows)
@@ -318,7 +323,7 @@ fn snooze_all(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|choice| choice["command"]["hours"].as_u64() == Some(hours))
+                .find(|choice| choice["command"].is_object())
                 .map(|choice| choice["command"].clone())
         })
         .collect();
@@ -332,7 +337,7 @@ fn snooze_all(
                     text(&command, "key"),
                     text(&command, "item"),
                     text(&command, "ask"),
-                    hours,
+                    length,
                     next_request_id(),
                 ) {
                     effects.push(effect);
@@ -341,7 +346,7 @@ fn snooze_all(
             "snoozeQuestion" => effects.extend(crate::questions::later::snooze_at(
                 state,
                 text(&command, "id"),
-                hours,
+                length,
                 context.now_millis(),
             )),
             _ => {}

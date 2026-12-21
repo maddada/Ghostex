@@ -7,6 +7,8 @@
 //! User, 2026-11-08: "this pin is fugly please fix. we should use the other look for the pin we have in the app already (filled / unfilled)". Every pin in the app is now the one Tabler pin pair: Pin shows the outline (`pin-outline`) and Unpin the filled pin (`pin-filled`), in this menu, its hover button and the bulk menus. This supersedes the 2026-09-19 upright pushpin and crossed-out pushpin. Every sidebar menu label is Title Case ("Close Inactive",
 //! "Pin Selected"), except disabled status sentences.
 
+use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
+
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::tags::{enabled_visible_tag_sections, tag_presentation, TagCatalog};
 use crate::sidebar_view::view::SessionRow;
@@ -20,21 +22,15 @@ use super::item::MenuItem;
 use super::layout::{self, SessionMenuSpot};
 use super::text::transcript_agent;
 
-/// The Snooze submenu's Pick a time… row: the desktop opens its Snooze until window.
-pub const SNOOZE_PICK_TIME_ACTION: &str = "snoozePickTime";
-
-/// The four snooze presets, their labels and their icons.
+/// The icons of the Snooze submenu's lengths (gx-protocol `SNOOZE_CHOICES`, in its order) and of
+/// Custom….
 ///
 /// CDXC:Sessions 2026-12-03 DECISION: User, of the Snooze submenu with Pick a time…: "i dont like just
 /// pick a time having icon, remove that make them all same pls (either all with icon or all witohut
-/// icon)". Every row of the session menu and its other submenus wears an icon, so the presets get one
-/// too and Pick a time… keeps its alarm.
-const SNOOZE_PRESETS: [(&str, &str, &str); 4] = [
-    ("oneHour", "1 Hour", "clock"),
-    ("threeHours", "3 Hours", "clock"),
-    ("tomorrow", "Tomorrow", "moon"),
-    ("nextWeek", "Next Week", "calendar-clock"),
-];
+/// icon)". Every row of the session menu and its other submenus wears an icon, so the lengths get one
+/// too and Custom… (which replaced Pick a time… on 2026-12-22) keeps its alarm.
+const SNOOZE_ICONS: [&str; SNOOZE_CHOICES.len()] = ["clock", "moon", "calendar-clock"];
+const SNOOZE_CUSTOM_ICON: &str = "alarm";
 
 /// The Postpone By presets.
 const POSTPONE_PRESETS: [(&str, i64); 5] = [
@@ -241,35 +237,44 @@ fn action_rows(
     let snooze_presets: Vec<MenuItem> = if !include_menu {
         lazy_menu(id, Some(HoverAction::Snooze))
     } else {
-        SNOOZE_PRESETS
+        SNOOZE_CHOICES
             .iter()
-            .map(|(preset, label, icon)| {
+            .zip(SNOOZE_ICONS)
+            .map(|(choice, icon)| {
+                let label = title_case(choice.label);
                 if settings.show_tag_menu_when_parking && caps.can_tag_session && !tags.is_empty() {
                     let mut children = vec![
-                        MenuItem::row("No Tag Change", "alarm", MenuCommand::snooze(id, preset)),
+                        MenuItem::row(
+                            "No Tag Change",
+                            "alarm",
+                            MenuCommand::snooze(id, Some(choice.length)),
+                        ),
                         MenuItem::separator(),
                     ];
                     children.extend(
                         tags.iter()
-                            .map(|item| snooze_with_tag(item, id, preset, row)),
+                            .map(|item| snooze_with_tag(item, id, choice.length, row)),
                     );
                     MenuItem {
-                        label: Some((*label).to_string()),
-                        icon: Some((*icon).to_string()),
+                        label: Some(label),
+                        icon: Some(icon.to_string()),
                         children: Some(children),
                         ..MenuItem::default()
                     }
                 } else {
-                    MenuItem::row(label, icon, MenuCommand::snooze(id, preset))
+                    MenuItem::row(&label, icon, MenuCommand::snooze(id, Some(choice.length)))
                 }
             })
             .chain([
                 MenuItem::separator(),
-                // CDXC:Sessions 2026-12-03 DECISION: User (Q5401, "Build now" on 3 Dec): "Snooze gets a
-                // Custom row with a small date and time picker." It opens the Snooze until window
-                // (apps/desktop window/snooze_until_modal.rs), which snoozes like a preset; the
-                // window holds a date and a time (options page Q5886, user's pick: "date and time").
-                MenuItem::row("Pick a time…", "alarm", MenuCommand::snooze_pick_time(id)),
+                MenuItem {
+                    custom: true,
+                    ..MenuItem::row(
+                        CUSTOM_LABEL,
+                        SNOOZE_CUSTOM_ICON,
+                        MenuCommand::snooze(id, None),
+                    )
+                },
             ])
             .collect()
     };
@@ -443,8 +448,28 @@ fn park_with_tag(item: &MenuItem, session_id: &str, row: &SessionRow) -> MenuIte
     }
 }
 
+/// "1 hour" as the sidebar's menus write it: "1 Hour".
+fn title_case(label: &str) -> String {
+    label
+        .split(' ')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A Tag As row turned into "snooze with this tag".
-fn snooze_with_tag(item: &MenuItem, session_id: &str, preset: &str, row: &SessionRow) -> MenuItem {
+fn snooze_with_tag(
+    item: &MenuItem,
+    session_id: &str,
+    length: SnoozeFor,
+    row: &SessionRow,
+) -> MenuItem {
     let Some(tag_message) = runtime_message(item) else {
         return item.clone();
     };
@@ -458,7 +483,7 @@ fn snooze_with_tag(item: &MenuItem, session_id: &str, preset: &str, row: &Sessio
     MenuItem {
         command: Some(MenuCommand::snooze_with_tag(
             session_id,
-            preset,
+            length,
             tag.as_deref(),
         )),
         ..item.clone()

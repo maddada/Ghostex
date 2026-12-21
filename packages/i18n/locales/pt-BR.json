@@ -6075,5 +6075,21 @@
  "Bots and automation": "Bots e automação",
  "Beta": "Beta",
  "Sound volume": "Volume dos sons",
- "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "O volume em que o Ghostex toca seus sons, em porcentagem: 0 é mudo, 100 é o volume máximo. Vale para os sons de agente concluído, agente precisa de você, comando concluído, sem progresso e cópia."
+ "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.": "O volume em que o Ghostex toca seus sons, em porcentagem: 0 é mudo, 100 é o volume máximo. Vale para os sons de agente concluído, agente precisa de você, comando concluído, sem progresso e cópia.",
+ "1 Day": "1 dia",
+ "Indefinite": "Indefinido",
+ "Custom…": "Personalizado…",
+ "Back {when}": "Volta {when}",
+ "Type a number.": "Digite um número.",
+ "Type a time like 09:00.": "Digite um horário como 09:00.",
+ "Pick a time in the future.": "Escolha um horário no futuro.",
+ "Pick a time within 10 years.": "Escolha um horário nos próximos 10 anos.",
+ "minutes": "minutos",
+ "hours": "horas",
+ "days": "dias",
+ "weeks": "semanas",
+ "Previous month": "Mês anterior",
+ "Next month": "Próximo mês",
+ "Time": "Hora",
+ "Snooze for": "Adiar por"
 }

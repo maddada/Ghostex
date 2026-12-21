@@ -55,7 +55,7 @@ impl NativeChatView {
                 let key = text(&ask, "key");
                 let snoozing = self.board.catch_up_snooze.as_deref() == Some(key.as_str());
                 if snoozing {
-                    left.push(quiet_text(&format!("Snooze for"), p));
+                    left.push(quiet_text("Snooze for", p));
                     for (index, length) in ask["snooze"]
                         .as_array()
                         .cloned()
@@ -63,20 +63,46 @@ impl NativeChatView {
                         .into_iter()
                         .enumerate()
                     {
+                        if length["separator"] == true {
+                            left.push(
+                                gpui::div()
+                                    .flex_shrink_0()
+                                    .w(px(1.0))
+                                    .h(px(16.0 * s))
+                                    .bg(p.border)
+                                    .into_any_element(),
+                            );
+                            continue;
+                        }
                         let command = length["command"].clone();
+                        let custom = length["custom"] == true;
+                        let label = text(&length, "label");
+                        let tip = if custom {
+                            "Pick when it comes back".to_string()
+                        } else if length["indefinite"] == true {
+                            "It stays in Snoozed until you bring it back".to_string()
+                        } else {
+                            format!("Bring it back in {label}")
+                        };
                         left.push(
-                            plain_button(
-                                ("inbox-catch-up-snooze-length", index),
-                                &text(&length, "label"),
-                                fills,
-                                p,
-                            )
-                            .with_tip(&format!("Bring it back in {}", text(&length, "label")))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.board.catch_up_snooze = None;
-                                this.invoke(command.clone(), cx);
-                            }))
-                            .into_any_element(),
+                            plain_button(("inbox-catch-up-snooze-length", index), &label, fills, p)
+                                .with_tip(&tip)
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
+                                        if custom {
+                                            this.show_snooze_picker_at(
+                                                command.clone(),
+                                                event.position(),
+                                                window,
+                                                cx,
+                                            );
+                                            return;
+                                        }
+                                        this.board.catch_up_snooze = None;
+                                        this.invoke(command.clone(), cx);
+                                    },
+                                ))
+                                .into_any_element(),
                         );
                     }
                     left.push(

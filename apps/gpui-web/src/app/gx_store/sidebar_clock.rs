@@ -6,6 +6,9 @@ use crate::GhostexGpuiApp;
 
 /// A deadline already due still waits this long, so a label that keeps reading "now" cannot spin.
 const MIN_DEADLINE_WAIT: Duration = Duration::from_millis(250);
+/// A browser's timer holds 24 days and fires at once past that; a Custom… snooze can end later, so
+/// a far deadline is looked at again every day.
+const MAX_DEADLINE_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl GhostexGpuiApp {
     pub(crate) fn web_book_sidebar_deadline(&mut self, cx: &mut gpui::Context<Self>) {
@@ -24,7 +27,8 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.sidebar_list.deadline_booked = Some(deadline);
-        let wait = Duration::from_millis(deadline.saturating_sub(now)).max(MIN_DEADLINE_WAIT);
+        let wait = Duration::from_millis(deadline.saturating_sub(now))
+            .clamp(MIN_DEADLINE_WAIT, MAX_DEADLINE_WAIT);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {

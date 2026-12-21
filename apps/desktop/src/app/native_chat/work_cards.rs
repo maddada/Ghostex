@@ -205,17 +205,12 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
             "command": row["dismiss"],
         }));
     }
-    let snooze: Vec<Value> = row["snooze"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|choice| json!({ "label": text(choice, "label"), "command": choice["command"] }))
-        .collect();
+    let snooze = super::option_menu::snooze_rows(&row["snooze"], None);
     if !snooze.is_empty() {
         rows.push(json!({
             "label": "Snooze",
             "iconPath": "modals/settings/moon.svg",
-            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart.",
+            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
             "hotkeyAction": "inboxSnooze",
             "children": snooze,
         }));
