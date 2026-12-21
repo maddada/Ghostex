@@ -477,6 +477,10 @@ pub(crate) const TITLEBAR_ICON_GIT_PULL_REQUEST: &str = "titlebar/git-pull-reque
 
 pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
 
+/// The top bar's Update button: a plain down arrow (CDXC:Updates 2026-12-21 in
+/// app/titlebar/titlebar_buttons_misc.rs).
+pub(crate) const TITLEBAR_ICON_UPDATE_BUTTON: &str = "titlebar/arrow-down.svg";
+
 /// The Update button once a downloaded Ghostex release waits for a restart.
 pub(crate) const TITLEBAR_ICON_RESTART_UPDATE: &str = "titlebar/rotate-clockwise.svg";
 

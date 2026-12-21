@@ -41,7 +41,7 @@ use crate::*;
 
 impl GhostexGpuiApp {
     /// The titlebar update affordance: renders while a Ghostex update is available or downloading,
-    /// or while Settings > Updates counts anything (app/updates/), shows a download icon at rest
+    /// or while Settings > Updates counts anything (app/updates/), shows a down arrow at rest
     /// with that count beside it (an accent dot on the icon while a Ghostex release waits) and a
     /// circular progress ring during the platform download, and opens the Updates list
     /// (titlebar/updates_menu.rs). While an update runs the icon is a spinner, and while a failure
@@ -326,27 +326,31 @@ struct GhostexUpdateWaiting {
     latest: Option<String>,
 }
 
-/// The Update button's face while a Ghostex release waits: today's download icon in the text
+/// The Update button's face while a Ghostex release waits: the down arrow in the text
 /// colour with a small dot in the theme's accent, and the count of the other updates beside it in
 /// grey; once the release is downloaded and waits for a restart, the restart icon with the same dot.
 ///
 /// CDXC:Updates 2026-12-21 DECISION:
-/// User picked "D. Icon only" for every state on the Update chip options page (Q2214, Q2215, Q2216), after "this doesn't look nice ... We should make it more understated": no "Update Ghostex" label and no accent fill. A Ghostex release is the download icon with an accent dot (the dot alone tells it from routine updates, the reason for the 12-07 pill, Q4: 167 installs stayed on 10.x/11.x); the other updates' count sits beside it in grey; agent and tool updates alone are the icon and count in grey, full colour on hover; downloading keeps the ring; a downloaded release waiting for a restart is the restart icon with the dot. User's note: "don't change the icon for download that we have now", so the icon stays `TITLEBAR_ICON_DOWNLOAD`. The face has no words, so its tooltip says what waits. Supersedes the 2026-12-07 accent pill that read "Update Ghostex".
+/// User picked "D. Icon only" for every state on the Update chip options page (Q2214, Q2215, Q2216), after "this doesn't look nice ... We should make it more understated": no "Update Ghostex" label and no accent fill. A Ghostex release is the down arrow with an accent dot (the dot alone tells it from routine updates, the reason for the 12-07 pill, Q4: 167 installs stayed on 10.x/11.x); the other updates' count sits beside it in grey; agent and tool updates alone are the icon and count in grey, full colour on hover; downloading keeps the ring; a downloaded release waiting for a restart is the restart icon with the dot. The icon is a plain down arrow, `TITLEBAR_ICON_UPDATE_BUTTON` (Q2220 "Plain arrow", after the note "it's better as down arrow not as this download icon"); the Updates list's own rows keep the tray icon. The face has no words, so its tooltip says what waits. Supersedes the 2026-12-07 accent pill that read "Update Ghostex".
 /// SEE-ALSO: updates_menu_rows.rs (`update_button_face`, the grey agent and tool face).
 fn ghostex_update_icon_face(
     accent: gpui::Hsla,
     others: usize,
     downloaded: bool,
 ) -> impl IntoElement {
+    // How far the dot sticks out past the icon's right edge. The plain arrow is narrow, so its dot
+    // sits close in; the restart icon's arc reaches the top-right corner, so its dot sits further
+    // out to stay clear of the stroke. The margin keeps the count the same 3px from either dot.
+    let overhang = if downloaded { 3.0 } else { 1.0 };
     gpui_component::h_flex()
         .items_center()
-        // The dot overhangs the icon by 3px; this keeps the count clear of it.
-        .gap(px(5.0))
+        .gap(px(3.0))
         .child(
             div()
                 .relative()
                 .flex()
                 .ml(px(1.0))
+                .mr(px(overhang))
                 .mt(px(0.5))
                 .child(
                     gpui::svg()
@@ -354,16 +358,15 @@ fn ghostex_update_icon_face(
                         .path(if downloaded {
                             TITLEBAR_ICON_RESTART_UPDATE
                         } else {
-                            TITLEBAR_ICON_DOWNLOAD
+                            TITLEBAR_ICON_UPDATE_BUTTON
                         })
                         .text_color(titlebar_update_available_color()),
                 )
-                // Both icons leave their top-right corner empty, so the dot covers no stroke.
                 .child(
                     div()
                         .absolute()
                         .top(px(-2.0))
-                        .right(px(-3.0))
+                        .right(px(-overhang))
                         .size(px(6.0))
                         .rounded_full()
                         .bg(accent),

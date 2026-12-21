@@ -17,8 +17,8 @@ use crate::app::actions::{
     DismissGpuiTitlebarUpdateFailure, RunGpuiTitlebarUpdateItem, RunGpuiTitlebarUpdates,
 };
 use crate::app::consts::{
-    TITLEBAR_ICON_DOWNLOAD, TITLEBAR_POPUP_MENU_ITEM_PADDING_X, TITLEBAR_POPUP_MENU_ROW_HEIGHT,
-    TITLEBAR_POPUP_MENU_ROW_ICON_SIZE, TITLEBAR_UPDATE_ICON_SIZE,
+    TITLEBAR_ICON_DOWNLOAD, TITLEBAR_ICON_UPDATE_BUTTON, TITLEBAR_POPUP_MENU_ITEM_PADDING_X,
+    TITLEBAR_POPUP_MENU_ROW_HEIGHT, TITLEBAR_POPUP_MENU_ROW_ICON_SIZE, TITLEBAR_UPDATE_ICON_SIZE,
 };
 use crate::app::helpers::{
     titlebar_active_text_color, titlebar_button_hover_color, titlebar_inactive_text_color,
@@ -378,7 +378,7 @@ pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
         .child(count.to_string())
 }
 
-/// The top bar button's face while Ghostex itself isn't downloading: the download icon and count
+/// The top bar button's face while Ghostex itself isn't downloading: the down arrow and count
 /// for agent and tool updates (grey at rest, full colour on hover; the Ghostex release's face is in
 /// titlebar_buttons_misc.rs), a spinner while anything updates, red while a failure stands.
 pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl IntoElement {
@@ -413,7 +413,7 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
                         .path(if failed {
                             ICON_FAILED
                         } else {
-                            TITLEBAR_ICON_DOWNLOAD
+                            TITLEBAR_ICON_UPDATE_BUTTON
                         })
                         .text_color(color)
                         .when(resting, |this| {
