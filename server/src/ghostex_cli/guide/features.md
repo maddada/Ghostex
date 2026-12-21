@@ -6637,8 +6637,10 @@ sites open in your browser. One box at the top does two things: type and the par
 that match show under it (arrow keys and Enter, or a click, open one); press Enter on the first
 row, **Ask Ghostex AI**, and the question goes to Ghostex AI, whose chat opens in a popup window
 beside the docs. It answers from the docs and can open the part that answers it in the Docs
-window. The docs need the internet the first time; after that the window searches the copy
-from your last visit and the page shows when you are back online. Docs and Settings share a
+window. The first download needs internet. After that, read and search pages offline.
+Ghostex checks for updates in the background when you use an older copy.
+Run `ghostex guide` to find the local Markdown and `ghostex docs export` to print
+the whole guide. It may describe a newer version of Ghostex. Docs and Settings share a
 window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
 app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
 the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`

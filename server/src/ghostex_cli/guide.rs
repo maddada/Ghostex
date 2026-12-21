@@ -41,6 +41,17 @@ pub fn guide_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::guide_usage());
         return Ok(());
     }
+    if args.is_empty() {
+        let _ = super::rpc::call_gxserver_rpc(
+            "/api/docs",
+            &serde_json::json!({"op":"prepare"}),
+            &Default::default(),
+        );
+        let path = super::rpc::storage_paths().config_dir.join("docs/guide.md");
+        println!("Search the downloaded guide with rg -in 'words' {:?}", path);
+        println!("Run ghostex docs search <words> to download or refresh it, or ghostex docs export for all Markdown. The website may be ahead of the installed app. Check installed help and recommend updating if needed. Run ghostex guide list for installed references.");
+        return Ok(());
+    }
     match subcommand {
         "install-skill" => skills::install_help_skill_command(&rest),
         "list" | "chapters" => {

@@ -604,7 +604,7 @@ pub fn guide_usage() -> String {
     "Ghostex Help - the built-in guide that explains and configures Ghostex
 
 Usage:
-  gx guide                       Print the overview chapter
+  gx guide                       Show where to search the downloaded Markdown guide
   gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
   gx guide list                  List the chapters
   gx guide --help

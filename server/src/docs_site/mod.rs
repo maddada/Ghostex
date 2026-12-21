@@ -16,10 +16,14 @@
 //! shows ghostex.dev/docs itself), agent "Ghostex AI" ("we show it popped out in this case (when u
 //! ask question to docs)"). The search reads the live site's own files so it always matches the
 //! pages the window shows.
+//! CDXC:GhostexDocs 2026-12-21 DECISION: Native Markdown replaces the live
+//! browser. The website still publishes the articles. Agents grep the same
+//! content in <config>/docs/guide.md and can request a full export.
 //! SEE-ALSO: server/src/ghostex_cli/docs.rs (`ghostex docs`),
 //! apps/desktop/src/app/window/docs_window/ (the window),
 //! packages/gx-core/src/sidebar_rail.rs (the rail item).
 
+mod guide;
 mod parse;
 mod search;
 
@@ -78,6 +82,9 @@ fn build(index: &str, full: &str, fetched_at: SystemTime) -> Option<Loaded> {
 }
 
 fn download(name: &str) -> Result<String, String> {
+    String::from_utf8(download_bytes(name)?).map_err(|e| e.to_string())
+}
+fn download_bytes(name: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let response = crate::http_agent::agent()
         .get(&format!("{SITE}/{name}"))
@@ -87,32 +94,59 @@ fn download(name: &str) -> Result<String, String> {
         .build()
         .call()
         .map_err(|error| error.to_string())?;
-    let mut text = String::new();
+    let mut text = Vec::new();
     response
         .into_body()
         .into_reader()
-        .take(MAX_BYTES)
-        .read_to_string(&mut text)
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut text)
         .map_err(|error| error.to_string())?;
+    if text.len() as u64 > MAX_BYTES {
+        return Err("Docs download too large".into());
+    }
     Ok(text)
 }
 
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_atomic(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let temporary = path.with_extension("part");
     std::fs::write(&temporary, text)?;
     std::fs::rename(&temporary, path)
 }
 
 /// Downloads both files, and keeps them when they read as docs.
-fn refresh(paths: &GxserverPaths) -> Result<Arc<Loaded>, String> {
+fn refresh(paths: &GxserverPaths, force: bool) -> Result<Arc<Loaded>, String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if !force {
+        if let Some(existing) = loaded()
+            .filter(|d| !is_stale(d) && paths.app_config_dir.join("docs/guide.md").is_file())
+        {
+            return Ok(existing);
+        }
+    }
     let index = download(INDEX_FILE)?;
     let full = download(FULL_FILE)?;
+    if !full
+        .lines()
+        .any(|line| line.starts_with("Source: https://ghostex.dev/docs"))
+    {
+        return Err("The guide download was incomplete.".into());
+    }
     let loaded = build(&index, &full, SystemTime::now())
         .ok_or_else(|| "The docs site answered with something that is not the docs.".to_string())?;
+    let config = paths.app_config_dir.join("docs");
+    std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
+    guide::save_images(&loaded.site, &config);
+    write_atomic(
+        &config.join("guide.md"),
+        guide::markdown(&loaded).as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
     let dir = cache_dir(paths);
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = write_atomic(&dir.join(INDEX_FILE), &index);
-        let _ = write_atomic(&dir.join(FULL_FILE), &full);
+        let _ = write_atomic(&dir.join(INDEX_FILE), index.as_bytes());
+        let _ = write_atomic(&dir.join(FULL_FILE), full.as_bytes());
     }
     Ok(store(loaded))
 }
@@ -126,7 +160,7 @@ fn refresh_in_background(paths: &GxserverPaths) {
         .name("docs-refresh".to_string())
         .spawn(move || {
             // A failed refresh keeps the cached docs; the next read tries again.
-            let _ = refresh(&paths);
+            let _ = refresh(&paths, false);
             REFRESHING.store(false, Ordering::SeqCst);
         });
     if started.is_err() {
@@ -154,20 +188,20 @@ fn is_stale(loaded: &Loaded) -> bool {
 /// The docs to answer from: memory, else the cached files, else a download now.
 fn current(paths: &GxserverPaths, fresh: bool) -> Result<Arc<Loaded>, String> {
     if fresh {
-        return refresh(paths).or_else(|error| loaded().ok_or(error));
+        return refresh(paths, true).or_else(|error| loaded().ok_or(error));
     }
     let loaded = match loaded() {
         Some(loaded) => loaded,
         None => match from_cache(paths) {
             Some(cached) => store(cached),
             None => {
-                return refresh(paths).map_err(|_| {
+                return refresh(paths,false).map_err(|_| {
                     "Ghostex couldn't reach ghostex.dev to load the docs. Check your internet connection and try again.".to_string()
                 })
             }
         },
     };
-    if is_stale(&loaded) {
+    if is_stale(&loaded) || !paths.app_config_dir.join("docs/guide.md").is_file() {
         refresh_in_background(paths);
     }
     Ok(loaded)
@@ -181,9 +215,21 @@ fn current(paths: &GxserverPaths, fresh: bool) -> Result<Arc<Loaded>, String> {
 pub(crate) fn handle(paths: &GxserverPaths, params: &Map<String, Value>) -> Result<Value, String> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or("").trim();
     let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
+    if text("op") == "prepare" {
+        if loaded()
+            .or_else(|| from_cache(paths).map(store))
+            .is_none_or(|docs| is_stale(&docs))
+            || !paths.app_config_dir.join("docs/guide.md").is_file()
+        {
+            refresh_in_background(paths);
+        }
+        return Ok(json!({"versionNotice":guide::notice()}));
+    }
     let docs = current(paths, fresh)?;
-    match text("op") {
-        "" | "index" => Ok(index_json(&docs)),
+    let mut reply = match text("op") {
+        "export" => Ok(json!({"markdown":guide::markdown(&docs)})),
+        "reader" => Ok(index_json(&docs, true)),
+        "" | "index" => Ok(index_json(&docs, false)),
         "search" => {
             let limit = params
                 .get("limit")
@@ -194,7 +240,9 @@ pub(crate) fn handle(paths: &GxserverPaths, params: &Map<String, Value>) -> Resu
         }
         "read" => read_json(&docs, text("page"), text("section")),
         other => Err(format!("Unknown op {other}.")),
-    }
+    }?;
+    reply["versionNotice"] = json!(guide::notice());
+    Ok(reply)
 }
 
 fn unix_ms(time: SystemTime) -> u64 {
@@ -202,7 +250,7 @@ fn unix_ms(time: SystemTime) -> u64 {
         .map_or(0, |since| since.as_millis() as u64)
 }
 
-fn index_json(docs: &Loaded) -> Value {
+fn index_json(docs: &Loaded, reader: bool) -> Value {
     let site = &docs.site;
     let groups: Vec<Value> = site
         .groups
@@ -217,9 +265,11 @@ fn index_json(docs: &Loaded) -> Value {
                         .sections
                         .iter()
                         .map(|&index| &site.sections[index])
-                        .filter(|section| !section.id.is_empty())
+                        .filter(|section| reader || !section.id.is_empty())
                         .map(|section| {
-                            json!({"id": section.id, "heading": section.heading, "level": section.level})
+                            let mut result=json!({"id": section.id, "heading": section.heading, "level": section.level});
+                            if reader{result["text"]=json!(section.text);}
+                            result
                         })
                         .collect();
                     json!({
