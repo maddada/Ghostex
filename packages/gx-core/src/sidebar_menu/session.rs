@@ -28,9 +28,9 @@ use super::text::transcript_agent;
 /// CDXC:Sessions 2026-12-03 DECISION: User, of the Snooze submenu with Pick a time…: "i dont like just
 /// pick a time having icon, remove that make them all same pls (either all with icon or all witohut
 /// icon)". Every row of the session menu and its other submenus wears an icon, so the lengths get one
-/// too and Custom… (which replaced Pick a time… on 2026-12-22) keeps its alarm.
-const SNOOZE_ICONS: [&str; SNOOZE_CHOICES.len()] = ["clock", "moon", "calendar-clock"];
-const SNOOZE_CUSTOM_ICON: &str = "alarm";
+/// too and Custom… (which replaced Pick a time… on 2026-12-22) wears the calendar.
+const SNOOZE_ICONS: [&str; SNOOZE_CHOICES.len()] = ["clock", "alarm", "moon"];
+const SNOOZE_CUSTOM_ICON: &str = "calendar-clock";
 
 /// The Postpone By presets.
 const POSTPONE_PRESETS: [(&str, i64); 5] = [
