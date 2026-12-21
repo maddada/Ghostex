@@ -179,7 +179,8 @@ impl Engine<'_> {
         wanted: &[(String, Option<Value>, String)],
     ) -> Result<(), DomainStateError> {
         let repository = DomainRepository::new(self.db, &self.server_id);
-        let projects = repository.list_projects_without_session_history()?;
+        let revision = repository.projects_revision()?;
+        let projects = repository.sidebar_projects()?;
         let (mut agents, mut order) = crate::sidebar_hud::synced_agent_roster(&projects);
         let mut changed = false;
         for (key, value, _) in wanted {
@@ -188,29 +189,8 @@ impl Engine<'_> {
         if !changed {
             return Ok(());
         }
-        // The list lives on every project row; a computer with no project yet takes it once it
-        // has one (the next round asks again).
-        for update in crate::sidebar_hud::synced_agent_roster_updates(&projects, &agents, &order) {
-            let project_id = update
-                .get("projectId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let updated = repository.update_project(&update)?;
-            // A parked project is in no client's snapshot (its delta would only say
-            // `projectRemoved`); restoring it sends the row with the new roster.
-            if !crate::presentation::should_include_presentation_project(&updated) {
-                continue;
-            }
-            crate::server::schedule_presentation_project_delta(
-                self.state,
-                self.db,
-                &repository,
-                &project_id,
-                "projectUpdated",
-            )?;
-        }
-        Ok(())
+        let roster = crate::sidebar_hud::synced_agent_roster_update(agents, &order);
+        crate::server::save_agent_roster(self.state, &repository, &revision, &projects, &roster)
     }
 
     fn skills_root(&self) -> PathBuf {
