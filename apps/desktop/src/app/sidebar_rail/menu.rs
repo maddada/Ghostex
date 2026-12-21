@@ -2,7 +2,7 @@
 //! The menu is the sidebar's context menu (native_sidebar/menus.rs), so it looks and behaves like
 //! every other menu and works in the web build too.
 
-use gpui::{Bounds, Pixels, Point, Window};
+use gpui::{Bounds, Pixels, Window};
 use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
@@ -417,8 +417,7 @@ impl GhostexGpuiApp {
     pub(crate) fn open_sidebar_rail_more_menu(
         &mut self,
         bounds: Option<Bounds<Pixels>>,
-        pointer: Point<Pixels>,
-        scale: f32,
+        event: &gpui::ClickEvent,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -427,10 +426,12 @@ impl GhostexGpuiApp {
         // User: "Open the ⋯ menu right next to the rail (a small gap like other popovers), not
         // about 40px away." It opened as a right-click's menu does, centred across the sidebar,
         // so it hangs beside ⋯ now, the sidebar menus' 3pt from it, its first row level with it.
-        match bounds {
-            Some(button) => Self::show_native_rail_menu(&menu, button, scale, window, cx),
-            None => self.show_sidebar_rail_menu(&menu, None, pointer, window, cx),
-        }
+        let button = bounds.unwrap_or_else(|| Bounds {
+            origin: event.position(),
+            size: Default::default(),
+        });
+        let press = crate::app::native_sidebar::menus::press_position(event);
+        Self::show_native_rail_menu(&menu, button, Some(("rail-more".into(), press)), window, cx);
     }
 
     /// A rail menu row's command. Returns whether it was one.
@@ -502,7 +503,7 @@ impl GhostexGpuiApp {
                 self.dismiss_native_sidebar_menu(cx);
                 self.defer_in_main_window(cx, move |app, window, cx| {
                     if let Some(item) = rail_item(&key) {
-                        app.run_sidebar_rail_item(item.key, window, cx);
+                        app.run_sidebar_rail_item(item.key, None, window, cx);
                     } else if let Some(id) = rail_link_pin_id(&key) {
                         app.run_sidebar_rail_link(id, window, cx);
                     } else if let Some(id) = rail_extension_pin_id(&key) {

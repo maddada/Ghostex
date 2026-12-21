@@ -56,6 +56,7 @@ impl GhostexGpuiApp {
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
         key: &'static str,
+        _press: Option<gpui::Point<gpui::Pixels>>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {

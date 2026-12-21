@@ -118,6 +118,33 @@ pub(crate) fn press_position(event: &gpui::ClickEvent) -> Option<Point<Pixels>> 
     }
 }
 
+// CDXC:Sidebar 2026-12-21 DECISION: Clicking the button that opened a rail or sidebar
+// menu closes it. Match the down position even when the pointer moves before release.
+// Keyboard activation has no press and a different button must still open its menu.
+fn dismissed_by_same_press(
+    dismissed: Option<&(String, Point<Pixels>)>,
+    trigger: &str,
+    press: Option<Point<Pixels>>,
+) -> bool {
+    dismissed.is_some_and(|(id, at)| id == trigger && Some(*at) == press)
+}
+
+#[test]
+fn rail_menu_only_swallows_the_click_that_closed_it() {
+    let down = Point::new(px(20.0), px(180.0));
+    let dismissed = ("rail:remoteScreen".to_owned(), down);
+    let closes = |trigger: &str, press| dismissed_by_same_press(Some(&dismissed), trigger, press);
+    assert!(closes("rail:remoteScreen", Some(down)));
+    assert!(!closes("rail-more", Some(down)));
+    assert!(!closes("rail:remoteScreen", None));
+    assert!(!closes("rail:remoteScreen", Some(Point::default())));
+    assert!(!dismissed_by_same_press(
+        None,
+        "rail:remoteScreen",
+        Some(down)
+    ));
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn show_native_sidebar_menu(
         items: &Value,
@@ -176,14 +203,14 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// A menu of the rail's (app/sidebar_rail/: ⋯, a pinned icon's right-click), hung beside
+    /// A menu of the rail's (app/sidebar_rail/: ⋯, Remote screen, a pinned icon's right-click), hung beside
     /// `button`, `SIDEBAR_MENU_OWNER_GAP` to its right with its first row level with it (left of
     /// it without room on the right), with the whole window to sit in. The rail draws it (`render_native_rail_menu`), not the sidebar, so it
     /// shows whether or not the sidebar is drawn.
     pub(crate) fn show_native_rail_menu(
         items: &Value,
         button: Bounds<Pixels>,
-        scale: f32,
+        toggle: Option<(String, Option<Point<Pixels>>)>,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
@@ -195,15 +222,15 @@ impl GhostexGpuiApp {
             parent: button,
             row: button,
             room,
-            gap: px(SIDEBAR_MENU_OWNER_GAP * scale),
+            gap: px(SIDEBAR_MENU_OWNER_GAP),
         };
         Self::open_native_sidebar_menu(
             items,
             Point::new(button.left(), button.bottom()),
             placement,
+            toggle,
             None,
-            None,
-            scale,
+            1.0,
             Some(room),
             true,
             window,
@@ -499,11 +526,7 @@ impl GhostexGpuiApp {
                             app.close_native_sidebar_menu(window, cx);
                             return;
                         }
-                        if press.is_some()
-                            && dismissed.as_ref().is_some_and(|(dismissed, at)| {
-                                dismissed == trigger && Some(*at) == *press
-                            })
-                        {
+                        if dismissed_by_same_press(dismissed.as_ref(), trigger, *press) {
                             return;
                         }
                     }

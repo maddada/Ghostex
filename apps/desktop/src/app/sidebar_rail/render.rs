@@ -23,6 +23,7 @@ use super::model::*;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
+use crate::app::native_sidebar::menus::press_position;
 
 impl Render for RailDragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -226,16 +227,17 @@ impl GhostexGpuiApp {
                 })
     }
 
-    /// A rail menu (⋯, a pinned icon's, a separator's, empty rail space's), hung beside `button`
+    /// A rail context menu (pinned icon, separator, ⋯ or empty rail space), hung beside `button`
     /// as ⋯'s is, or beside the pointer without one, and drawn by the rail itself.
     ///
     /// CDXC:Sidebar 2026-11-25 WHY:
     /// User: "i can't right click on an icon on the rail to unpin it pls fix". The rail's menus were the sidebar's menus, which only the sidebar draws (`render_native_sidebar_menu`), and the right-click ones opened as a right-click in the sidebar's list does (`show_native_sidebar_menu`), sized from the sidebar's frame and centred across it. With the sidebar hidden nothing drew them (⋯'s neither, in the web page), and its frame was empty, so a menu had no width; with it shown the menu came up over the sidebar, away from the icon. They are the rail's own now (`show_native_rail_menu`): hung beside the icon with the whole window as their room and drawn by the rail (`render_native_rail_menu`), so they show next to every pinned icon (items, agents, hubs, links) whatever the sidebar is doing.
-    pub(super) fn show_sidebar_rail_menu(
+    fn show_sidebar_rail_context_menu(
         &self,
         menu: &serde_json::Value,
         button: Option<gpui::Bounds<gpui::Pixels>>,
         pointer: gpui::Point<gpui::Pixels>,
+        key: Option<&str>,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
@@ -243,7 +245,9 @@ impl GhostexGpuiApp {
             origin: pointer,
             size: gpui::size(px(0.0), px(0.0)),
         });
-        Self::show_native_rail_menu(menu, anchor, 1.0, window, cx);
+        // Right-click and primary click can open different menus from the same icon.
+        let toggle = key.map(|key| (format!("rail-context:{key}"), Some(pointer)));
+        Self::show_native_rail_menu(menu, anchor, toggle, window, cx);
     }
 
     /// Renders one section's pinned entries (separators, links, built-in rail items) in order,
@@ -693,7 +697,14 @@ impl GhostexGpuiApp {
                             RailSection::Top
                         };
                         let menu = app.sidebar_rail_background_menu(section);
-                        app.show_sidebar_rail_menu(&menu, None, event.position, window, cx);
+                        app.show_sidebar_rail_context_menu(
+                            &menu,
+                            None,
+                            event.position,
+                            None,
+                            window,
+                            cx,
+                        );
                     }),
                 )
             })
@@ -902,14 +913,14 @@ impl GhostexGpuiApp {
             .on_click({
                 let key = key.clone();
                 let bounds = bounds.clone();
-                cx.listener(move |app, _, window, cx| {
+                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     // A pinned Theme button opens the Theme editor beside itself (host.rs).
                     if key == "theme" {
                         app.sidebar_rail.theme_editor_anchor.set(bounds.get());
                     }
                     if let Some(item) = rail_item(&key) {
-                        app.run_sidebar_rail_item(item.key, window, cx);
+                        app.run_sidebar_rail_item(item.key, press_position(event), window, cx);
                     } else if let Some(id) = ghostex_gx_core::sidebar_rail::rail_link_pin_id(&key) {
                         app.run_sidebar_rail_link(id, window, cx);
                     } else if let Some(id) =
@@ -933,10 +944,11 @@ impl GhostexGpuiApp {
                         cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             let menu = app.sidebar_rail_item_menu(&key_mouse);
-                            app.show_sidebar_rail_menu(
+                            app.show_sidebar_rail_context_menu(
                                 &menu,
                                 bounds_mouse.get(),
                                 event.position,
+                                Some(&key_mouse),
                                 window,
                                 cx,
                             );
@@ -947,10 +959,11 @@ impl GhostexGpuiApp {
                         move |_, window, cx| {
                             let _ = rail.update(cx, |app, cx| {
                                 let menu = app.sidebar_rail_item_menu(&key_a11y);
-                                app.show_sidebar_rail_menu(
+                                app.show_sidebar_rail_context_menu(
                                     &menu,
                                     bounds_a11y.get(),
                                     gpui::point(px(RAIL_WIDTH), px(80.0)),
+                                    Some(&key_a11y),
                                     window,
                                     cx,
                                 );
@@ -1040,10 +1053,11 @@ impl GhostexGpuiApp {
                 cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     let menu = app.sidebar_rail_item_menu(&key_mouse);
-                    app.show_sidebar_rail_menu(
+                    app.show_sidebar_rail_context_menu(
                         &menu,
                         bounds_mouse.get(),
                         event.position,
+                        Some(&key_mouse),
                         window,
                         cx,
                     );
@@ -1054,10 +1068,11 @@ impl GhostexGpuiApp {
                 move |_, window, cx| {
                     let _ = rail.update(cx, |app, cx| {
                         let menu = app.sidebar_rail_item_menu(&key_a11y);
-                        app.show_sidebar_rail_menu(
+                        app.show_sidebar_rail_context_menu(
                             &menu,
                             bounds.get(),
                             gpui::point(px(RAIL_WIDTH), px(80.0)),
+                            Some(&key_a11y),
                             window,
                             cx,
                         );
@@ -1119,13 +1134,7 @@ impl GhostexGpuiApp {
             .on_click(
                 cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    app.open_sidebar_rail_more_menu(
-                        bounds.get(),
-                        event.position(),
-                        1.0,
-                        window,
-                        cx,
-                    );
+                    app.open_sidebar_rail_more_menu(bounds.get(), event, window, cx);
                 }),
             )
             .when(!cfg!(ghostex_web), |more| {
@@ -1134,10 +1143,11 @@ impl GhostexGpuiApp {
                     cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         let menu = app.sidebar_rail_background_menu(RailSection::Top);
-                        app.show_sidebar_rail_menu(
+                        app.show_sidebar_rail_context_menu(
                             &menu,
                             bounds_right.get(),
                             event.position,
+                            Some("more"),
                             window,
                             cx,
                         );
