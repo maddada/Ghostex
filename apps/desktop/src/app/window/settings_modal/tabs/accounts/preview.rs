@@ -191,6 +191,7 @@ impl AccountsTab {
             "accounts-added" | "accounts-add-wizard-done" => {
                 self.pane = Some(Pane::Added("claude-1".into()))
             }
+            "accounts-antigravity-added" => self.pane = Some(Pane::Added("antigravity-1".into())),
             "accounts-add-wizard-codex" => {
                 self.pane = Some(Pane::Add("codex"));
                 self.add_wizard_step_two = true;
@@ -213,6 +214,7 @@ impl AccountsTab {
             | "accounts-add-wizard-copilot-usage"
             | "accounts-add-wizard-antigravity"
             | "accounts-add-antigravity"
+            | "accounts-add-antigravity-unavailable"
             | "accounts-add-grok" => self.preview_cli_login(state),
             "accounts-privacy" => self.view = AccountsView::Privacy,
             "accounts-tools" => self.view = AccountsView::Tools,
@@ -379,7 +381,7 @@ impl AccountsTab {
                 }),
                 true,
             ),
-            "accounts-add-antigravity" => (
+            "accounts-add-antigravity" | "accounts-add-antigravity-unavailable" => (
                 "antigravity",
                 json!({
                     "provider": "antigravity", "cli": "agy", "installed": true, "signedIn": true,
@@ -401,7 +403,14 @@ impl AccountsTab {
         self.cli_login = Some(super::add_wizard::CliLoginStep::preview(
             provider, view, started,
         ));
-        if state == "accounts-add-wizard-copilot-usage" {
+        if provider == "antigravity" && !started {
+            let job = if state == "accounts-add-antigravity-unavailable" {
+                json!({"status": "failed", "error": "Ghostex couldn't read Antigravity usage. Try again in a moment."})
+            } else {
+                json!({"status": "saving"})
+            };
+            self.usage_sign_in = Some(super::usage_flow::UsageSignIn::preview(provider, job));
+        } else if state == "accounts-add-wizard-copilot-usage" {
             self.usage_sign_in = Some(super::usage_flow::UsageSignIn::preview(
                 "copilot",
                 json!({

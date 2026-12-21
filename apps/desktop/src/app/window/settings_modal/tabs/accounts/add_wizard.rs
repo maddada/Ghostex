@@ -809,7 +809,9 @@ impl AccountsTab {
                 ));
             }
         } else {
-            if has_cli && installed && signed_in == Some(true) {
+            // agy models is a preliminary check. Show the usage job's progress or
+            // error on its own until the receipt confirms which account was added.
+            if provider != "antigravity" && has_cli && installed && signed_in == Some(true) {
                 body.push(notice_box(
                     p,
                     check_mark(),
