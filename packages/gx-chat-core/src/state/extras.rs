@@ -193,6 +193,22 @@ pub struct PanelsState {
     pub answered_page_ids: std::collections::BTreeSet<String>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
+    /// Each answered page's questions as its gxserver said (`readVisualPageSource` `questions`),
+    /// lowercased by page id, so its answers receipt shows the page's own questions and choice
+    /// labels (`transcript::page_labels`).
+    pub page_forms: std::collections::BTreeMap<
+        String,
+        std::sync::Arc<crate::transcript::question_forms::QuestionForm>,
+    >,
+    /// Bumped whenever `page_forms` gains a page, so the transcript is projected again.
+    pub page_forms_revision: u64,
+    /// The page question reads in flight, by request id.
+    pub page_form_requests: std::collections::BTreeMap<u64, String>,
+    /// Pages whose questions were asked for, answered or not: not asked again, unless the read
+    /// was refused (gxserver unreachable), which is asked again a few times (`page_form_refusals`).
+    pub page_forms_asked: std::collections::BTreeSet<String>,
+    /// How many reads of each page's questions were refused.
+    pub page_form_refusals: std::collections::BTreeMap<String, u8>,
     /// The row a board pill in the chat asked the board to show (`board:B4`), and how many times
     /// one was clicked, so the renderers open the board and scroll to it once per click.
     pub board_focus: Option<(String, u64)>,
@@ -263,6 +279,11 @@ impl Default for PanelsState {
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
             page_count_requests: Default::default(),
+            page_forms: Default::default(),
+            page_forms_revision: 0,
+            page_form_requests: Default::default(),
+            page_forms_asked: Default::default(),
+            page_form_refusals: Default::default(),
             board_focus: None,
             board_focus_group: None,
             last_mark_all_read: None,

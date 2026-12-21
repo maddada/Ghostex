@@ -53,10 +53,29 @@ fn is_model_version_suffix(rest: &str) -> bool {
 /// `claude-fable-5-2` read as the `fable` row and the pill showed Fable 5.1
 /// picked. A pinned id the live catalog lists by its full name is that row, so
 /// the next pinned model needs only a catalog edit.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// After `/model claude-opus-5-6` the pill kept saying "Opus 5.5": the chat's
+/// host had loaded the catalog before Opus 5.6 was in it, so the versioned name
+/// fell through to the bare `opus` alias, the row labelled "Opus 5.5". A
+/// versioned name is the catalog row of that name ("Opus 5.6" is the `opus[1m]`
+/// alias once the catalog says so), else its own full id: a model newer than
+/// the catalog shows its own name, never an older model's.
 pub(super) fn claude_model_value(family_value: &str, version: &str) -> String {
     if !version.is_empty() {
         let pinned = format!("claude-{family_value}-{}", version.replace('.', "-"));
         if crate::agent_model_catalog::catalog_model("claude", &pinned).is_some() {
+            return pinned;
+        }
+        let mut title = family_value.chars();
+        let label = title
+            .next()
+            .map(|first| format!("{}{} {version}", first.to_ascii_uppercase(), title.as_str()))
+            .unwrap_or_default();
+        if let Some(value) = crate::agent_model_catalog::model_value_for_label("claude", &label) {
+            return value;
+        }
+        if matches!(family_value, "fable" | "opus" | "sonnet" | "haiku") {
             return pinned;
         }
     }
@@ -109,7 +128,7 @@ pub(super) fn match_claude_model(segment: &str) -> Option<SessionChatDetectedCho
             let version = model.strip_prefix(*family).unwrap_or("").trim();
             let value = claude_model_value(value, version);
             SessionChatDetectedChoice {
-                value: if variant_model.is_some() {
+                value: if variant_model.is_some() && !value.ends_with("[1m]") {
                     format!("{value}[1m]")
                 } else {
                     value.to_string()

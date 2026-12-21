@@ -82,7 +82,7 @@ pub struct HardLimits {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SupervisorModel {
-    /// Claude Code, Opus 5.5 (`opus[1m]`) at medium.
+    /// Claude Code, Opus 5.6 (`opus[1m]`) at medium.
     #[default]
     OpusMedium,
     /// Codex, GPT 6.1 Sol (`gpt-6.1-sol`) at high: the user's "sol 6.1 high".
@@ -138,7 +138,7 @@ impl SupervisorPick {
         (!pick.agent.is_empty()).then_some(pick)
     }
 
-    /// The pick the supervisor starts on when there is none: Opus 5.5 at medium.
+    /// The pick the supervisor starts on when there is none: Opus 5.6 at medium.
     pub fn default_pick() -> Self {
         SupervisorModel::OpusMedium.pick().unwrap_or_default()
     }

@@ -2,8 +2,6 @@
 
 use std::sync::atomic::Ordering;
 
-use gpui::point;
-
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -155,11 +153,8 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// App toasts from the sidebar bridge (git/worktree/sync/clone progress)
-    /// render in a dedicated bottom-center popup window, mirroring the macOS
-    /// native toast panels. An in-window layer cannot work here: the workspace
-    /// area is covered by native Ghostty/CEF child views that draw above all
-    /// GPUI content.
+    /// App toasts from the sidebar bridge (git/worktree/sync/clone progress), drawn in the main
+    /// window like every toast (window/toast/placement.rs).
     pub(crate) fn receive_gpui_app_toast_bridge_message(
         &mut self,
         message: &serde_json::Value,
@@ -187,11 +182,6 @@ impl GhostexGpuiApp {
         let Some(mut toast) = gpui_app_toast_without_repeats(&self.app_toasts, toast) else {
             return;
         };
-        let main_window_bounds = self.main_window_bounds;
-        self.app_toast_anchor = Some(point(
-            main_window_bounds.origin.x + main_window_bounds.size.width / 2.0,
-            main_window_bounds.origin.y + main_window_bounds.size.height,
-        ));
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =

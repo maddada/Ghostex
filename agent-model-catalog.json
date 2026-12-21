@@ -1,7 +1,7 @@
 {
   "_readme": "Do not edit blind. docs/important/agent-model-catalog.md explains the schema, how every Ghostex client loads this file from GitHub (with the bundled copy as the offline source), how to publish a change, and how to re-collect models, efforts and fast mode from the agent CLIs' own /model pickers.",
   "schemaVersion": 1,
-  "updatedAt": "2026-11-26T02:55:58Z",
+  "updatedAt": "2026-12-21T20:24:43Z",
   "effortLabels": {
     "none": "None",
     "off": "Off",
@@ -17,7 +17,7 @@
   "agents": {
     "claude": {
       "name": "Claude Code",
-      "cliVersion": "2.1.323",
+      "cliVersion": "2.1.354",
       "modelCommand": "/model <value>",
       "effortCommand": "/effort <value>",
       "efforts": ["low", "medium", "high", "xhigh", "max", "ultracode"],
@@ -26,7 +26,7 @@
         "available": true,
         "command": "/fast",
         "scope": "model",
-        "notes": "Opus 5.5 only; needs usage credits (research preview)."
+        "notes": "Opus 5.5 only; needs usage credits (research preview). Opus 5.6 runs at standard speed on the Claude API, so Claude Code keeps a session with fast mode on on Opus 5.5."
       },
       "groups": [
         {
@@ -37,10 +37,11 @@
       "models": [
         {
           "value": "opus[1m]",
-          "label": "Opus 5.5",
+          "label": "Opus 5.6",
           "description": "For complex work and everyday tasks",
           "default": true,
-          "fastMode": true
+          "fastMode": false,
+          "notes": "Claude Code 2.1.354 moved the `opus` alias onto claude-opus-5-6 (1M context natively). Opus 5.5 is its own row by full id, under Legacy models."
         },
         {
           "value": "claude-fable-5-2",
@@ -52,9 +53,10 @@
         },
         {
           "value": "sonnet",
-          "label": "Sonnet 5.5",
+          "label": "Sonnet 5.6",
           "description": "Most efficient for simpler tasks",
-          "fastMode": false
+          "fastMode": false,
+          "notes": "Claude Code 2.1.354 moved the `sonnet` alias onto claude-sonnet-5-6. Sonnet 5.5 is its own row by full id, under Legacy models."
         },
         {
           "value": "haiku",
@@ -64,6 +66,22 @@
           "defaultEffort": "medium",
           "fastMode": false,
           "notes": "The `haiku` alias runs claude-haiku-5-5. Its effort rail stops at Max (no Ultracode) and defaults to Medium; Haiku 4.5 had no effort tiers."
+        },
+        {
+          "value": "claude-opus-5-5",
+          "label": "Opus 5.5",
+          "description": "For complex work and everyday tasks",
+          "fastMode": true,
+          "group": "legacy",
+          "notes": "Under Legacy models since Opus 5.6 (2026-12-21). Fast mode stays here: the Claude API runs fast mode on Opus 5.5 only."
+        },
+        {
+          "value": "claude-sonnet-5-5",
+          "label": "Sonnet 5.5",
+          "description": "Most efficient for simpler tasks",
+          "fastMode": false,
+          "group": "legacy",
+          "notes": "Under Legacy models since Sonnet 5.6 (2026-12-21)."
         },
         {
           "value": "fable",
@@ -131,7 +149,7 @@
           "group": "legacy"
         }
       ],
-      "notes": "On 2026-11-11 the user asked for Claude's models in the order Fable, Opus, Sonnet, Haiku (\"fable is always top then opus then sonnet then haiku\"); the chat core and gxserver now sort Claude's rows by family, then newest version first, and the rows here are in that order for apps built before the sort. On 2026-11-10 the user moved Fable 5.1 under Legacy models now that Fable 5.2 is offered (\"let's please remove fable 5.1 from the picker for claude code and move it to a 'legacy models' dropdown\"); the same was done for Cursor. Re-read from the 2.1.319 /model picker on 2026-11-09: Default (recommended) Fable 5.1, Opus 5.5, Fable 5.2 (new, claude-fable-5-2, \"For your toughest challenges\", Low to Max, default Medium, no fast mode), Sonnet 5.5, Haiku 5.5, then More models: Fable 5.1 (now \"Most capable for your hardest and longest-running tasks\"), Haiku 4.5, Sonnet 5, Opus 5 and older. The `fable` alias still runs claude-fable-5-1, so Fable 5.2 is its own row with its full id as the value; Opus, Sonnet and Haiku rows are unchanged. Re-read from the 2.1.311 /model picker on 2026-10-28: unchanged (Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5, then Haiku 4.5, Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, 4.6 and Sonnet 4.6, none of them listed here). Re-read from the 2.1.293 /model picker on 2026-10-07: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5 (the `haiku` alias now runs claude-haiku-5-5, with a Low to Max effort rail, default Medium, which replaces Haiku 4.5 at the user's request), then older models (Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, ...). The `sonnet` alias runs claude-sonnet-5-5, so Sonnet 5.5 replaces Sonnet 5, and Opus 5 is not listed: the user asked that Sonnet 5.5 and Opus 5.5 fully replace Sonnet 5 and Opus 5 wherever both are offered. Opus 5.5 is one `opus[1m]` row: the picker has no 200K Opus and `claude -p --model opus` reports a 1,000,000-token window, so the 200K `opus` twin was removed at the user's request and the model menu shows no Context Window choice for it. The older models are not listed, and neither are sonnet[1m] and fable[1m], which `claude --model` accepts but the picker never offers."
+      "notes": "Claude Code 2.1.354 (2026-12-21) moved the `opus` and `sonnet` aliases onto Opus 5.6 and Sonnet 5.6, so those rows are relabelled and Opus 5.5 and Sonnet 5.5 are rows of their own by full id under Legacy models; a computer on an older Claude Code reads 5.6 from its own picker as \"Not supported in this version\" rows, which run by full id. On 2026-11-11 the user asked for Claude's models in the order Fable, Opus, Sonnet, Haiku (\"fable is always top then opus then sonnet then haiku\"); the chat core and gxserver now sort Claude's rows by family, then newest version first, and the rows here are in that order for apps built before the sort. On 2026-11-10 the user moved Fable 5.1 under Legacy models now that Fable 5.2 is offered (\"let's please remove fable 5.1 from the picker for claude code and move it to a 'legacy models' dropdown\"); the same was done for Cursor. Re-read from the 2.1.319 /model picker on 2026-11-09: Default (recommended) Fable 5.1, Opus 5.5, Fable 5.2 (new, claude-fable-5-2, \"For your toughest challenges\", Low to Max, default Medium, no fast mode), Sonnet 5.5, Haiku 5.5, then More models: Fable 5.1 (now \"Most capable for your hardest and longest-running tasks\"), Haiku 4.5, Sonnet 5, Opus 5 and older. The `fable` alias still runs claude-fable-5-1, so Fable 5.2 is its own row with its full id as the value; Opus, Sonnet and Haiku rows are unchanged. Re-read from the 2.1.311 /model picker on 2026-10-28: unchanged (Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5, then Haiku 4.5, Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, 4.6 and Sonnet 4.6, none of them listed here). Re-read from the 2.1.293 /model picker on 2026-10-07: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5 (the `haiku` alias now runs claude-haiku-5-5, with a Low to Max effort rail, default Medium, which replaces Haiku 4.5 at the user's request), then older models (Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, ...). The `sonnet` alias runs claude-sonnet-5-5, so Sonnet 5.5 replaces Sonnet 5, and Opus 5 is not listed: the user asked that Sonnet 5.5 and Opus 5.5 fully replace Sonnet 5 and Opus 5 wherever both are offered. Opus 5.5 is one `opus[1m]` row: the picker has no 200K Opus and `claude -p --model opus` reports a 1,000,000-token window, so the 200K `opus` twin was removed at the user's request and the model menu shows no Context Window choice for it. The older models are not listed, and neither are sonnet[1m] and fable[1m], which `claude --model` accepts but the picker never offers."
     },
     "codex": {
       "name": "Codex CLI",

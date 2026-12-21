@@ -62,6 +62,8 @@ pub(crate) struct GpuiDocsWindow {
     search: Option<Task<()>>,
     pub(super) article_scroll: ScrollHandle,
     pub(super) jump: bool,
+    /// Whether the article shows its "On this page" list (the card is wide enough for it).
+    pub(super) toc_shown: bool,
     focus_handle: FocusHandle,
     icon_scroll: ScrollHandle,
     list_scroll: ScrollHandle,
@@ -93,6 +95,7 @@ impl GpuiDocsWindow {
             },
         );
         search_input.update(cx, |input, cx| input.focus(window, cx));
+        super::page::register_fonts(cx);
         let mut this = Self {
             palette: SettingsPalette::resolve(&config.palette),
             host,
@@ -108,6 +111,7 @@ impl GpuiDocsWindow {
             search: None,
             article_scroll: ScrollHandle::new(),
             jump: true,
+            toc_shown: false,
             focus_handle: cx.focus_handle(),
             icon_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
@@ -130,6 +134,8 @@ impl GpuiDocsWindow {
                 {
                     this.frame_save = Some(save);
                 }
+                // The "On this page" list comes and goes with the window's width.
+                cx.notify();
             },
         ));
         cx.on_release(|this: &mut Self, _cx| {
@@ -335,7 +341,8 @@ impl GpuiDocsWindow {
                     )
                     .into_any_element(),
                 );
-                if active {
+                // The article's own "On this page" list shows the headings when it has room.
+                if active && !self.toc_shown {
                     for (anchor, heading) in &page.sections {
                         rows.push(self.render_section_row(&page.route, anchor, heading, cx));
                     }

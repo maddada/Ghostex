@@ -201,6 +201,8 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // No chat has drawn in this frame yet (window/toast/placement.rs).
+        crate::app::window::toast::begin_toast_frame();
         // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
         self.refresh_broadcast_known_values_from_app();
         // This window's Space colour, before anything paints (helpers/space_tint.rs).
@@ -825,8 +827,8 @@ impl Render for GhostexGpuiApp {
             // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
-            // Undo below the header on every platform, plus ordinary bottom notices on Linux.
-            .children(self.render_in_window_app_toasts())
+            // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
+            .children(self.render_in_window_app_toasts(cx))
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move

@@ -268,6 +268,9 @@ pub struct ProjectedMessage {
     /// The screen mask the model was projected under (`transcript::screen_mask::mask_key`):
     /// Broadcast mode turning on or off, or new private values while on, re-projects.
     pub screen_mask: Option<u64>,
+    /// What its page answers receipts were drawn from (`transcript::page_labels`): the page's
+    /// questions arriving, or its address, re-projects.
+    pub page_facts: Vec<crate::transcript::page_labels::PageFact>,
 }
 
 /// What `NativeChatPresentation.update` decides on.
@@ -316,6 +319,8 @@ pub struct ProjectionInputs {
     pub resource_index_digest: u128,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     pub answered_page_ids: std::collections::BTreeSet<String>,
+    /// [`crate::state::PanelsState::page_forms_revision`]: an answered page's questions arrived.
+    pub page_forms_revision: u64,
     /// The screen mask (`transcript::screen_mask::mask_key`); a change throws the cached
     /// projections away, as the settled turns were built under the other one.
     pub screen_mask: Option<u64>,

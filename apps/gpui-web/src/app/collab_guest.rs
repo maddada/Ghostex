@@ -302,7 +302,7 @@ impl GhostexGpuiApp {
                         .child("Opening the chat\u{2026}"),
                 }),
             )
-            .children(self.render_web_toasts())
+            .children(self.render_web_toasts(cx))
             .into_any_element()
     }
 }

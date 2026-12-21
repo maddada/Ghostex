@@ -91,6 +91,8 @@ pub(crate) fn claude_transcript_model_choice(model: &str) -> Option<SessionChatD
     let id = claude_model_value(family, &version.join("."));
     let id = id.as_str();
     let (value, label) = match variant {
+        // A versioned name the catalog lists by its label may already be the `[1m]` alias row.
+        Some(_) if id.ends_with(']') => (id.to_string(), label),
         Some(variant) => (
             format!("{id}[{variant}]"),
             format!("{label} ({})", variant.to_ascii_uppercase()),

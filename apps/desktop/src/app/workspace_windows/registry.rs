@@ -579,13 +579,12 @@ impl GhostexGpuiApp {
     }
 
     /// Whether `window_id` is one of the windows this workspace window opened over itself: its
-    /// app modal (Settings, Quick Access, the dialogs), the extension modal host, its toast, its
+    /// app modal (Settings, Quick Access, the dialogs), the extension modal host, its
     /// titlebar popup (Tips, Resources, the menus), the plugins modal, the New Thread picker or
     /// the web runtime's install window.
     pub(crate) fn owns_child_window(&self, window_id: WindowId) -> bool {
         let owned = [
             self.app_modal_window.map(|handle| handle.window_id()),
-            self.app_toast_window.map(|handle| handle.window_id()),
             self.titlebar_popup_window.map(|handle| handle.window_id()),
             self.native_app_modal
                 .as_ref()

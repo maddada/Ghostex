@@ -17,16 +17,6 @@ use std::collections::HashSet;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use gpui::AppContext as _;
-use gpui::Bounds;
-use gpui::WindowBackgroundAppearance;
-use gpui::WindowBounds;
-use gpui::WindowKind;
-use gpui::WindowOptions;
-use gpui::point;
-use gpui::px;
-use gpui::size;
-
 use crate::app::helpers::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::*;
@@ -97,136 +87,51 @@ impl GhostexGpuiApp {
         {
             self.hovered_app_toast_id = None;
         }
-        let toasts = GpuiAppToastWindow::sync_undo(&mut self.undo_toast_view, &self.app_toasts, cx);
-        if crate::app::window::toast::app_toasts_draw_in_window() {
-            GpuiAppToastWindow::sync_view(&mut self.app_toast_view, toasts, cx);
-            return;
-        }
-        if toasts.is_empty() {
-            self.app_toast_window_height = px(0.0);
-            if let Some(handle) = self.app_toast_window.take() {
-                let _ = handle.update(cx, |_, toast_window, _| {
-                    toast_window.remove_window();
-                });
-            }
-            return;
-        }
-        let Some(anchor) = self.app_toast_anchor else {
-            return;
-        };
-        let stack_height = px(gpui_app_toast_stack_height(&toasts));
-        if let Some(handle) = self.app_toast_window {
-            if self.app_toast_window_height == stack_height {
-                let main_window_native_view = self.parent_ns_view;
-                let update_result = handle.update(cx, |toast_window_entity, toast_window, cx| {
-                    toast_window_entity.set_toasts(toasts.clone(), cx);
-                    ensure_gpui_child_window_visible_above_parent(
-                        toast_window,
-                        main_window_native_view,
-                    );
-                    toast_window.refresh();
-                });
-                if update_result.is_ok() {
-                    return;
-                }
-                self.app_toast_window = None;
-            } else {
-                // The popup is exact-sized and bottom-anchored; gpui windows can
-                // resize but not move, so a height change recreates the window at
-                // the new bottom-anchored bounds.
-                let _ = handle.update(cx, |_, toast_window, _| {
-                    toast_window.remove_window();
-                });
-                self.app_toast_window = None;
-            }
-        }
-        // The cards stay centred on the anchor: with the × on the left (macOS) the window's
-        // outset for it is on the cards' left (`GpuiAppToastWindow::render`).
-        let close_outset_on_left =
-            if crate::app::window::round_close_button::close_buttons_on_left() {
-                px(GPUI_APP_TOAST_CLOSE_OUTSET)
-            } else {
-                px(0.0)
-            };
-        let bounds = Bounds {
-            origin: point(
-                anchor.x - px(GPUI_APP_TOAST_WIDTH / 2.0) - close_outset_on_left,
-                anchor.y - stack_height - px(GPUI_APP_TOAST_BOTTOM_MARGIN),
-            ),
-            size: size(px(GPUI_APP_TOAST_WINDOW_WIDTH), stack_height),
-        };
-        let app = cx.entity().downgrade();
-        let main_window_native_view = self.parent_ns_view;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // The anchor is measured from the main window's frame.
-            display_id: self.main_window_popup_owner().display_for(bounds, cx),
-            focus: false,
-            // On macOS, GPUI orders a `show: true` PopUp in at NSPopUpMenuWindowLevel before the
-            // closure runs; the AppKit attachment orders it directly above the main window instead
-            // so a toast arriving in the background never flashes over another app.
-            show: !cfg!(target_os = "macos"),
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            titlebar: None,
-            window_background: if crate::app::window::toast::toast_window_glass() {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Transparent
-            },
-            ..Default::default()
-        };
-        self.app_toast_window = cx
-            .open_window(options, move |toast_window, cx| {
-                remove_gpui_app_toast_popup_window_chrome(toast_window, main_window_native_view);
-                cx.new(|_| GpuiAppToastWindow {
-                    app,
-                    toasts,
-                    hovered_toast_id: None,
-                    hovered_switch_button: None,
-                    blur_region: Vec::new(),
-                })
-            })
-            .ok();
-        self.app_toast_window_height = stack_height;
-    }
-
-    /// Undo stays above the chat controls on every platform. Linux also draws ordinary notices here.
-    pub(crate) fn render_in_window_app_toasts(&self) -> impl Iterator<Item = gpui::AnyElement> {
-        self.undo_toast_view
+        // A row anchor lasts as long as its toast.
+        self.app_toast_rows
+            .retain(|id, _| self.app_toasts.iter().any(|toast| &toast.id == id));
+        let (beside, main): (Vec<_>, Vec<_>) = self
+            .app_toasts
             .iter()
-            .map(GpuiAppToastWindow::undo_overlay)
-            .chain(self.render_bottom_toasts())
+            .cloned()
+            .partition(|toast| self.app_toast_rows.contains_key(&toast.id));
+        GpuiAppToastWindow::sync_view(&mut self.row_toast_view, beside, cx);
+        GpuiAppToastWindow::sync_view(&mut self.app_toast_view, main, cx);
     }
 
-    fn render_bottom_toasts(&self) -> Option<gpui::AnyElement> {
-        use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
-        let view = self.app_toast_view.clone()?;
-        Some(
-            gpui::deferred(
-                gpui::div()
-                    .absolute()
-                    .bottom(px(GPUI_APP_TOAST_BOTTOM_MARGIN))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        gpui::div()
-                            .id("ghostex-gpui-app-toasts-in-window")
-                            .relative()
-                            .occlude()
-                            .w(px(GPUI_APP_TOAST_WINDOW_WIDTH))
-                            .h(px(gpui_app_toast_stack_height(&self.app_toasts)))
-                            .child(crate::app::element::page_cover())
-                            .child(view),
-                    ),
-            )
-            .with_priority(30)
-            .into_any_element(),
-        )
+    /// The window's toasts (window/toast/placement.rs): a chat list action's Undo beside its
+    /// sidebar row, the rest above the controls of the chat they came from or the focused chat,
+    /// or at the bottom centre with no chat on screen.
+    pub(crate) fn render_in_window_app_toasts(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        let sidebar_shown = !self.sidebar_collapsed || self.floating_reveal.panel.is_some();
+        let beside = self.row_toast_view.clone().map(|view| {
+            let row = sidebar_shown
+                .then(|| {
+                    let first = view.read(cx).toasts.first()?.id.clone();
+                    self.app_toast_rows.get(&first).cloned()
+                })
+                .flatten();
+            (view, row)
+        });
+        let mut chats: Vec<_> = self
+            .app_toast_view
+            .iter()
+            .flat_map(|view| view.read(cx).source_chats().collect::<Vec<_>>())
+            .collect();
+        if let Some(session_id) = self.focused_agents_or_companion_shell_session_id()
+            && self.agents_chat_mode_sessions.contains(&session_id)
+            && let Some(chat) = self.native_chat_views.get(&session_id)
+        {
+            chats.push(chat.clone());
+        }
+        chats.extend(self.native_chat_views.values().cloned());
+        ToastPlacement {
+            main: self.app_toast_view.clone(),
+            beside,
+            chats,
+            drawn_only: true,
+        }
+        .into_overlay()
     }
 
     pub(crate) fn dispatch_gpui_remote_machine_status(

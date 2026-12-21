@@ -901,7 +901,7 @@ impl NativeChatView {
 
     /// An answers card drawn shut as its own line (gx-chat-core `transcript/quiet_view.rs`
     /// `QuietAnswers` has the user's words): the question card's icon, "You answered “…”" and its count,
-    /// and the chevron; opened, the card follows it.
+    /// the chevron and, for a page, the button that opens it again; opened, the card follows it.
     pub(super) fn quiet_answers_line(
         &self,
         card: &QuietAnswers,
@@ -928,7 +928,11 @@ impl NativeChatView {
         } else {
             line_icon("titlebar/chat-card-checklist.svg", 13.0, p)
         };
-        self.quiet_line(
+        let open_page = card
+            .page
+            .is_object()
+            .then(|| self.answers_open_page(&card.page, &card.key, true, p, cx));
+        self.quiet_line_with(
             card.key.clone(),
             spoken,
             // The question card's own icon (or emerald user mark for outside shared-link answers).
@@ -938,6 +942,7 @@ impl NativeChatView {
             true,
             None,
             Vec::new(),
+            open_page.into_iter().collect(),
             p,
             cx,
         )

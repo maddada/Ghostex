@@ -8,6 +8,10 @@ use crate::*;
 mod placement;
 mod switch_request;
 
+pub(crate) use placement::{
+    ToastPlacement, begin_toast_frame, drawn_chat_marker, note_sidebar_row, sidebar_rows_start,
+};
+
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_BOTTOM_MARGIN: f32 = 47.0;
@@ -16,18 +20,15 @@ pub(crate) const GPUI_APP_TOAST_DEFAULT_DURATION_MS: u64 = 8_000;
 pub(crate) const GPUI_APP_TOAST_CLOSE_SIZE: f32 =
     super::round_close_button::ROUND_CLOSE_BUTTON_SIZE;
 pub(crate) const GPUI_APP_TOAST_CLOSE_OUTSET: f32 = GPUI_APP_TOAST_CLOSE_SIZE / 2.0;
-pub(crate) const GPUI_APP_TOAST_CLOSE_WINDOW_INSET: f32 = 5.0;
 pub(crate) const GPUI_APP_TOAST_CLOSE_TOP_INSET: f32 = 5.0;
-pub(crate) const GPUI_APP_TOAST_WINDOW_WIDTH: f32 =
-    GPUI_APP_TOAST_WIDTH + GPUI_APP_TOAST_CLOSE_OUTSET;
 pub(crate) const GPUI_APP_TOAST_WRAPPER_GAP: f32 = GPUI_APP_TOAST_GAP - GPUI_APP_TOAST_CLOSE_OUTSET;
 pub(crate) const GPUI_APP_TOAST_HORIZONTAL_PADDING: f32 = 12.0;
 pub(crate) const GPUI_APP_TOAST_VERTICAL_PADDING: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_CONTENT_GAP: f32 = 2.0;
 pub(crate) const GPUI_APP_TOAST_TITLE_LINE_HEIGHT: f32 = 18.0;
 pub(crate) const GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT: f32 = 17.0;
-pub(crate) const GPUI_APP_TOAST_TITLE_CHARS_PER_LINE: usize = 36;
-pub(crate) const GPUI_APP_TOAST_DESCRIPTION_CHARS_PER_LINE: usize = 40;
+/// The kind's dot before the title.
+const GPUI_APP_TOAST_DOT_SIZE: f32 = 7.0;
 pub(crate) const GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID: &str = "gpui-session-chat-file-opening";
 pub(crate) const GPUI_SWITCH_REQUEST_TOAST_ID: &str = "gpui-switch-request-toast";
 pub(crate) const GPUI_SWITCH_REQUEST_TOAST_DURATION_MS: u64 = 8_000;
@@ -57,33 +58,6 @@ impl GpuiAppToastLevel {
         }
     }
 
-    fn container_background(self) -> gpui::Rgba {
-        match self {
-            Self::Info => rgba(0x202124f2),
-            Self::Success => rgba(0x1d2b22f2),
-            Self::Warning => rgba(0x33291af2),
-            Self::Error => rgba(0x3a1d20f2),
-        }
-    }
-
-    fn container_border(self) -> gpui::Rgba {
-        match self {
-            Self::Info => rgba(0xffffff1f),
-            Self::Success => rgba(0x4ade804d),
-            Self::Warning => rgba(0xfbbf244d),
-            Self::Error => rgba(0xf8717152),
-        }
-    }
-
-    fn title_color(self) -> gpui::Rgba {
-        match self {
-            Self::Info => rgba(0xe7e7eaff),
-            Self::Success => rgba(0xf0fdf4ff),
-            Self::Warning => rgba(0xfef3c7ff),
-            Self::Error => rgba(0xfff1f2ff),
-        }
-    }
-
     fn key(self) -> &'static str {
         match self {
             Self::Info => "info",
@@ -93,71 +67,45 @@ impl GpuiAppToastLevel {
         }
     }
 
-    fn indicator_color(self) -> gpui::Rgba {
-        match self {
-            Self::Info => rgba(0x60a5faff),
-            Self::Success => rgba(0x4ade80ff),
-            Self::Warning => rgba(0xfbbf24ff),
-            Self::Error => rgba(0xf87171ff),
+    /// The dot that tells the kinds apart, toned down so it reads on the neutral card.
+    pub(crate) fn dot_color(self, light: bool) -> gpui::Rgba {
+        match (self, light) {
+            (Self::Info, false) => rgb(0x6f9fd8),
+            (Self::Success, false) => rgb(0x56b37d),
+            (Self::Warning, false) => rgb(0xd4a64a),
+            (Self::Error, false) => rgb(0xde7470),
+            (Self::Info, true) => rgb(0x3a6fc4),
+            (Self::Success, true) => rgb(0x2e8b57),
+            (Self::Warning, true) => rgb(0xb07d16),
+            (Self::Error, true) => rgb(0xc4463f),
         }
     }
 }
 
-/// The colours one toast paints with.
-struct GpuiAppToastColors {
-    background: Hsla,
-    border: Hsla,
-    title: Hsla,
-    description: Hsla,
+/// The colours a toast paints with: the same for every kind, which only its dot tells apart.
+pub(crate) struct GpuiAppToastColors {
+    pub(crate) background: Hsla,
+    pub(crate) border: Hsla,
+    pub(crate) title: Hsla,
+    pub(crate) description: Hsla,
+    /// The hairline before an action's word.
+    divider: Hsla,
+    shadow: Hsla,
 }
 
 impl GpuiAppToastColors {
-    /*
-    CDXC:AppModal 2026-09-23 DECISION:
-    User: "let's also please make the toasts that we have in the app also use the same effect that the scroll to bottom has and let's only show the x button when we hover them". Under window glass the toast window blurs what is behind each toast (limited to the toasts themselves, not the gaps between them), and each toast takes the chat composer's frosted wash and border instead of a solid tinted card; success, warning and error keep a faint wash and outline of their own colour. The × stays hidden until the toast is hovered. The opaque window keeps the solid cards.
-    */
-    fn resolve(level: GpuiAppToastLevel, glass: bool, light: bool) -> Self {
-        if !glass {
-            if light && level == GpuiAppToastLevel::Info {
-                return Self {
-                    background: rgba(0xfffffffa).into(),
-                    border: rgba(0x0000001c).into(),
-                    title: rgb(0x18181b).into(),
-                    description: rgba(0x18181ba6).into(),
-                };
-            }
-            return Self {
-                background: level.container_background().into(),
-                border: level.container_border().into(),
-                title: level.title_color().into(),
-                description: rgba(0xffffffb8).into(),
-            };
-        }
+    /// CDXC:AppModal 2026-12-22 DECISION:
+    /// User: "i want a 2 line toast that has undo button and green", then "maybe we also need to tone that green down please just do a dot with the color of each toast instead of coloring bg of the toast which i think looks worse". On the toast options page they picked "Dot" and "Text button". Every toast is a neutral card in the menus' colour (the sidebar's menu fill and hairline, solid, or the shared frosted backdrop over an art theme), with a small dot in a toned-down colour of its kind, a title and one detail line that end in … and show in full while the toast is hovered. Its action (Undo, Keep inline) is the word alone behind a thin divider, washed on hover. Supersedes the 2026-09-23 frosted cards tinted with the kind's colour; the × still shows only on hover.
+    pub(crate) fn resolve(light: bool) -> Self {
         let ink: Hsla = if light { gpui::black() } else { gpui::white() };
-        let tint = |alpha: f32| -> Hsla { Hsla::from(level.indicator_color()).opacity(alpha) };
-        let (background, border) = match level {
-            GpuiAppToastLevel::Info => (
-                ink.opacity(if light { 0.04 } else { 0.06 }),
-                ink.opacity(0.08),
-            ),
-            _ => (tint(0.10), level.container_border().into()),
-        };
-        let title: Hsla = if light {
-            match level {
-                GpuiAppToastLevel::Info => rgb(0x18181b),
-                GpuiAppToastLevel::Success => rgb(0x14532d),
-                GpuiAppToastLevel::Warning => rgb(0x713f12),
-                GpuiAppToastLevel::Error => rgb(0x7f1d1d),
-            }
-            .into()
-        } else {
-            level.title_color().into()
-        };
+        let title = titlebar_popup_menu_foreground();
         Self {
-            background,
-            border,
+            background: titlebar_popup_menu_background().opacity(1.0),
+            border: titlebar_popup_menu_border_color(),
             title,
-            description: ink.opacity(if light { 0.62 } else { 0.72 }),
+            description: title.opacity(if light { 0.6 } else { 0.62 }),
+            divider: ink.opacity(0.12),
+            shadow: gpui::black().opacity(if light { 0.12 } else { 0.5 }),
         }
     }
 }
@@ -537,10 +485,6 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
-    pub(crate) fn is_undo(&self) -> bool {
-        matches!(self.action, Some(GpuiAppToastAction::ChatUndo(_)))
-    }
-
     /// CDXC:AppModal 2026-10-20 DECISION:
     /// User: "make the blue dot here animate to show that it's working and add ... after commiting. do this for all similar ones please". A toast posted while work runs (an Info toast that stays until its result replaces it: Committing…, Pushing…, Creating worktree…, Loading sessions…) pulses its dot like the chat's working agents, and its title ends with "…" where the title is written. Finished, failed and plain info toasts keep a still dot and no ellipsis.
     pub(crate) fn in_progress(&self) -> bool {
@@ -627,65 +571,6 @@ pub(crate) fn gpui_app_toast_from_bridge_message(
     })
 }
 
-pub(crate) fn gpui_app_toast_wrapped_line_count(text: &str, chars_per_line: usize) -> usize {
-    text.split('\n')
-        .map(|line| line.chars().count().div_ceil(chars_per_line).max(1))
-        .sum::<usize>()
-        .max(1)
-}
-
-pub(crate) fn gpui_app_toast_estimated_height(toast: &GpuiAppToast) -> f32 {
-    if let Some(GpuiAppToastAction::SwitchRequest(switch_request)) = &toast.action {
-        let chars_per_line = if switch_request.external_url.is_some() {
-            32
-        } else {
-            21
-        };
-        let title_height = gpui_app_toast_wrapped_line_count(&toast.title, chars_per_line) as f32
-            * GPUI_APP_TOAST_TITLE_LINE_HEIGHT;
-        let description_height = toast
-            .description
-            .as_deref()
-            .map(|_| GPUI_APP_TOAST_CONTENT_GAP + GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT)
-            .unwrap_or(0.0);
-        let text_height = (title_height + description_height).max(26.0);
-        let actions_row_height = if switch_request.external_url.is_some() {
-            8.0 + 26.0
-        } else {
-            0.0
-        };
-        return GPUI_APP_TOAST_VERTICAL_PADDING * 2.0 + text_height + actions_row_height + 4.0;
-    }
-    let title_height =
-        gpui_app_toast_wrapped_line_count(&toast.title, GPUI_APP_TOAST_TITLE_CHARS_PER_LINE) as f32
-            * GPUI_APP_TOAST_TITLE_LINE_HEIGHT;
-    let description_height = toast
-        .description
-        .as_deref()
-        .map(|description| {
-            GPUI_APP_TOAST_CONTENT_GAP
-                + if toast.id == GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID {
-                    1.0
-                } else {
-                    gpui_app_toast_wrapped_line_count(
-                        description,
-                        GPUI_APP_TOAST_DESCRIPTION_CHARS_PER_LINE,
-                    ) as f32
-                } * GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT
-        })
-        .unwrap_or(0.0);
-    GPUI_APP_TOAST_VERTICAL_PADDING * 2.0 + title_height + description_height
-}
-
-pub(crate) fn gpui_app_toast_stack_height(toasts: &[GpuiAppToast]) -> f32 {
-    let bottom = toasts.iter().filter(|toast| !toast.is_undo());
-    let toast_heights: f32 = bottom.clone().map(gpui_app_toast_estimated_height).sum();
-    toast_heights
-        + GPUI_APP_TOAST_GAP * bottom.count().saturating_sub(1) as f32
-        + GPUI_APP_TOAST_CLOSE_OUTSET
-        + GPUI_APP_TOAST_CLOSE_WINDOW_INSET
-}
-
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
 pub(crate) fn remove_gpui_app_toast_popup_window_chrome(
     window: &mut Window,
@@ -703,37 +588,6 @@ pub(crate) fn remove_gpui_app_toast_popup_window_chrome(
             );
         }
     }
-}
-
-#[cfg(all(target_os = "macos", not(ghostex_web)))]
-pub(crate) fn ensure_gpui_child_window_visible_above_parent(
-    window: &mut Window,
-    parent_native_view: *mut std::ffi::c_void,
-) {
-    unsafe extern "C" {
-        fn GhostexGpuiEnsureChildWindowVisibleAboveParent(
-            child_native_view: *mut std::ffi::c_void,
-            parent_native_view: *mut std::ffi::c_void,
-        );
-    }
-    let Ok(handle) = window.window_handle() else {
-        return;
-    };
-    if let RawWindowHandle::AppKit(handle) = handle.as_raw() {
-        unsafe {
-            GhostexGpuiEnsureChildWindowVisibleAboveParent(
-                handle.ns_view.as_ptr(),
-                parent_native_view,
-            );
-        }
-    }
-}
-
-#[cfg(not(all(target_os = "macos", not(ghostex_web))))]
-pub(crate) fn ensure_gpui_child_window_visible_above_parent(
-    _window: &mut Window,
-    _parent_native_view: *mut std::ffi::c_void,
-) {
 }
 
 /// A toast can open while Ghostex is in the background (an agent finished), when GPUI would leave
@@ -791,8 +645,6 @@ pub(crate) struct GpuiAppToastWindow {
     /// Which button on a switch-request toast is currently hovered (`"primary"` or `"external"`),
     /// so its hotkey hint appears only while hovered.
     pub(crate) hovered_switch_button: Option<&'static str>,
-    /// The toast cards the window's blurred background was last limited to.
-    pub(crate) blur_region: Vec<(Bounds<Pixels>, Pixels)>,
 }
 
 impl GpuiAppToastWindow {
@@ -864,70 +716,69 @@ impl GpuiAppToastWindow {
     }
 
     /// The Undo at the end of a chat's Undo toast (`GpuiChatUndoToast`): runs the chat's undo and
-    /// closes the toast. A small neutral filled button (CDXC:AppModal 2026-10-14 on
-    /// `neutral_button_fills`), as the switch-request toast's buttons sit inline.
+    /// closes the toast. The word alone behind a thin divider, washed on hover (CDXC:AppModal
+    /// 2026-12-22 on `GpuiAppToastColors::resolve`).
     fn render_chat_undo_button(
         &self,
         toast_id: String,
         undo: GpuiChatUndoToast,
+        colors: &GpuiAppToastColors,
         light: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let app = self.app.clone();
-        let fills = super::native_modal_kit::palette::neutral_button_fills(light);
-        let ink: gpui::Hsla = if light {
-            gpui::rgb(0x18181b).into()
-        } else {
-            gpui::rgb(0xfcfcfc).into()
-        };
+        let ink: Hsla = if light { gpui::black() } else { gpui::white() };
         let label = undo.label.clone().unwrap_or_else(|| "Undo".to_owned());
         div()
-            .id(format!("ghostex-gpui-app-toast-undo-{toast_id}"))
             .flex_shrink_0()
-            .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
-            .mt(px(-2.0))
-            .px(px(10.0))
             .flex()
             .items_center()
-            .rounded(px(6.0))
-            .bg(fills.rest)
-            .hover(move |style| style.bg(fills.hover))
-            .active(move |style| style.bg(fills.pressed))
-            .cursor_pointer()
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink)
-            .child(label)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
+            .pl(px(6.0))
+            .border_l_1()
+            .border_color(colors.divider)
+            .child(
+                div()
+                    .id(format!("ghostex-gpui-app-toast-undo-{toast_id}"))
+                    .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .hover(move |style| style.bg(ink.opacity(0.08)))
+                    .active(move |style| style.bg(ink.opacity(0.14)))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.title)
+                    .whitespace_nowrap()
+                    .child(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(move |_this, _event, _window, cx| {
+                        cx.stop_propagation();
+                        let app = app.clone();
+                        let undo = undo.clone();
+                        let toast_id = toast_id.clone();
+                        cx.defer(move |cx| {
+                            undo.run(cx);
+                            let _ = app.update(cx, |app, cx| {
+                                app.remove_gpui_app_toast(&toast_id, cx);
+                            });
+                        });
+                    })),
             )
-            .on_click(cx.listener(move |_this, _event, _window, cx| {
-                cx.stop_propagation();
-                let app = app.clone();
-                let undo = undo.clone();
-                let toast_id = toast_id.clone();
-                cx.defer(move |cx| {
-                    undo.run(cx);
-                    let _ = app.update(cx, |app, cx| {
-                        app.remove_gpui_app_toast(&toast_id, cx);
-                    });
-                });
-            }))
             .into_any_element()
     }
 
-    /// `region` collects the button's frame into the window's frosted region, where the window is
-    /// clipped to that region (Windows, see `toast_window_glass`), so the × stays visible and
-    /// clickable beside its card.
+    /// The × over the card's corner, shown while the toast is hovered.
     fn render_close_button(
         &self,
         toast_id: String,
-        region: Option<ToastFrames>,
-        inset: bool,
         light: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -937,16 +788,12 @@ impl GpuiAppToastWindow {
             .absolute()
             .map(|button| {
                 if super::round_close_button::close_buttons_on_left() {
-                    button.left(px(if inset { 8.0 } else { 0.0 }))
+                    button.left_0()
                 } else {
-                    button.right(px(if inset { 8.0 } else { 0.0 }))
+                    button.right_0()
                 }
             })
-            .top(px(if inset {
-                10.0
-            } else {
-                GPUI_APP_TOAST_CLOSE_TOP_INSET
-            }))
+            .top(px(GPUI_APP_TOAST_CLOSE_TOP_INSET))
             .flex()
             .size(px(GPUI_APP_TOAST_CLOSE_SIZE))
             .items_center()
@@ -986,21 +833,6 @@ impl GpuiAppToastWindow {
                 1.0,
                 gpui_app_toast_close_button_icon_color(light),
             ))
-            .when_some(region, |button, region| {
-                button.child(
-                    canvas(
-                        move |bounds, _, _| {
-                            region.borrow_mut().push((
-                                bounds.dilate(px(1.0)),
-                                px(GPUI_APP_TOAST_CLOSE_SIZE / 2.0 + 1.0),
-                            ));
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-            })
             .into_any_element()
     }
 }
@@ -1041,84 +873,55 @@ fn switch_request_hotkey_label(action_id: &str) -> Option<String> {
     (!label.trim().is_empty()).then_some(label)
 }
 
-/// The frames a toast window's frosted region is built from, collected while it draws.
-type ToastFrames = std::rc::Rc<std::cell::RefCell<Vec<(Bounds<Pixels>, Pixels)>>>;
-
 pub(crate) use super::round_close_button::{
     gpui_app_toast_close_button_border_color, gpui_app_toast_close_button_color,
     gpui_app_toast_close_button_hover_color, gpui_app_toast_close_button_icon_color,
 };
 
-/// Whether ordinary notices are drawn inside the main window (bottom centre, over everything, web
-/// pages stepping aside through `page_cover`) instead of in a pop-up window of their own.
-///
-/// CDXC:AppModal 2026-12-08 DECISION:
-/// User, of a red toast that showed in the middle of the chat on Omarchy: "wtf why we show the toast here on linux??? ... make sure they appear bottom center like they're supposed to appear". On Linux the toast window is an override-redirect X11 window that Hyprland's open rules can place and size before Ghostex puts it back, so it landed away from the bottom centre. Linux terminals are drawn by GPUI and web pages hide behind their picture under an in-window piece (CDXC:CefRuntime 2026-11-29 in element/page_cover.rs), so the stack is drawn inside the main window there, as the GPUI web build draws it. macOS and Windows keep the pop-up for ordinary notices. Undo uses the in-window stack on every platform (placement.rs). The native macOS terminal surface was removed in 4e54d66a79.
-pub(crate) fn app_toasts_draw_in_window() -> bool {
-    cfg!(all(target_os = "linux", not(ghostex_web)))
-}
-
-/// Whether toasts sit on their own blurred window.
-///
-/// CDXC:Theming 2026-09-27 DECISION:
-/// User: "same for ones that should be glass on windows but they're not". Toasts are frosted on Windows too. Their window's blur is limited to the cards (`set_background_blur_region`): macOS masks the blur, and Windows, which can only confine a window's blur by clipping the window itself, clips the window to the cards plus the × of a hovered toast, so the close button stays visible and clickable. Supersedes the 2026-09-25 rule that kept solid cards on Windows.
-pub(crate) fn toast_window_glass() -> bool {
-    cfg!(any(
-        all(target_os = "macos", not(ghostex_web)),
-        all(target_os = "windows", not(ghostex_web))
-    )) && window_glass_active()
-}
-
 impl Render for GpuiAppToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let hovered_toast_id = self.hovered_toast_id.clone();
-        let undo_stack = self.toasts.first().is_some_and(GpuiAppToast::is_undo);
-        let glass = !undo_stack && toast_window_glass();
         let light = chrome_uses_light_appearance();
-        // Each card reports its painted frame here so the blurred background covers the cards
-        // themselves and not the gaps or the close buttons' outset.
-        let card_frames: std::rc::Rc<std::cell::RefCell<Vec<(Bounds<Pixels>, Pixels)>>> =
-            Default::default();
-        let region_frames = card_frames.clone();
-        let toast_window = cx.entity().downgrade();
+        let colors = GpuiAppToastColors::resolve(light);
+        let frosted = floating_glass_active(window);
         // The × overhangs the card's top-left corner on macOS (CDXC:AppModal 2026-11-10 in
-        // window/round_close_button.rs), so the card leaves its outset on that side.
+        // window/round_close_button.rs), so each card leaves its outset on that side.
         let close_on_left = super::round_close_button::close_buttons_on_left();
 
         div()
+            .w_full()
             .flex()
             .flex_col()
-            .when(!undo_stack, |stack| stack.justify_end().gap(px(GPUI_APP_TOAST_WRAPPER_GAP)).w(px(GPUI_APP_TOAST_WINDOW_WIDTH)).h_full())
-            .when(undo_stack, |stack| stack.w_full().gap(px(GPUI_APP_TOAST_GAP)))
+            .gap(px(GPUI_APP_TOAST_WRAPPER_GAP))
             .children(self.toasts.iter().map(|toast| {
                 let toast_id = toast.id.clone();
                 let hover_toast_id = toast.id.clone();
-                let show_close_button = hovered_toast_id.as_deref() == Some(toast.id.as_str());
+                let hovered = hovered_toast_id.as_deref() == Some(toast.id.as_str());
                 // Masked in Broadcast mode, as `render_body` does; Copy details keeps the real text.
-                let description = toast.description.clone().map(|text| crate::app::screenshot_mode::masked_string(text));
-                let mut colors = GpuiAppToastColors::resolve(toast.level, glass || (undo_stack && light), light);
-                let mut backdrop = None;
-                if undo_stack {
-                    let base = if light { gpui::white() } else { gpui::black() };
-                    colors.background = base.blend(colors.background);
-                    if floating_glass_active(window) {
-                        backdrop = floating_glass_backdrop(gpui::Corners::all(px(10.0)), colors.background, light);
-                    }
-                }
-                let card_frames = card_frames.clone();
-                // Windows clips the window to its region, so a shown × joins it (see
-                // `render_close_button`); macOS only masks the blur and leaves it out.
-                let close_region = (glass && cfg!(all(target_os = "windows", not(ghostex_web))))
-                    .then(|| card_frames.clone());
+                let description = toast
+                    .description
+                    .clone()
+                    .map(crate::app::screenshot_mode::masked_string);
+                let backdrop = frosted
+                    .then(|| {
+                        floating_glass_backdrop(
+                            gpui::Corners::all(px(10.0)),
+                            colors.background,
+                            light,
+                        )
+                    })
+                    .flatten();
                 let truncate_description_from_start =
                     toast.id == GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID;
                 let dot = div()
                     .flex_shrink_0()
-                    .mt(px((GPUI_APP_TOAST_TITLE_LINE_HEIGHT - 8.0) / 2.0))
-                    .w(px(8.0))
-                    .h(px(8.0))
-                    .rounded(px(4.0))
-                    .bg(toast.level.indicator_color());
+                    .self_start()
+                    .mt(px(
+                        (GPUI_APP_TOAST_TITLE_LINE_HEIGHT - GPUI_APP_TOAST_DOT_SIZE) / 2.0
+                    ))
+                    .size(px(GPUI_APP_TOAST_DOT_SIZE))
+                    .rounded_full()
+                    .bg(toast.level.dot_color(light));
                 let indicator = if toast.in_progress() {
                     // The chat agent fleet's working pulse (native_chat/agent_fleet.rs).
                     dot.with_throttled_animation(
@@ -1137,60 +940,51 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
+                // One line each, ending in …; the hovered toast shows them in full.
+                let one_line = |line: gpui::Div| {
+                    line.when(!hovered, |line| {
+                        line.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                    })
+                };
                 div()
                     .id(format!("ghostex-gpui-app-toast-wrapper-{toast_id}"))
                     .relative()
                     .w_full()
-                    .when(undo_stack, |wrapper| wrapper.occlude().child(crate::app::element::page_cover()))
+                    .pt(px(GPUI_APP_TOAST_CLOSE_OUTSET))
+                    .map(|wrapper| {
+                        if close_on_left {
+                            wrapper.pl(px(GPUI_APP_TOAST_CLOSE_OUTSET))
+                        } else {
+                            wrapper.pr(px(GPUI_APP_TOAST_CLOSE_OUTSET))
+                        }
+                    })
+                    .occlude()
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_toast_id, *hovered, cx);
                     }))
                     .child(
                         div()
+                            .relative()
+                            .w_full()
                             .flex()
                             .flex_col()
-                            .when(!undo_stack, |card| {
-                                card.w(px(GPUI_APP_TOAST_WIDTH))
-                                    .mt(px(GPUI_APP_TOAST_CLOSE_OUTSET))
-                                    .px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
-                                    .map(|card| if close_on_left { card.ml(px(GPUI_APP_TOAST_CLOSE_OUTSET)) } else { card.mr(px(GPUI_APP_TOAST_CLOSE_OUTSET)) })
-                            })
-                            .when(undo_stack, |card| {
-                                // Reserve the hover button's space even before hover so Undo never moves.
-                                let reserve = px(GPUI_APP_TOAST_CLOSE_SIZE + 16.0);
-                                card.w_full().px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
-                                    .map(|card| if close_on_left { card.pl(reserve) } else { card.pr(reserve) })
-                            })
+                            .px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
                             .py(px(GPUI_APP_TOAST_VERTICAL_PADDING))
-                            .relative()
                             .overflow_hidden()
                             .rounded(px(10.0))
                             .border_1()
                             .border_color(colors.border)
+                            .shadow(vec![gpui::BoxShadow {
+                                color: colors.shadow,
+                                offset: gpui::point(px(0.0), px(12.0)),
+                                blur_radius: px(30.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            }])
                             .when(backdrop.is_none(), |card| card.bg(colors.background))
                             .children(backdrop)
-                            .when(glass, |card| {
-                                card.child(
-                                    canvas(
-                                        move |bounds, _, _| {
-                                            // Pinned to the padding box, so grow by the 1px
-                                            // border to cover the whole card.
-                                            card_frames
-                                                .borrow_mut()
-                                                .push((bounds.dilate(px(1.0)), px(10.0)));
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    // Without insets an absolute child sits at the card's
-                                    // content origin, inside its padding, which put the blur
-                                    // off the card by the padding.
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0(),
-                                )
-                            })
+                            // Web pages under the card show their picture (element/page_cover.rs).
+                            .child(crate::app::element::page_cover())
                             .map(|card| {
                                 if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
                                     card.child(self.render_switch_request_toast_content(
@@ -1205,6 +999,7 @@ impl Render for GpuiAppToastWindow {
                                             Some(self.render_chat_undo_button(
                                                 toast.id.clone(),
                                                 (**undo).clone(),
+                                                &colors,
                                                 light,
                                                 cx,
                                             ))
@@ -1214,8 +1009,8 @@ impl Render for GpuiAppToastWindow {
                                     card.child(
                                         div()
                                             .flex()
-                                            .items_start()
-                                            .gap(px(7.0))
+                                            .items_center()
+                                            .gap(px(10.0))
                                             .child(indicator)
                                             .child(
                                                 div()
@@ -1224,40 +1019,38 @@ impl Render for GpuiAppToastWindow {
                                                     .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
                                                     .flex_1()
                                                     .min_w_0()
-                                                    .child(
+                                                    .child(one_line(
                                                         div()
                                                             .text_size(px(13.0))
                                                             .line_height(px(
                                                                 GPUI_APP_TOAST_TITLE_LINE_HEIGHT,
                                                             ))
                                                             .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(colors.title)
-                                                            .child(crate::app::screenshot_mode::masked_string(
-                                                                toast.title.to_string(),
-                                                            )),
+                                                            .text_color(colors.title),
                                                     )
+                                                    .child(crate::app::screenshot_mode::masked_string(
+                                                        toast.title.to_string(),
+                                                    )))
                                                     .when_some(
                                                         description,
                                                         |text_column, description| {
-                                                            text_column.child(
-                                                                div()
-                                                                    .w_full()
-                                                                    .text_size(px(12.0))
-                                                                    .line_height(px(
-                                                                        GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT,
-                                                                    ))
-                                                                    .text_color(colors.description)
-                                                                    .when(
-                                                                        truncate_description_from_start,
-                                                                        |description| {
-                                                                            description
-                                                                                .overflow_hidden()
-                                                                                .whitespace_nowrap()
-                                                                                .text_ellipsis_start()
-                                                                        },
-                                                                    )
-                                                                    .child(description),
-                                                            )
+                                                            let line = div()
+                                                                .w_full()
+                                                                .text_size(px(12.0))
+                                                                .line_height(px(
+                                                                    GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT,
+                                                                ))
+                                                                .text_color(colors.description);
+                                                            let line = if truncate_description_from_start
+                                                                && !hovered
+                                                            {
+                                                                line.overflow_hidden()
+                                                                    .whitespace_nowrap()
+                                                                    .text_ellipsis_start()
+                                                            } else {
+                                                                one_line(line)
+                                                            };
+                                                            text_column.child(line.child(description))
                                                         },
                                                     ),
                                             )
@@ -1266,41 +1059,10 @@ impl Render for GpuiAppToastWindow {
                                 }
                             }),
                     )
-                    .when(show_close_button, |toast_element| {
-                        toast_element.child(self.render_close_button(
-                            toast_id,
-                            close_region,
-                            undo_stack,
-                            light,
-                            cx,
-                        ))
+                    .when(hovered, |toast_element| {
+                        toast_element.child(self.render_close_button(toast_id, light, cx))
                     })
             }))
-            .when(glass, |stack| {
-                // Painted after every card, so it sees all of this frame's card frames.
-                stack.child(
-                    canvas(
-                        move |_, window, cx| {
-                            let frames = region_frames.borrow().clone();
-                            let changed = toast_window
-                                .update(cx, |toast_window, _| {
-                                    if toast_window.blur_region == frames {
-                                        return false;
-                                    }
-                                    toast_window.blur_region = frames.clone();
-                                    true
-                                })
-                                .unwrap_or(false);
-                            if changed {
-                                window.set_background_blur_region(frames);
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_0(),
-                )
-            })
     }
 }
 
