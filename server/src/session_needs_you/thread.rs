@@ -31,6 +31,17 @@ fn is_this_thread(thread: &WorkThread, key: &SessionKey) -> bool {
     thread.server_id.is_empty() && thread.project_id == key.0 && thread.session_id == key.1
 }
 
+/// How an ask Ghostex files for a thread differs from the thread's own `needs-you add`.
+#[derive(Default)]
+pub(crate) struct ThreadAskOptions {
+    /// A pick-several question: the ask takes more than one of its answers.
+    pub(crate) multiple: bool,
+    /// The line the coordinator's digest gets instead of "Thread … added Q…", with `{tag}`,
+    /// `{item}` and `{thread}` filled in. Set when Ghostex files the ask, not the thread, which also
+    /// keeps it out of what the thread's next report says the thread did.
+    pub(crate) digest: Option<String>,
+}
+
 /// Adds the thread's to-do as an ask of its coordinator's. Returns what `needs-you add` prints:
 /// `{ tag, coordinator: true, item }`.
 pub(crate) fn add_for_thread(
@@ -38,6 +49,17 @@ pub(crate) fn add_for_thread(
     repository: &DomainRepository<'_>,
     thread: &ThreadRecord,
     new: NewItem,
+) -> Result<Value, DomainStateError> {
+    add_for_thread_with(db, repository, thread, new, ThreadAskOptions::default())
+}
+
+/// [`add_for_thread`] with `options`.
+pub(crate) fn add_for_thread_with(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    thread: &ThreadRecord,
+    new: NewItem,
+    options: ThreadAskOptions,
 ) -> Result<Value, DomainStateError> {
     let thread_key = thread.key();
     let coordinator = thread.coordinator_key();
@@ -90,6 +112,9 @@ pub(crate) fn add_for_thread(
     if new.holds {
         params.insert("holds".into(), json!(true));
     }
+    if options.multiple && new.answers.len() > 1 {
+        params.insert("multiple".into(), json!(true));
+    }
     if !new.answers.is_empty() {
         params.insert(
             "answers".into(),
@@ -128,7 +153,15 @@ pub(crate) fn add_for_thread(
         .map(str::to_string)
         .unwrap_or_else(|| format!("W{number}"));
     let ask_title = params["text"].as_str().unwrap_or_default();
-    crate::coordinators::note_thread_ask_opened(&thread_key, &item_ref, &tag, ask_title, new.holds);
+    if options.digest.is_none() {
+        crate::coordinators::note_thread_ask_opened(
+            &thread_key,
+            &item_ref,
+            &tag,
+            ask_title,
+            new.holds,
+        );
+    }
     let thread_title = repository
         .get_session(&thread_key.0, &thread_key.1)
         .ok()
@@ -136,11 +169,16 @@ pub(crate) fn add_for_thread(
         .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| thread_key.1.clone());
     let bucket = if new.holds { "Blocked" } else { "Pings" };
-    crate::coordinators::record_coordinator_digest(
-        db,
-        &coordinator,
-        &format!("Thread \"{thread_title}\" added {tag} on {item_ref} ({bucket}): \"{ask_title}\""),
-    );
+    let digest = match options.digest {
+        Some(line) => line
+            .replace("{tag}", &tag)
+            .replace("{item}", &item_ref)
+            .replace("{thread}", &thread_title),
+        None => format!(
+            "Thread \"{thread_title}\" added {tag} on {item_ref} ({bucket}): \"{ask_title}\""
+        ),
+    };
+    crate::coordinators::record_coordinator_digest(db, &coordinator, &digest);
     Ok(json!({
         "tag": tag,
         "title": params["text"],
@@ -228,6 +266,24 @@ pub(crate) struct ThreadAsk {
     thread: SessionKey,
     tag: String,
     title: String,
+}
+
+impl ThreadAsk {
+    pub(crate) fn coordinator(&self) -> &SessionKey {
+        &self.coordinator
+    }
+
+    pub(crate) fn thread(&self) -> &SessionKey {
+        &self.thread
+    }
+
+    pub(crate) fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    pub(crate) fn item_ref(&self) -> &str {
+        &self.item_ref
+    }
 }
 
 /// The thread ask an answer request names, if it is one and still open.

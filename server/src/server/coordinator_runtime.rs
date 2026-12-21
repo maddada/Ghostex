@@ -670,6 +670,8 @@ struct TickOutput {
     version_notes: Vec<coordinators::VersionNote>,
     conversion_followups: Vec<coordinators::ConversionFollowup>,
     active_sends: Vec<PendingActiveSend>,
+    /// Inbox answers to workers' question cards (coordinators/worker_question_ping.rs).
+    question_answers: Vec<coordinators::QuestionAnswerDelivery>,
 }
 
 pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
@@ -721,6 +723,12 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                 tokio::spawn(async move {
                     deliver_active_send(&send_state, active).await;
                 });
+            }
+            for answer in output.question_answers {
+                tokio::spawn(coordinators::deliver_worker_question_answer(
+                    (*state).clone(),
+                    answer,
+                ));
             }
         }
     });
@@ -1030,6 +1038,11 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         let _ = crate::accounts::store::read(&db);
     }
     super::side_chat_http::refresh_side_chats(state, &db, &repository);
+    let open_threads: Vec<(SessionKey, SessionKey)> = threads
+        .iter()
+        .filter(|thread| !thread.is_resolved())
+        .map(|thread| (thread.key(), thread.coordinator_key()))
+        .collect();
     let Ok(mut memory) = memory.lock() else {
         return TickOutput::default();
     };
@@ -1043,6 +1056,16 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         threads,
     );
     drop(memory);
+    // A worker's question card that has waited a minute becomes Pings in its coordinator's Inbox,
+    // before the panels below are built, so they show on this tick.
+    output.question_answers = coordinators::sweep(
+        state,
+        &db,
+        &repository,
+        &mut sessions,
+        &open_threads,
+        now_ms(),
+    );
     // Execute any queued v1 -> v2 coordinator upgrades whose coordinator and active awake
     // helper threads have all gone idle, then deliver their stop-and-forward notes and peer syncs
     // asynchronously after the blocking tick ends.
@@ -1524,6 +1547,9 @@ fn supervise(
                     // (coordinators/relay.rs), an approval or any other screen the thread waits on.
                     if coordinators::relay_card(&session).is_some() {
                         summary = format!("{summary}\n\n{}", coordinators::RELAYED_REPORT_NOTE);
+                    } else if coordinators::question_can_become_ping(&session) {
+                        summary =
+                            format!("{summary}\n\n{}", coordinators::WORKER_QUESTION_REPORT_NOTE);
                     }
                     (thread.reported_prompt_key.as_deref() != Some(prompt_key.as_str())).then_some(
                         ReportKind::Waiting {
@@ -4550,6 +4576,19 @@ pub(crate) fn handle_coordinator_http_with_caller(
     // An ask a thread made with `ghostex needs-you add`: once the user answers it here, the
     // thread hears the answer too (session_needs_you/thread.rs).
     let thread_ask = crate::session_needs_you::thread_ask_of(db, endpoint_path, params);
+    // A Ping Ghostex filed for a worker's waiting question card (coordinators/
+    // worker_question_ping.rs): checked against the card before the answer is recorded, so an
+    // answer to a card that already ended is refused and the ask stays as it is.
+    let _answering = thread_ask
+        .as_ref()
+        .and_then(|ask| coordinators::worker_question_answer_lock(state, ask));
+    if let Some(ask) = thread_ask.as_ref().filter(|_| _answering.is_some()) {
+        if let Some(checked) =
+            coordinators::check_worker_question_answer(state, db, repository, ask, params)
+        {
+            checked?;
+        }
+    }
     // An ask takes the next free tag: the chat's ledger is read up to now first, so a form or page
     // the chat showed seconds ago is counted, not only what the last sweep read.
     if endpoint_path == "/api/coordinatorWork"
@@ -4567,7 +4606,15 @@ pub(crate) fn handle_coordinator_http_with_caller(
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
     if let Some(ask) = thread_ask {
-        if let Some(((project_id, session_id), reopened)) =
+        // The answer goes to the worker's own card, not as a message (worker_question_ping.rs).
+        if let Some(forwarded) = coordinators::take_worker_question_answer(state, db, &ask, params)
+        {
+            if forwarded {
+                if let Some(obj) = output.result.as_object_mut() {
+                    obj.insert("forwardedToThread".to_string(), json!(true));
+                }
+            }
+        } else if let Some(((project_id, session_id), reopened)) =
             crate::session_needs_you::forward_answer(db, repository, &ask, params)
         {
             if reopened {

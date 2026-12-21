@@ -1037,6 +1037,32 @@ fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
     crate::server::republish_session_chat(state, &answer.thread.0, &answer.thread.1);
 }
 
+/// Writes the thread's "“<answer>” from <coordinator>" line for a question the user answered in
+/// that coordinator's Inbox (worker_question_ping.rs), the same line a relayed card's answer
+/// leaves, and republishes the thread's chat.
+pub(crate) fn record_inbox_answer_line(
+    state: &crate::server::AppState,
+    thread: &SessionKey,
+    coordinator: &SessionKey,
+    coordinator_title: &str,
+    label: &str,
+    question: &str,
+) {
+    record_audit(
+        &state.paths,
+        thread,
+        json!({
+            "at": iso(now_ms()),
+            "label": label.chars().take(200).collect::<String>(),
+            "from": coordinator_title,
+            "fromProjectId": coordinator.0,
+            "fromSessionId": coordinator.1,
+            "question": question.trim().chars().take(200).collect::<String>(),
+        }),
+    );
+    crate::server::republish_session_chat(state, &thread.0, &thread.1);
+}
+
 fn audit() -> &'static Mutex<Option<HashMap<String, Vec<Value>>>> {
     static AUDIT: OnceLock<Mutex<Option<HashMap<String, Vec<Value>>>>> = OnceLock::new();
     AUDIT.get_or_init(|| Mutex::new(None))
