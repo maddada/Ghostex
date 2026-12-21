@@ -36,8 +36,8 @@ pub(crate) struct DocsPart {
 
 pub(crate) enum DocsBlock {
     Markdown(gpui::SharedString),
-    /// Numbered steps: each step's title and its Markdown.
-    Steps(Vec<(String, gpui::SharedString)>),
+    /// Numbered steps: each step's number, title and Markdown.
+    Steps(Vec<(u64, String, gpui::SharedString)>),
     /// A tip, note or warning box.
     Callout {
         tone: String,
@@ -122,7 +122,15 @@ fn block_from(block: &Value) -> Option<DocsBlock> {
         "steps" => Some(DocsBlock::Steps(
             list(block, "steps")
                 .iter()
-                .map(|step| (text(step, "title"), text(step, "text").into()))
+                .enumerate()
+                .map(|(index, step)| {
+                    let number = step.get("number").and_then(Value::as_u64);
+                    (
+                        number.unwrap_or(index as u64 + 1),
+                        text(step, "title"),
+                        text(step, "text").into(),
+                    )
+                })
                 .collect(),
         )),
         "callout" => Some(DocsBlock::Callout {

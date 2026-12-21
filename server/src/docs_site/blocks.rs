@@ -26,6 +26,8 @@ pub(crate) enum Block {
 }
 
 pub(crate) struct Step {
+    /// The number the site gives the step, so a list split around an ordinary item keeps counting.
+    pub number: u32,
     pub title: String,
     pub text: String,
 }
@@ -38,7 +40,7 @@ impl Block {
                 "kind": "steps",
                 "steps": steps
                     .iter()
-                    .map(|step| json!({"title": step.title, "text": step.text}))
+                    .map(|step| json!({"number": step.number, "title": step.title, "text": step.text}))
                     .collect::<Vec<_>>(),
             }),
             Block::Callout { tone, title, text } => {
@@ -51,18 +53,25 @@ impl Block {
 /// The title of a step line, `1. **Open Send Bug**`: a number and a wholly bold line, not
 /// indented. A list item with words after its bold part (`1. **Look**: …`) is an ordinary list,
 /// and so is one whose title holds code or a link, which a plain step title cannot draw.
-fn step_title(line: &str) -> Option<&str> {
+fn step_title(line: &str) -> Option<(u32, &str)> {
     let (number, rest) = line.split_once(". ")?;
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let title = rest.trim_end().strip_prefix("**")?.strip_suffix("**")?;
-    (!title.is_empty() && !title.contains(['*', '`', '['])).then_some(title)
+    (!title.is_empty() && !title.contains(['*', '`', '[']))
+        .then(|| Some((number.parse().ok()?, title)))
+        .flatten()
 }
 
-/// The code fence a line opens: its character and length (three or more backticks or tildes).
+/// The code fence a line opens: its character and length (three or more backticks or tildes,
+/// indented less than four spaces; deeper is indented code).
 fn fence(line: &str) -> Option<(u8, usize)> {
-    let line = line.trim_start().as_bytes();
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 || line[indent..].starts_with('\t') {
+        return None;
+    }
+    let line = line[indent..].as_bytes();
     let mark = *line.first().filter(|c| **c == b'`' || **c == b'~')?;
     let length = line.iter().take_while(|c| **c == mark).count();
     (length >= 3).then_some((mark, length))
@@ -154,7 +163,7 @@ pub(crate) fn blocks(lines: &[String], tidy: fn(&[String]) -> String) -> Vec<Blo
         if step_title(line).is_some() {
             flush(&mut plain, &mut out);
             let mut steps = Vec::new();
-            while let Some(title) = lines.get(index).and_then(|line| step_title(line)) {
+            while let Some((number, title)) = lines.get(index).and_then(|line| step_title(line)) {
                 let mut body = Vec::new();
                 index += 1;
                 let mut open = None;
@@ -174,6 +183,7 @@ pub(crate) fn blocks(lines: &[String], tidy: fn(&[String]) -> String) -> Vec<Blo
                     index += 1;
                 }
                 steps.push(Step {
+                    number,
                     title: title.to_string(),
                     text: tidy(&body),
                 });

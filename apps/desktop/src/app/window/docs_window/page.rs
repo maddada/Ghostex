@@ -324,7 +324,7 @@ impl GpuiDocsWindow {
     fn render_steps(
         &self,
         id: &str,
-        steps: &[(String, SharedString)],
+        steps: &[(u64, String, SharedString)],
         style: &TextViewStyle,
         ink: &Ink,
         cx: &mut Context<Self>,
@@ -333,64 +333,69 @@ impl GpuiDocsWindow {
         v_flex()
             .w_full()
             .pt(px(4.))
-            .children(steps.iter().enumerate().map(|(number, (title, text))| {
-                h_flex()
-                    .relative()
-                    .w_full()
-                    .items_start()
-                    .gap(px(18.))
-                    .when(number < last, |row| {
-                        // The line from this step's circle down to the next one.
-                        row.pb(px(24.)).child(
-                            div()
-                                .absolute()
-                                .left(px(10.5))
-                                .top(px(28.))
-                                .bottom(px(4.))
-                                .w(px(1.))
-                                .bg(ink.hairline),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .mt(px(2.))
-                            .size(px(22.))
-                            .rounded_full()
-                            .bg(hsla(ink.accent))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(ink.on_accent)
-                            .child((number + 1).to_string()),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(6.))
+            .children(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (number, title, text))| {
+                        h_flex()
+                            .relative()
+                            .w_full()
+                            .items_start()
+                            .gap(px(18.))
+                            .when(index < last, |row| {
+                                // The line from this step's circle down to the next one.
+                                row.pb(px(24.)).child(
+                                    div()
+                                        .absolute()
+                                        .left(px(10.5))
+                                        .top(px(28.))
+                                        .bottom(px(4.))
+                                        .w(px(1.))
+                                        .bg(ink.hairline),
+                                )
+                            })
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(17.))
-                                    .line_height(px(26.))
-                                    .text_color(ink.title)
-                                    .child(title.clone()),
+                                    .flex_none()
+                                    .mt(px(2.))
+                                    .size(px(22.))
+                                    .rounded_full()
+                                    .bg(hsla(ink.accent))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.))
+                                    .line_height(px(22.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(ink.on_accent)
+                                    .child(number.to_string()),
                             )
-                            .when(!text.is_empty(), |this| {
-                                this.child(self.markdown(
-                                    &format!("{id}-{number}"),
-                                    text,
-                                    style,
-                                    ink,
-                                    cx,
-                                ))
-                            }),
-                    )
-            }))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(17.))
+                                            .line_height(px(26.))
+                                            .text_color(ink.title)
+                                            .child(title.clone()),
+                                    )
+                                    .when(!text.is_empty(), |this| {
+                                        this.child(self.markdown(
+                                            &format!("{id}-{index}"),
+                                            text,
+                                            style,
+                                            ink,
+                                            cx,
+                                        ))
+                                    }),
+                            )
+                    }),
+            )
             .into_any_element()
     }
 
