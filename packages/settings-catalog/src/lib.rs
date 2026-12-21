@@ -38,6 +38,7 @@ pub mod permission_level;
 pub mod platform_text;
 pub mod power_user_flags;
 pub mod rows;
+pub mod search;
 mod search_keywords;
 pub mod setups;
 pub mod spaces;
