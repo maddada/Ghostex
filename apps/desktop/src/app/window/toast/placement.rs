@@ -55,7 +55,8 @@ impl GpuiAppToastWindow {
                         .child(view.clone()),
                 ),
         )
-        .with_priority(30)
+        // A header menu opens into this area and must stay clickable (in_window_popup.rs, 25).
+        .with_priority(24)
         .into_any_element()
     }
 }
