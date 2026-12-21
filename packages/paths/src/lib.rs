@@ -357,22 +357,14 @@ impl GhostexPaths {
 
         let mut skipped = Vec::new();
         #[cfg(target_os = "macos")]
-        if let Err(error) = home_layout::mac_aliases(self) {
-            skip(
-                &mut skipped,
-                &self.home_dir,
-                "install compatibility links",
-                error,
-            );
-        }
-
-        // A v4 marker predates Library storage. Repair missing aliases independently
-        // without re-importing an old profile or replacing an existing link.
+        home_layout::mac_aliases(self, &mut skipped);
+        // A v4 marker predates Library storage. Repair missing aliases independently.
         if self.migration_marker().exists() {
-            return LegacyMigrationReport {
-                skipped_changed: !skipped.is_empty(),
-                skipped,
-            };
+            if skipped.is_empty() {
+                let _ = fs::remove_file(self.skipped_items_file());
+                return LegacyMigrationReport::default();
+            }
+            return self.finish_migration(skipped);
         }
         self.migrate_legacy_dot_directory(&mut skipped);
         self.finish_migration(skipped)
@@ -1201,10 +1193,23 @@ mod tests {
             home.join("Library/Application Support/Ghostex/State")
         );
         assert_eq!(p.logs_dir, home.join("Library/Logs/Ghostex"));
+        assert_eq!(
+            home_layout::previous_state_path(&home, &p.state_dir),
+            Some(home.join(".local/state/ghostex"))
+        );
         assert!(p.migrate_legacy_layout().skipped.is_empty());
         fs::write(home.join(".local/share/ghostex/upload"), b"phone").unwrap();
         assert_eq!(fs::read(p.data_dir.join("upload")).unwrap(), b"phone");
         assert!(p.migration_marker().exists());
+        let cfg = home.join(".config/ghostex");
+        let data = home.join(".local/share/ghostex");
+        fs::remove_file(&data).unwrap();
+        fs::remove_file(&cfg).unwrap();
+        fs::create_dir(&cfg).unwrap();
+        assert!(p.migrate_legacy_layout().warning().is_some());
+        assert!(data.is_symlink());
+        assert!(p.migrate_legacy_layout().warning().is_none());
+        fs::remove_dir(cfg).unwrap();
         assert!(p.migrate_legacy_layout().skipped.is_empty());
         fs::remove_dir_all(home).unwrap();
     }

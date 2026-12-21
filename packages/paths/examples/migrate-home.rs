@@ -25,6 +25,17 @@ impl Plan {
             return Ok(());
         }
         if !from.try_exists()? && !from.is_symlink() {
+            // The previous run may have stopped after rename and before symlink.
+            #[cfg(unix)]
+            if alias && to.is_dir() {
+                check(from)?;
+                check(to)?;
+                println!("Restore compatibility path {}", from.display());
+                if self.apply {
+                    private_parent(from)?;
+                    std::os::unix::fs::symlink(to, from)?;
+                }
+            }
             return Ok(());
         }
         check(from)?;
@@ -88,8 +99,16 @@ impl Plan {
                 .ok_or_else(|| io::Error::other("Invalid width settings"))?;
             let mut count = 0;
             for name in ["sidebarWidth", "beadsDetailsWidth"] {
-                if source[name].is_number() {
-                    object.entry(name).or_insert_with(|| source[name].clone());
+                let usable = |v: &Value| {
+                    v.as_f64()
+                        .map(|n| n as f32)
+                        .or_else(|| v.as_str()?.trim().parse::<f32>().ok())
+                        .is_some_and(|n| n.is_finite() && (name != "beadsDetailsWidth" || n > 0.0))
+                };
+                if usable(&source[name]) {
+                    if !object.get(name).is_some_and(usable) {
+                        object.insert(name.into(), source[name].clone());
+                    }
                     count += 1;
                 }
             }

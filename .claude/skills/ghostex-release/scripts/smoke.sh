@@ -58,6 +58,14 @@ else
   esac
 fi
 LOGS="$STATE_DIR/logs"
+if [[ "$(uname -s)" == Darwin && -z "${SMOKE_STATE_DIR:-}" && -z "${GHOSTEX_HOME:-}" && "${XDG_STATE_HOME:-}" != /* ]]; then
+  native_state="$HOME/Library/Application Support/Ghostex/State"
+  if [[ ! -e "$STATE_DIR" || "$STATE_DIR" -ef "$native_state" ]]; then
+    STATE_DIR="$native_state"
+    LOGS="$native_state/logs"
+    [[ -d "$LOGS" ]] || LOGS="$HOME/Library/Logs/Ghostex"
+  fi
+fi
 CLAUDE_SETTINGS="${SMOKE_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 CODEX_CONFIG="${SMOKE_CODEX_CONFIG:-$HOME/.codex/config.toml}"
 
@@ -191,6 +199,7 @@ send_msg() { # send_msg <ref> <text>
 
 crash_snapshot() { # crash_snapshot <suffix>: before|now
   local sfx="$1"
+  [[ -d "$LOGS" && -r "$LOGS" && -x "$LOGS" ]] || die "Cannot read Ghostex logs at $LOGS"
   ls "$LOGS/crashes" > "$W/crashes-$sfx.txt" 2>&1
   if [ -f "$LOGS/gpui-crash-reports.log" ]; then
     wc -l < "$LOGS/gpui-crash-reports.log" | tr -d ' ' > "$W/panic-$sfx.txt"

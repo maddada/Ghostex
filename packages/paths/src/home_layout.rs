@@ -115,7 +115,7 @@ pub(super) fn mac_defaults(mut p: GhostexPaths) -> GhostexPaths {
 // Old phone uploads, SSH bootstrap, session shims and editor helpers still use
 // Unix paths. Never replace a folder or link supplied by the user.
 #[cfg(target_os = "macos")]
-pub(super) fn mac_aliases(p: &GhostexPaths) -> io::Result<()> {
+pub(super) fn mac_aliases(p: &GhostexPaths, skipped: &mut Vec<super::SkippedLegacyItem>) {
     use std::os::unix::fs::{symlink, DirBuilderExt};
     for ((_, old, new), dir) in mac_roots(&p.home_dir)
         .into_iter()
@@ -132,17 +132,28 @@ pub(super) fn mac_aliases(p: &GhostexPaths) -> io::Result<()> {
         if dir != &new || fs::read_link(&old).ok().as_ref() == Some(&new) {
             continue;
         }
-        for path in [&new, old.parent().unwrap()] {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(path)?;
-        }
-        if let Err(e) = symlink(&new, &old) {
+        let install = || -> io::Result<()> {
+            for path in [&new, old.parent().unwrap()] {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(path)?;
+            }
+            symlink(&new, &old)
+        };
+        if let Err(e) = install() {
             if fs::read_link(&old).ok().as_ref() != Some(&new) {
-                return Err(e);
+                super::skip(skipped, &old, "install compatibility link", e);
             }
         }
     }
-    Ok(())
+}
+
+/// A project row stores its original path verbatim. Keep matching that exact
+/// path after the Mac state directory moves, even before alias repair.
+pub fn previous_state_path(home: &Path, state: &Path) -> Option<PathBuf> {
+    (cfg!(target_os = "macos")
+        && !uses_separate_profile()
+        && state == home.join("Library/Application Support/Ghostex/State"))
+    .then(|| home.join(".local/state/ghostex"))
 }
