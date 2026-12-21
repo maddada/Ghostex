@@ -275,15 +275,22 @@ fn order_kind(
                 // Rows of a session group arrive in its own saved order, which a drop in it
                 // writes; only a project's rows follow `sidebarOrder`.
                 ProjectSessionOrder::Manual if saved_order => section.sort_by(|left, right| {
+                    let at = |index: &usize| {
+                        let timing = &rows[*index].timing;
+                        timing
+                            .sidebar_order_at_ms
+                            .or(timing.created_ms)
+                            .unwrap_or(0)
+                    };
                     manual_session_cmp(
                         (
                             rows[*left].sidebar_order,
-                            created(left),
+                            at(left),
                             &rows[*left].sidebar_session_id,
                         ),
                         (
                             rows[*right].sidebar_order,
-                            created(right),
+                            at(right),
                             &rows[*right].sidebar_session_id,
                         ),
                     )
@@ -306,7 +313,7 @@ fn order_kind(
 }
 
 /// Manual order: `sidebarOrder` ascending with a missing or 0 first (a new session leads until it is
-/// moved), then newest first, then the id. The drag's membership list sorts by the same key
+/// moved), then newest first by [`manual_order_ms`], then the id. The drag's membership list sorts by the same key
 /// (`sidebar_drag/inventory.rs`), so a drop writes the order the list shows.
 pub(crate) fn manual_session_cmp(
     left: (Option<i64>, i64, &str),
@@ -317,6 +324,17 @@ pub(crate) fn manual_session_cmp(
         .cmp(&right.0.unwrap_or(0))
         .then(right.1.cmp(&left.1))
         .then(left.2.cmp(right.2))
+}
+
+/// When a row took its place among the rows at the same `sidebarOrder`: the moment gxserver lifted it
+/// to the top on its first message (`sidebarOrderAt`, CDXC:Sidebar 2026-12-22 in
+/// server/src/domain/repository/session_manual_order.rs), else when it was created; 0 when neither
+/// reads.
+pub(crate) fn manual_order_ms(sidebar_order_at: Option<&str>, created_at: &str) -> i64 {
+    sidebar_order_at
+        .and_then(super::text::parse_iso_ms)
+        .or_else(|| super::text::parse_iso_ms(created_at))
+        .unwrap_or(0)
 }
 
 /// Autopilot supervisors in Main Hub: this computer's first, then the other computers' newest

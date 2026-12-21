@@ -1120,6 +1120,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // CDXC:Sidebar 2026-11-07 SEE-ALSO: the place a pinned session was dragged to (gx-core
     // sidebar_drag/pinned_order.rs), one number across projects, which the phone's Pinned follows.
     insert_non_null(&mut map, "sidebarOrder", s("sidebarOrder"));
+    // CDXC:Sidebar 2026-12-22 SEE-ALSO: server/src/domain/repository/session_manual_order.rs; when the session went to the top of the Manual order, which the phone's Manual order sorts rows at the same `sidebarOrder` by. An older phone ignores it and sorts them by creation time.
+    insert_non_null(&mut map, "sidebarOrderAt", s("sidebarOrderAt"));
     insert_js(&mut map, "status", &[s("status")]);
     insert_js(&mut map, "surface", &[s("surface")]);
     insert_js(&mut map, "title", &[s("title")]);

@@ -1398,19 +1398,22 @@ sessions keep their own sections (`groupWorkingSessions`).
 
 **Session order** in the Project sidebar (More menu > Sort & Filter, and
 Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
-sets how the Working and Sessions sections are sorted. Recent activity, the
-default, moves a session up when it needs you, starts working or you send it a
-message. For a list that stays put, pick Alphabetical (by title) or Created
-(newest first): a session then keeps its place when it works, finishes or you
-open it. Manual never moves a session on its own: drag a session (one on
-another computer too) to where you want it, and a new session appears at the
-top until you move it. With Group working sessions on, a session still moves
-between Working and Sessions when it starts or stops working; the order within
-each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
-affected. The phone's project list follows the same order, and you can change
-it from the phone too (its Settings > Sessions, or Sort & Filter in
-its Ghostex menu), which changes it on your computers. A computer with an older
-Ghostex keeps recent activity, and the phone says to update it.
+sets how the Working and Sessions sections are sorted. Manual, the default,
+keeps the order you drag sessions into (one on another computer too): a new
+session goes to the top of its project when you send its first message, however
+it was made (the + button, a hotkey, an agent, the CLI or the phone), and after
+that only dragging moves it, not later messages, finishing or opening it.
+Switching to Manual starts from the order the list shows at that moment.
+Recent activity moves a session up when it needs you, starts working or you
+send it a message. Alphabetical (by title) and Created (newest first) keep a
+session in its place when it works, finishes or you open it. With Group working
+sessions on, a session still moves between Working and Sessions when it starts
+or stops working; the order within each section stays fixed. Pinned, Drafts,
+Parked and Snoozed sessions are not affected. The phone's project list follows
+the same order, and you can change it from the phone too (its Settings >
+Sessions, or Sort & Filter in its Ghostex menu), which changes it on your
+computers. A computer with an older Ghostex keeps recent activity, and the phone
+says to update it.
 
 **Hide projects without sessions** (same two places; Sort & Filter calls it Hide empty projects; off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state

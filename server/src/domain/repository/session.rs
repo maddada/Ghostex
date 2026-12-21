@@ -367,7 +367,14 @@ impl<'a> DomainRepository<'a> {
         let updated_at = now_iso();
         let was_pinned = current.get("isPinned").and_then(Value::as_bool) == Some(true);
         let identity_before = crate::session_identity_log::StoredIdentity::of_session(&current);
+        let previous = current.clone();
         let mut session = merge_session_update(&self.server_id, current, &updated_at, params)?;
+        super::session_manual_order::lift_on_first_message(
+            &previous,
+            &mut session,
+            params,
+            &updated_at,
+        );
         if !was_pinned
             && session.get("isPinned").and_then(Value::as_bool) == Some(true)
             && !params.contains_key("sidebarOrder")

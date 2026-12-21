@@ -92,6 +92,13 @@ impl SidebarList {
                 // Not the stored mode: Manual session order derives Manual from the setting.
                 ghostex_gx_core::SessionSortMode::LastActivity,
             );
+            // CDXC:Sidebar 2026-12-22 SEE-ALSO: apps/desktop/src/app/gx_store/manual_order_seed.rs. An unsaved Session order is Manual only once the computer's app has numbered its rows in the order it showed and saved `manual`; until then the page keeps Recent, as that app does, rather than draw the old numbers.
+            if !self.last_inputs.settings.project_session_order_saved {
+                self.last_inputs.settings.project_session_order =
+                    ghostex_gx_core::ProjectSessionOrder::Recent;
+                self.last_inputs.settings.sort_mode =
+                    ghostex_gx_core::SessionSortMode::LastActivity;
+            }
         }
         // The page's own machine is the gxserver that serves it and the page has no settings file,
         // so this machine's Spaces switch is the one that daemon publishes (CDXC:Spaces 2026-10-06).

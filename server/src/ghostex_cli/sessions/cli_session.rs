@@ -344,6 +344,9 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "sessionPersistenceName", &[provider_session_name]);
     map.insert("sessionPersistenceProvider".to_string(), json!("zmx"));
     insert_js(&mut map, "sidebarOrder", &[p("sidebarOrder")]);
+    if let Some(at) = p("sidebarOrderAt").filter(|at| !at.is_null()) {
+        map.insert("sidebarOrderAt".to_string(), at.clone());
+    }
     insert_js(&mut map, "sortKey", &[p("sortKey")]);
     if let Some(order) = presentation_order {
         map.insert("sortOrder".to_string(), json!(order as i64));
