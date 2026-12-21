@@ -3,6 +3,75 @@ use crate::session_chat_follower::{
     stop_session_chat_follower, sync_session_chat_follower_for_session,
 };
 
+/// One shared Settings or sync edit. Only visible projects need a delta. A parked
+/// project already has no row in clients and will publish its new settings on restore.
+/// Reserve the revisions with the write so a failed save publishes nothing.
+pub(crate) fn save_agent_roster(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    revision: &str,
+    projects: &[Value],
+    roster: &crate::sidebar_hud::SidebarAgentRosterUpdate,
+) -> std::result::Result<(), DomainStateError> {
+    use crate::domain::sql_error;
+    let db = repository.connection();
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    let changed = repository.update_agent_roster(revision, &roster.agents, &roster.order)?;
+    let mut events = Vec::new();
+    for project in projects
+        .iter()
+        .filter(|p| crate::presentation::should_include_presentation_project(p))
+    {
+        let id = value_text(project, "projectId")?;
+        if !changed.contains(&id) {
+            continue;
+        }
+        // Roster edits cannot change a project's path, icon or visibility. No first-sighting
+        // probes or live activity banner refresh are needed.
+        events.push(project_delta_event(
+            state,
+            db,
+            repository,
+            &id,
+            "projectUpdated",
+        )?);
+    }
+    if events.is_empty() && !changed.is_empty() {
+        // Only parked copies changed, but one of them may have supplied the old HUD.
+        events.push(json!({
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "revision": increment_presentation_revision(db)?,
+            "serverId": state.metadata.server_id,
+            "type": "globalSidebarCommandsChanged",
+        }));
+    }
+    tx.commit().map_err(sql_error)?;
+    for event in events {
+        state.event_hub.broadcast(event);
+    }
+    Ok(())
+}
+
+/// Build under the presentation sequencer. Publish only after any transaction commits.
+fn project_delta_event(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    delta_type: &str,
+) -> std::result::Result<Value, DomainStateError> {
+    let delta = build_presentation_project_delta(repository, project_id, delta_type)?;
+    Ok(json!({
+        "delta": delta,
+        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "revision": increment_presentation_revision(db)?,
+        "serverId": state.metadata.server_id,
+        "type": "presentationDelta",
+    }))
+}
+
 pub(crate) fn schedule_presentation_project_delta(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -52,15 +121,9 @@ pub(crate) fn schedule_presentation_project_delta(
         }
     }
     let _event_sequence = lock_presentation_event_sequence(state)?;
-    let delta = build_presentation_project_delta(repository, project_id, delta_type)?;
-    let revision = increment_presentation_revision(db)?;
-    state.event_hub.broadcast(json!({
-        "delta": delta,
-        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-        "revision": revision,
-        "serverId": state.metadata.server_id.clone(),
-        "type": "presentationDelta",
-    }));
+    state.event_hub.broadcast(project_delta_event(
+        state, db, repository, project_id, delta_type,
+    )?);
     // A project's name or visibility is part of what a phone's banner shows.
     state.live_activity.poke();
     Ok(())

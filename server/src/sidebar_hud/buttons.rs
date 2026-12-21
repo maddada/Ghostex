@@ -321,6 +321,7 @@ pub(super) fn sidebar_command_project_mutation(
         string_array_value(&state.deleted_default_command_ids),
     );
     Ok(SidebarHudSettingsMutation {
+        agent_roster: None,
         global_command_update: None,
         hud_active_project_id: command_scope.hud_active_project_id,
         item_ids: None,
@@ -402,31 +403,17 @@ pub(crate) fn synced_agent_roster(projects: &[Value]) -> (Vec<Value>, Vec<String
     (agents, stored_order)
 }
 
-/// The project updates that store `agents` (normalized as a Settings save would) and `order` on
-/// every project, as an agent mutation writes them.
-pub(crate) fn synced_agent_roster_updates(
-    projects: &[Value],
-    agents: &[Value],
+/// Apply the same row normalization as a local Settings save.
+pub(crate) fn synced_agent_roster_update(
+    agents: Vec<Value>,
     order: &[String],
-) -> Vec<serde_json::Map<String, Value>> {
-    let normalized = normalized_stored_sidebar_agents(Some(&Value::Array(agents.to_vec())));
-    let custom_agents = stored_sidebar_agents_value(&normalized);
-    let custom_agent_order = Value::Array(order.iter().cloned().map(Value::String).collect());
-    projects
-        .iter()
-        .filter_map(Value::as_object)
-        .filter_map(|project| {
-            let project_id = trimmed_json_string_field(project, "projectId")?;
-            let mut update = serde_json::Map::new();
-            update.insert(
-                "projectId".to_string(),
-                Value::String(project_id.to_string()),
-            );
-            update.insert("customAgents".to_string(), custom_agents.clone());
-            update.insert("customAgentOrder".to_string(), custom_agent_order.clone());
-            Some(update)
-        })
-        .collect()
+) -> SidebarAgentRosterUpdate {
+    let normalized = normalized_stored_sidebar_agents(Some(&Value::Array(agents)));
+    SidebarAgentRosterUpdate {
+        agents: stored_sidebar_agents_value(&normalized),
+        order: string_array_value(order),
+        forget_acp_command: None,
+    }
 }
 
 /// The stored icon and command of sidebar agent `agent_id` (case-sensitive, as the save

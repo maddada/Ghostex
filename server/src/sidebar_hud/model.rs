@@ -54,8 +54,18 @@ pub struct SidebarHudProjectMutation {
     pub project_id: String,
 }
 
+/// The shared list is normalized once, even when thousands of projects store it.
+#[derive(Clone, Debug)]
+pub struct SidebarAgentRosterUpdate {
+    pub agents: Value,
+    pub order: Value,
+    /// Defer removing a local command until the project write has committed.
+    pub(crate) forget_acp_command: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SidebarHudSettingsMutation {
+    pub agent_roster: Option<SidebarAgentRosterUpdate>,
     /*
     CDXC:AgentLauncher 2026-08-01-16:00:
     Global Actions belong to the daemon, not to a project row, so a settings

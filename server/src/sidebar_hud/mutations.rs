@@ -311,11 +311,8 @@ fn sidebar_agent_save_mutation(
         icon: saved_row_icon(params, &agent_id, previous_agent),
         name,
     };
-    if previous_agent.is_some_and(|agent| is_acp_icon(agent.icon.as_deref()))
-        && !is_acp_icon(next_agent.icon.as_deref())
-    {
-        forget_saved_acp_command(&agent_id);
-    }
+    let forget_acp = previous_agent.is_some_and(|agent| is_acp_icon(agent.icon.as_deref()))
+        && !is_acp_icon(next_agent.icon.as_deref());
     let mut next_agents = stored_agents.clone();
     if let Some(existing_index) = existing_index {
         next_agents[existing_index] = next_agent;
@@ -330,10 +327,16 @@ fn sidebar_agent_save_mutation(
     } else {
         let mut next_order = full_sidebar_agent_order(&stored_agents, &stored_order);
         next_order.retain(|candidate| candidate != &agent_id);
-        next_order.push(agent_id);
+        next_order.push(agent_id.clone());
         next_order
     };
-    sidebar_agent_projects_mutation(projects, next_agents, next_order, params)
+    sidebar_agent_projects_mutation(
+        projects,
+        next_agents,
+        next_order,
+        params,
+        forget_acp.then_some(agent_id),
+    )
 }
 
 fn is_acp_icon(icon: Option<&str>) -> bool {
@@ -343,7 +346,7 @@ fn is_acp_icon(icon: Option<&str>) -> bool {
 /// An agent that stops being an "Any ACP agent" (deleted, or turned into a plain command or
 /// another type) leaves nothing startable behind in the ACP store (the next start of a kept one
 /// copies its command back, launch_plan.rs `sync_saved_acp_agent`).
-fn forget_saved_acp_command(agent_id: &str) {
+pub(crate) fn forget_saved_acp_command(agent_id: &str) {
     if let Some(id) = crate::acp::local_command::family_for_custom_agent(agent_id)
         .as_deref()
         .and_then(|family| family.strip_prefix("acp-"))
@@ -361,12 +364,9 @@ fn sidebar_agent_delete_mutation(
     if !is_default_sidebar_agent_id(&agent_id) {
         // A deleted "Any ACP agent" leaves nothing startable behind in the ACP store (the next
         // start of a kept one copies its command back, launch_plan.rs `sync_saved_acp_agent`).
-        if stored_agents
+        let forget_acp = stored_agents
             .iter()
-            .any(|agent| agent.agent_id == agent_id && is_acp_icon(agent.icon.as_deref()))
-        {
-            forget_saved_acp_command(&agent_id);
-        }
+            .any(|agent| agent.agent_id == agent_id && is_acp_icon(agent.icon.as_deref()));
         let next_agents = stored_agents
             .into_iter()
             .filter(|agent| agent.agent_id != agent_id)
@@ -375,10 +375,22 @@ fn sidebar_agent_delete_mutation(
             .into_iter()
             .filter(|candidate| candidate != &agent_id)
             .collect::<Vec<_>>();
-        return sidebar_agent_projects_mutation(projects, next_agents, next_order, params);
+        return sidebar_agent_projects_mutation(
+            projects,
+            next_agents,
+            next_order,
+            params,
+            forget_acp.then_some(agent_id),
+        );
     }
     let Some(default_agent) = default_sidebar_agent_by_id(&agent_id) else {
-        return sidebar_agent_projects_mutation(projects, stored_agents, stored_order, params);
+        return sidebar_agent_projects_mutation(
+            projects,
+            stored_agents,
+            stored_order,
+            params,
+            None,
+        );
     };
     let existing_index = stored_agents
         .iter()
@@ -407,7 +419,7 @@ fn sidebar_agent_delete_mutation(
     }
     // A removed built-in is only turned off, so it keeps its slot like any agent that is off.
     let next_order = full_sidebar_agent_order(&stored_agents, &stored_order);
-    sidebar_agent_projects_mutation(projects, next_agents, next_order, params)
+    sidebar_agent_projects_mutation(projects, next_agents, next_order, params, None)
 }
 
 /// Turns agents on or off (`agentIds` or `agentId`, and `enabled`). Built-in and custom agents
@@ -465,7 +477,7 @@ fn sidebar_agent_set_enabled_mutation(
             next_order.push(agent_id.clone());
         }
     }
-    sidebar_agent_projects_mutation(projects, next_agents, next_order, params)
+    sidebar_agent_projects_mutation(projects, next_agents, next_order, params, None)
 }
 
 fn sidebar_agent_order_mutation(
@@ -485,7 +497,7 @@ fn sidebar_agent_order_mutation(
         "agentId",
     );
     let mut mutation =
-        sidebar_agent_projects_mutation(projects, stored_agents, next_order, params)?;
+        sidebar_agent_projects_mutation(projects, stored_agents, next_order, params, None)?;
     mutation.item_ids = Some(item_ids);
     Ok(mutation)
 }
@@ -495,36 +507,27 @@ fn sidebar_agent_projects_mutation(
     agents: Vec<StoredSidebarAgent>,
     order: Vec<String>,
     params: &Map<String, Value>,
+    forget_acp_command: Option<String>,
 ) -> Result<SidebarHudSettingsMutation, DomainStateError> {
-    let custom_agents = stored_sidebar_agents_value(&agents);
-    let custom_agent_order = string_array_value(&order);
-    let mut updates = Vec::new();
-    for project in projects.iter().filter_map(Value::as_object) {
-        let Some(project_id) = trimmed_json_string_field(project, "projectId") else {
-            continue;
-        };
-        let mut update = Map::new();
-        update.insert(
-            "projectId".to_string(),
-            Value::String(project_id.to_string()),
-        );
-        update.insert("customAgents".to_string(), custom_agents.clone());
-        update.insert("customAgentOrder".to_string(), custom_agent_order.clone());
-        updates.push(SidebarHudProjectMutation {
-            params: update,
-            project_id: project_id.to_string(),
-        });
-    }
-    if updates.is_empty() {
+    if !projects
+        .iter()
+        .filter_map(Value::as_object)
+        .any(|project| trimmed_json_string_field(project, "projectId").is_some())
+    {
         return Err(DomainStateError::bad_request(
             "No project metadata is available for sidebar agent mutation.",
         ));
     }
     Ok(SidebarHudSettingsMutation {
+        agent_roster: Some(SidebarAgentRosterUpdate {
+            agents: stored_sidebar_agents_value(&agents),
+            order: string_array_value(&order),
+            forget_acp_command,
+        }),
         global_command_update: None,
         hud_active_project_id: optional_trimmed_param(params, "activeProjectId"),
         item_ids: None,
-        updates,
+        updates: Vec::new(),
     })
 }
 
@@ -755,6 +758,7 @@ fn global_sidebar_command_save_mutation(
     let mut next_command = stored_sidebar_command_from_save_params(params, command_id.clone())?;
     next_command.is_default = false;
     Ok(SidebarHudSettingsMutation {
+        agent_roster: None,
         global_command_update: Some(GlobalSidebarCommandUpdate::Save {
             command_id,
             definition: sidebar_command_button_value(&next_command),
@@ -769,6 +773,7 @@ fn global_sidebar_command_delete_mutation(
     params: &Map<String, Value>,
 ) -> Result<SidebarHudSettingsMutation, DomainStateError> {
     Ok(SidebarHudSettingsMutation {
+        agent_roster: None,
         global_command_update: Some(GlobalSidebarCommandUpdate::Delete {
             command_id: required_trimmed_param(params, "commandId")?,
         }),
@@ -782,6 +787,7 @@ fn global_sidebar_command_order_mutation(
     params: &Map<String, Value>,
 ) -> Result<SidebarHudSettingsMutation, DomainStateError> {
     Ok(SidebarHudSettingsMutation {
+        agent_roster: None,
         global_command_update: Some(GlobalSidebarCommandUpdate::Order {
             command_ids: normalized_string_order(params.get("commandIds")),
         }),

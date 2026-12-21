@@ -53,7 +53,7 @@ pub(super) async fn route_sidebar_http(
                     */
                     // The HUD reads launcher and action settings only; the session history column is
                     // left out of every project read on these routes (the mutations patch named fields).
-                    let projects = repository.list_projects_without_session_history()?;
+                    let projects = repository.sidebar_projects()?;
                     let active_project_id = params
                         .get("activeProjectId")
                         .and_then(Value::as_str)
@@ -146,7 +146,8 @@ pub(super) async fn route_sidebar_http(
                     CDXC:AgentLauncher 2026-06-24-20:54:
                     Settings mutation RPCs write through the production project repository after gxserver normalizes the narrow agent/action intent. Return refreshed HUD rows and updated project rows so GPUI clients do not reparse raw metadata or log command text, URLs, project names, paths, prompts, tokens, stdout/stderr, daemon bodies, or renderer payload contents.
                     */
-                    let projects = repository.list_projects_without_session_history()?;
+                    let project_revision = repository.projects_revision()?;
+                    let projects = repository.sidebar_projects()?;
                     let mutation = create_sidebar_hud_settings_mutation(&projects, params)?;
                     let hud_active_project_id = mutation.hud_active_project_id;
                     let mut item_ids = mutation.item_ids;
@@ -164,6 +165,25 @@ pub(super) async fn route_sidebar_http(
                     );
                     let global_command_written = mutation.global_command_update.is_some();
                     let mut updated_projects = Vec::new();
+                    if let Some(roster) = mutation.agent_roster {
+                        save_agent_roster(
+                            &state,
+                            repository,
+                            &project_revision,
+                            &projects,
+                            &roster,
+                        )?;
+                        if let Some(id) = roster.forget_acp_command {
+                            crate::sidebar_hud::forget_saved_acp_command(&id);
+                        }
+                        // Settings only consumes the confirmed order. Don't rebuild the HUD
+                        // or send every project's session history for that caller. Keep the
+                        // complete response for existing clients.
+                        if params.get("confirmationOnly").and_then(Value::as_bool) == Some(true) {
+                            return Ok(json!({ "itemIds": item_ids.unwrap_or_default() }));
+                        }
+                        updated_projects = repository.list_projects()?;
+                    }
                     for update in mutation.updates {
                         let project = repository.update_project(&update.params)?;
                         schedule_presentation_project_delta(
@@ -216,7 +236,7 @@ pub(super) async fn route_sidebar_http(
                             "type": "globalSidebarCommandsChanged",
                         }));
                     }
-                    let projects = repository.list_projects_without_session_history()?;
+                    let projects = repository.sidebar_projects()?;
                     let mut hud = read_sidebar_hud(&projects, hud_active_project_id.as_deref());
                     add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db, &projects);
                     let global_commands = read_sidebar_hud_global_commands(
