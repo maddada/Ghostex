@@ -2118,8 +2118,8 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4931): undo with a toast; of the full-width "Archived N · Undo" row: "i dont want to
     /// see that undo item when i archive something please it's too big ... the placement of that
-    /// undo list item is bad too". The row is gone; the small toast at the bottom of the window
-    /// says what was marked, with Undo, for a few seconds.
+    /// undo list item is bad too". The row is gone; a small toast just above the Inbox (CDXC:AppModal
+    /// 2026-12-22 in window/toast/placement.rs) says what was marked, with Undo, for a few seconds.
     pub(super) fn sync_inbox_undo_toast(&self, before: &Value, cx: &mut Context<Self>) {
         let undo = &self.snapshot["workDock"]["undoToast"];
         let id = &undo["id"];

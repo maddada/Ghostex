@@ -56,6 +56,8 @@ impl GhostexGpuiApp {
         }
         // Its row reports itself again as it lays out this frame.
         self.native_sidebar.main_hub_card_row.set(false);
+        // So do the chat rows a toast may sit beside (window/toast/placement.rs).
+        crate::app::window::toast::sidebar_rows_start(window);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };

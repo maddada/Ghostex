@@ -941,16 +941,17 @@ pub struct GhostexGpuiApp {
     */
     pub(crate) main_window_bounds: Bounds<Pixels>,
     pub(crate) main_window_display_id: Option<gpui::DisplayId>,
-    pub(crate) app_toast_window: Option<WindowHandle<GpuiAppToastWindow>>,
-    /// The toast stack drawn inside the main window where toasts do not get a window of their own
-    /// (`app_toasts_draw_in_window`).
+    /// The toast stack drawn inside the main window above the chat's controls
+    /// (window/toast/placement.rs).
     pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    pub(crate) undo_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
-    pub(crate) app_toast_window_height: Pixels,
+    /// The toasts drawn beside a sidebar chat row: those `app_toast_rows` names a row for.
+    pub(crate) row_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
+    /// action's Undo (native_sidebar/undo.rs).
+    pub(crate) app_toast_rows: HashMap<String, String>,
     /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
     /// waits while it stays there, so an Undo is never pulled away mid-reach.
     pub(crate) hovered_app_toast_id: Option<String>,
-    pub(crate) app_toast_anchor: Option<Point<Pixels>>,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,
