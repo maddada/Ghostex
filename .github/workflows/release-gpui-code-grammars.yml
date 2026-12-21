@@ -101,7 +101,7 @@ jobs:
           - platform: windows-x64
             runner: windows-2025
           - platform: windows-arm64
-            runner: windows-11-vs2026-arm
+            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:

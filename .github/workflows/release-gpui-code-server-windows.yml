@@ -66,7 +66,7 @@ env:
 
 jobs:
   component:
-    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-vs2026-arm' || 'windows-2025' }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     # 9.6.0 measured the editor build at 28 minutes on x64 and 50 on ARM64 on
     # top of about 7 minutes of runner setup; the budget covers a slow run and
     # a reuse finishes in about a minute.
