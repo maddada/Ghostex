@@ -9,7 +9,7 @@ use crate::session_chat_follower::{
     session_chat_hook_working,
 };
 use crate::session_chat_options::{
-    cached_session_chat_screen_state, cached_session_chat_terminal_notice,
+    cached_session_chat_screen_state, cached_session_chat_terminal_notice, hash_cached_acp_models,
     SessionChatOptionDetector,
 };
 use crate::storage::open_gxserver_database;
@@ -222,6 +222,9 @@ pub(crate) fn resolve_session_chat_read_state(
     // transcript family moves only this value, and the composer has to follow it.
     session_agent_id.hash(&mut hasher);
     terminal_agent.hash(&mut hasher);
+    if crate::acp::family_options::is_acp_option_agent(agent.as_deref()) {
+        hash_cached_acp_models(state, project_id, session_id, &mut hasher);
+    }
     agent_session_id.hash(&mut hasher);
     stored_prompt.hash(&mut hasher);
     lifecycle_running.hash(&mut hasher);
