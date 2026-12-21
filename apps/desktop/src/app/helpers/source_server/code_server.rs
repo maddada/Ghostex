@@ -211,6 +211,31 @@ pub(crate) fn source_code_server_component_store_platform(
     Some(platform.to_string())
 }
 
+/// CDXC:CodeEditor 2026-12-21 WHY: Local Mac builds bundle a Mac editor but need
+/// the signed Linux download for SSH projects. Keep this fallback private to
+/// Code so other components still see a local build without a release manifest.
+pub(crate) fn source_code_server_component_store(
+    target: Option<&SourceCodeServerRuntimeTarget>,
+) -> Result<Option<component_store::ComponentStore>, String> {
+    let store = on_demand_component_store()?;
+    #[cfg(target_os = "macos")]
+    if store.is_none()
+        && target
+            .and_then(|target| target.component_platform())
+            .is_some_and(|platform| platform.starts_with("linux-"))
+        && let Some(resources) = gpui_app_bundle_resources_dir()
+    {
+        let path = resources.join("Web/released-linux-code-server.json");
+        if path.is_file() {
+            let manifest = component_store::OnDemandManifest::load(&path)?;
+            return component_store::ComponentStore::from_manifest(manifest).map(Some);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = target;
+    Ok(store)
+}
+
 pub(crate) fn source_code_server_runtime_availability(
     target: &SourceCodeServerRuntimeTarget,
 ) -> SourceCodeServerRuntimeAvailability {
@@ -239,7 +264,7 @@ pub(crate) fn source_code_server_runtime_availability(
     if target.component_platform().is_none() && source_code_server_resolve_repo_root().is_ok() {
         return SourceCodeServerRuntimeAvailability::Available;
     }
-    let store = match on_demand_component_store() {
+    let store = match source_code_server_component_store(Some(target)) {
         Ok(Some(store)) => store,
         Ok(None) => {
             #[cfg(windows)]
@@ -288,7 +313,7 @@ pub(crate) fn source_code_server_install_component(
     target: Option<&SourceCodeServerRuntimeTarget>,
     progress_tx: mpsc::UnboundedSender<component_store::ComponentStoreProgressPhase>,
 ) -> Result<component_store::InstalledComponent, String> {
-    let store = on_demand_component_store()?
+    let store = source_code_server_component_store(target)?
         .ok_or_else(|| "The sealed code-server component manifest is unavailable.".to_string())?;
     let mut report_progress = |progress: component_store::ComponentStoreProgress| {
         let _ = progress_tx.unbounded_send(progress.phase);
