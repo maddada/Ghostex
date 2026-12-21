@@ -49,14 +49,30 @@ impl Block {
 }
 
 /// The title of a step line, `1. **Open Send Bug**`: a number and a wholly bold line, not
-/// indented. A list item with words after its bold part (`1. **Look**: …`) is an ordinary list.
+/// indented. A list item with words after its bold part (`1. **Look**: …`) is an ordinary list,
+/// and so is one whose title holds code or a link, which a plain step title cannot draw.
 fn step_title(line: &str) -> Option<&str> {
     let (number, rest) = line.split_once(". ")?;
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let title = rest.trim_end().strip_prefix("**")?.strip_suffix("**")?;
-    (!title.is_empty() && !title.contains("**")).then_some(title)
+    (!title.is_empty() && !title.contains(['*', '`', '['])).then_some(title)
+}
+
+/// The code fence a line opens: its character and length (three or more backticks or tildes).
+fn fence(line: &str) -> Option<(u8, usize)> {
+    let line = line.trim_start().as_bytes();
+    let mark = *line.first().filter(|c| **c == b'`' || **c == b'~')?;
+    let length = line.iter().take_while(|c| **c == mark).count();
+    (length >= 3).then_some((mark, length))
+}
+
+/// Whether `line` closes the fence `open`: the same character, at least as many, nothing after.
+fn closes(open: (u8, usize), line: &str) -> bool {
+    fence(line).is_some_and(|(mark, length)| {
+        mark == open.0 && length >= open.1 && line.trim_start()[length..].trim().is_empty()
+    })
 }
 
 /// A line inside a step: blank, or indented under the step's title (up to four spaces or one
@@ -99,14 +115,14 @@ pub(crate) fn blocks(lines: &[String], tidy: fn(&[String]) -> String) -> Vec<Blo
     };
     while index < lines.len() {
         let line = lines[index].as_str();
-        if line.trim_start().starts_with("```") {
+        if let Some(open) = fence(line) {
             // A code block is copied whole, so a `1. **x**` or `:::` inside it stays code.
             plain.push(line.to_string());
             index += 1;
             while index < lines.len() {
                 plain.push(lines[index].clone());
                 index += 1;
-                if lines[index - 1].trim_start().starts_with("```") {
+                if closes(open, &lines[index - 1]) {
                     break;
                 }
             }
@@ -115,9 +131,16 @@ pub(crate) fn blocks(lines: &[String], tidy: fn(&[String]) -> String) -> Vec<Blo
         if let Some((tone, title)) = callout_open(line) {
             flush(&mut plain, &mut out);
             let mut body = Vec::new();
+            let mut open = None;
             index += 1;
-            while index < lines.len() && lines[index].trim() != ":::" {
-                body.push(lines[index].clone());
+            while let Some(line) = lines.get(index) {
+                match open {
+                    Some(code) if closes(code, line) => open = None,
+                    Some(_) => {}
+                    None if line.trim() == ":::" => break,
+                    None => open = fence(line),
+                }
+                body.push(line.clone());
                 index += 1;
             }
             index += 1;
@@ -134,17 +157,19 @@ pub(crate) fn blocks(lines: &[String], tidy: fn(&[String]) -> String) -> Vec<Blo
             while let Some(title) = lines.get(index).and_then(|line| step_title(line)) {
                 let mut body = Vec::new();
                 index += 1;
-                let mut fence = false;
+                let mut open = None;
                 while let Some(line) = lines.get(index) {
-                    let inner = if fence {
+                    let inner = if open.is_some() {
                         Some(step_line(line).unwrap_or(line.as_str()))
                     } else {
                         step_line(line)
                     };
                     let Some(inner) = inner else { break };
-                    if inner.trim_start().starts_with("```") {
-                        fence = !fence;
-                    }
+                    open = match open {
+                        Some(code) if closes(code, inner) => None,
+                        Some(code) => Some(code),
+                        None => fence(inner),
+                    };
                     body.push(inner.to_string());
                     index += 1;
                 }

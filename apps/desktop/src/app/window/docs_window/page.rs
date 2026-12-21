@@ -173,6 +173,8 @@ impl GpuiDocsWindow {
                 .position(|part| !part.id.is_empty() && Some(&part.id) == self.section.as_ref())
             {
                 self.article_scroll.scroll_to_top_of_item(index + 1);
+                // The scroll lands in this frame's prepaint; draw again so "On this page" follows.
+                cx.notify();
             }
         }
         // The card's width is the scroll area's plus the list's while the list shows, so showing
@@ -218,6 +220,8 @@ impl GpuiDocsWindow {
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.article_scroll)
+            // "On this page" marks the heading being read, so each scroll draws the list again.
+            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .px(px(26.))
             .pt(px(20.))
             .pb(px(40.))
