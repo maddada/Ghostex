@@ -56,11 +56,26 @@ fn session(session_id: &str, links: Value) -> Value {
 }
 
 fn remote_core() -> Core {
+    remote_core_with(false)
+}
+
+fn remote_core_with(coordinator: bool) -> Core {
     let open = json!({
         "items": [pull_request(6647, "open", Some("failing")), pull_request(6600, "merged", None)],
         "suggested": [],
     });
     let merged = json!({ "items": [pull_request(151, "merged", None)], "suggested": [] });
+    let mut first = session("RS1", open);
+    if coordinator {
+        first["coordinatorRole"] = json!("coordinator");
+        first["isPinned"] = json!(true);
+        first["work"] = json!({
+            "branch": "release",
+            "pullRequest": {"number": 6600, "state": "merged", "url": "https://github.com/owner/repo/pull/6600"},
+            "githubIssues": [{"number": 42, "url": "https://github.com/owner/repo/issues/42"}],
+            "offerCleanup": true
+        });
+    }
     let frame = json!({
         "type": "presentationSnapshot",
         "protocolVersion": ghostex_gx_core::protocol::GXSERVER_PROTOCOL_VERSION,
@@ -86,7 +101,7 @@ fn remote_core() -> Core {
                 "sessionIds": ["RS1", "RS2"],
                 "sortKey": "1:R1:active",
             }],
-            "sessions": [session("RS1", open), session("RS2", merged)],
+            "sessions": [first, session("RS2", merged)],
         }
     });
     let mut core = Core::new();
@@ -202,4 +217,51 @@ fn a_remote_sessions_row_shows_its_links_and_names_its_machine() {
         .badge
         .expect("Badge, the default, draws a badge");
     assert_eq!((badge.count, badge.tone), (1, SessionLinkTone::Draft));
+}
+
+#[test]
+fn remote_coordinator_drops_link_and_work_details_on_a_settings_only_update() {
+    let core = remote_core_with(true);
+    let mut inputs = remote_inputs();
+    for unified in [false, true] {
+        inputs.settings.unified_sidebar = unified;
+        let mut model = SidebarViewModel::new();
+        for enabled in [false, true, false] {
+            inputs.settings.show_coordinator_links = enabled;
+            model.update(&core, &inputs, &Default::default(), NOW_MS);
+            let rows: Vec<_> = model
+                .view()
+                .groups
+                .iter()
+                .flat_map(|group| group.core.sessions.iter().map(|session| &session.row))
+                .collect();
+            let row = rows.iter().find(|row| row.is_coordinator).unwrap();
+            assert!(row.is_pinned);
+            assert_eq!(row.links.is_some(), enabled);
+            assert_eq!(row.work.is_some(), enabled);
+            let host = ghostex_gx_core::MenuHost::default();
+            let menus =
+                ghostex_gx_core::SidebarMenus::new(&core, model.view(), &inputs, &host, NOW_MS);
+            let items = if unified {
+                menus.unified_row_menu(&row.sidebar_session_id)
+            } else {
+                menus.row_menu(&row.sidebar_session_id)
+            }
+            .unwrap();
+            let menu = ghostex_gx_core::menu_to_json(&items).to_string();
+            for label in ["Copy PR Link", "Copy Issue Link", "Clean Up Worktree"] {
+                assert_eq!(menu.contains(label), enabled, "{label} (unified={unified})");
+            }
+            assert_eq!(row.menu_facts.branch.as_deref(), Some("release"));
+            assert!(rows
+                .iter()
+                .any(|row| !row.is_coordinator && row.links.is_some()));
+            assert!(core
+                .presentation()
+                .session(&SessionKey::remote(MACHINE, "R1", "RS1"))
+                .unwrap()
+                .links
+                .is_some());
+        }
+    }
 }

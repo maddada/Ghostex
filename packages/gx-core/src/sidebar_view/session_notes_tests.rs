@@ -33,6 +33,7 @@ fn row_with(session_notes: bool) -> crate::sidebar_view::view::SessionRow {
         always_show_state_tooltip: false,
         session_notes,
         session_tags: true,
+        show_coordinator_links: false,
         side_chat_needs: &Default::default(),
     };
     let key = SessionKey {

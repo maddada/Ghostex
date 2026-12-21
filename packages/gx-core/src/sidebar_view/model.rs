@@ -363,6 +363,8 @@ impl SidebarViewModel {
                 || state.inputs.settings.debugging_mode != inputs.settings.debugging_mode
                 || state.inputs.settings.session_notes_enabled
                     != inputs.settings.session_notes_enabled
+                || state.inputs.settings.show_coordinator_links
+                    != inputs.settings.show_coordinator_links
                 || state.inputs.settings.session_tags_enabled
                     != inputs.settings.session_tags_enabled
         });
@@ -405,6 +407,7 @@ impl SidebarViewModel {
             always_show_state_tooltip: !machine.is_local(),
             session_notes: effective.settings.session_notes_enabled,
             session_tags: effective.settings.session_tags_enabled,
+            show_coordinator_links: effective.settings.show_coordinator_links,
             side_chat_needs: &side_chat_needs,
         };
 
