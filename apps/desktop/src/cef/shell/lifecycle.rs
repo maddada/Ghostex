@@ -650,6 +650,59 @@ type SurfaceKeyOsEvent<'a> = Option<&'a mut cef::sys::MSG>;
 #[cfg(target_os = "linux")]
 type SurfaceKeyOsEvent<'a> = Option<&'a mut cef::sys::XEvent>;
 
+/// The Cmd+X/C/V presses (their `NSEvent`s) the AppKit clipboard mirror left to a page that owns its
+/// clipboard keys, so its OnKeyEvent runs the edit command only for a press nothing else acted on
+/// (CDXC:Clipboard 2026-12-21 in GpuiCefAppKitHooks.m).
+#[derive(Clone, Default)]
+pub(crate) struct ClipboardKeysLeftToPage(StdRc<RefCell<std::collections::VecDeque<usize>>>);
+
+impl ClipboardKeysLeftToPage {
+    fn note(&self, key: usize) {
+        let mut keys = self.0.borrow_mut();
+        // A press the page takes never comes back, so only the latest are kept: enough that a held
+        // Cmd+V repeating while the page is busy never pushes out a press still waiting for its answer.
+        if keys.len() >= 64 {
+            keys.pop_front();
+        }
+        keys.push_back(key);
+    }
+
+    fn take(&self, key: usize) -> bool {
+        let mut keys = self.0.borrow_mut();
+        let Some(index) = keys.iter().position(|left| *left == key) else {
+            return false;
+        };
+        keys.remove(index);
+        true
+    }
+}
+
+/// macOS: a Cmd+X/C/V press Chromium is handing the page, once the AppKit clipboard mirror has
+/// agreed to stay out of it. Windows and Linux pages run Ctrl+X/C/V themselves and have no mirror.
+#[cfg(target_os = "macos")]
+fn leave_clipboard_key_to_page(os_event: SurfaceKeyOsEvent<'_>) -> Option<usize> {
+    (platform::clipboard_edit_command_for_native_event(os_event).is_some()
+        && platform::note_clipboard_key_delivered_to_page())
+    .then_some(os_event as usize)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn leave_clipboard_key_to_page(_os_event: SurfaceKeyOsEvent<'_>) -> Option<usize> {
+    None
+}
+
+/// macOS: the press a key event comes from and the Cmd+X/C/V edit command it stands for.
+#[cfg(target_os = "macos")]
+fn clipboard_key_press(os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+    let command = platform::clipboard_edit_command_for_native_event(os_event)?;
+    Some((os_event as usize, command))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_key_press(_os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+    None
+}
+
 /*
 CDXC:Browser 2026-09-09 SEE-ALSO:
 Browser CEF child views own page keystrokes, so history, reload (F5 and primary+R) and non-macOS find must be handled here as well as the GPUI Browser key context in main.rs.
@@ -664,6 +717,9 @@ wrap_keyboard_handler! {
         windowless: bool,
         // Find for a page without a page metadata handler (`BrowserFindCallbacks`).
         find_sink: Option<BrowserFindSink>,
+        // macOS, a windowed page that reads the clipboard itself (the Code view): it gets Cmd+X/C/V
+        // first, and the edit command runs only for a press it leaves alone.
+        page_clipboard_keys: Option<ClipboardKeysLeftToPage>,
     }
 
     impl KeyboardHandler {
@@ -671,8 +727,18 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut cef::Browser>,
             event: Option<&KeyEvent>,
-            _os_event: SurfaceKeyOsEvent<'_>,
+            os_event: SurfaceKeyOsEvent<'_>,
         ) -> c_int {
+            if let Some(clipboard_keys) = &self.page_clipboard_keys
+                && let (Some(browser), Some(event)) = (browser.as_deref(), event)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && let Some((key, command)) = clipboard_key_press(os_event)
+                && clipboard_keys.take(key)
+            {
+                // Answered here, so CEF does not offer the chord to the main menu as well.
+                edit_command_in_browser(browser, command);
+                return 1;
+            }
             // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
             // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
             // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
@@ -698,12 +764,19 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut cef::Browser>,
             event: Option<&KeyEvent>,
-            _os_event: SurfaceKeyOsEvent<'_>,
+            os_event: SurfaceKeyOsEvent<'_>,
             _is_keyboard_shortcut: Option<&mut c_int>,
         ) -> c_int {
             let Some(event) = event else {
                 return 0;
             };
+            // Chromium is handing this page the key right now, inside AppKit's dispatch.
+            if let Some(clipboard_keys) = &self.page_clipboard_keys
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && let Some(key) = leave_clipboard_key_to_page(os_event)
+            {
+                clipboard_keys.note(key);
+            }
             if event.type_ != KeyEventType::RAWKEYDOWN && event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
@@ -855,14 +928,20 @@ wrap_keyboard_handler! {
 
 /// `find_sink` gives every windowed page on Windows and Linux a handler, so Ctrl+F reaches a page's
 /// find even without a page metadata handler; every other key it leaves to the page.
+/// `page_owns_clipboard_keys` matters only on macOS for a windowed page.
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
     windowless: bool,
     find_sink: Option<BrowserFindSink>,
+    page_owns_clipboard_keys: bool,
 ) -> Option<KeyboardHandler> {
+    let page_clipboard_keys =
+        (cfg!(target_os = "macos") && !windowless && page_owns_clipboard_keys)
+            .then(ClipboardKeysLeftToPage::default);
     (windowless
         || page_metadata_handler.is_some()
+        || page_clipboard_keys.is_some()
         || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
     .then(|| {
         GhostexGpuiSurfaceKeyboardHandler::new(
@@ -870,6 +949,7 @@ pub(crate) fn surface_keyboard_handler(
             page_metadata_handler,
             windowless,
             find_sink,
+            page_clipboard_keys,
         )
     })
 }

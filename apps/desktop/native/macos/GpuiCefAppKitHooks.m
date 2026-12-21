@@ -677,7 +677,8 @@ GhostexGpuiEditHistoryMenuTargetShared(void) {
    CEF view registry, which can be stale after focus moved to a native
    terminal), and a per-event bridged flag skips the mirror whenever normal
    dispatch already delivered the command to Chromium through the CEF view
-   subclass, so no path can double-cut or double-paste.
+   subclass, or handed the key to a page that owns its clipboard keys
+   (CDXC:Clipboard 2026-12-21 at GhostexGpuiCEFNoteClipboardKeyDeliveredToPage).
    */
   GhostexGpuiCEFEditCommand clipboardCommand =
       GhostexGpuiCEFClipboardEditCommandForEvent(event);
@@ -2230,6 +2231,27 @@ GhostexGpuiCEFHandleEditCommandForResponder(id responder,
     }
   }
   return NO;
+}
+
+/*
+ CDXC:Clipboard 2026-12-21 WHY:
+ GitHub #2005: one Cmd+V pasted twice in the Code view's terminal. While Code owns the keyboard the Edit menu has no Cmd+X/C/V, so the key reaches Code's page, whose terminal binds Cmd+V and reads the clipboard itself (Ghostex lets the Code page read it); the post-dispatch mirror in sendEvent then ran Chromium's paste as well. A page that reads the clipboard itself gets these chords first instead: when Chromium hands it the key during dispatch (CEF's OnPreKeyEvent, `ClipboardKeysLeftToPage` in cef/shell/lifecycle.rs), the event counts as delivered and the mirror stays out, and CEF's OnKeyEvent runs the edit command only for such a press the page left alone (the editor's ordinary paste). A chord that never reached the page still gets the mirror and nothing else.
+ */
+int GhostexGpuiCEFClipboardEditCommandForNativeEvent(void *nativeEvent) {
+  id event = (__bridge id)nativeEvent;
+  if (![event isKindOfClass:NSEvent.class]) {
+    return GhostexGpuiCEFEditCommandNone;
+  }
+  return (int)GhostexGpuiCEFClipboardEditCommandForEvent((NSEvent *)event);
+}
+
+// True when the press is the one sendEvent is dispatching, whose mirror now stays out.
+bool GhostexGpuiCEFNoteClipboardKeyDeliveredToPage(void) {
+  if (!g_ghostexGpuiCEFHandlingSendEvent) {
+    return false;
+  }
+  g_ghostexGpuiCEFEditCommandBridged = YES;
+  return true;
 }
 
 static BOOL

@@ -327,11 +327,14 @@ impl CefBrowser {
             })
             // Every other page still hands app links to the OS (site_requests.rs).
             .or_else(|| Some(GhostexGpuiExternalAppRequestHandler::new()));
+        // The page Ghostex lets read the clipboard (the Code view) binds Cmd+V itself, so it gets
+        // the clipboard keys first (CDXC:Clipboard 2026-12-21 in GpuiCefAppKitHooks.m).
         let keyboard_handler = surface_keyboard_handler(
             keyboard_zoom_enabled,
             page_metadata_handler.clone(),
             windowless,
             Some(find_sink.clone()),
+            trusted_clipboard_origin.is_some(),
         );
         let browser_lifecycle_handler = page_metadata_handler.clone();
         let load_handler = if let Some(surface) = extension_bridge_surface
