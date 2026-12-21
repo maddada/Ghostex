@@ -21,9 +21,7 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     params: &serde_json::Value,
     timeout: Duration,
 ) -> Result<(u16, String), String> {
-    if target.local_port == 0 && target.token.is_empty() {
-        let sid = crate::app::gx_store::linked::server(&target.machine_id)
-            .ok_or("Invalid computer link")?;
+    if let Some(sid) = target.linked_server()? {
         // The desktop polls these even with no related panel open. They need a
         // full connection, so avoid a stream of rejected requests in the relay log.
         if matches!(

@@ -57,6 +57,7 @@ pub(crate) async fn serve(
     path: String,
     query: Option<String>,
     host: Option<String>,
+    linked_port: Option<u16>,
 ) -> RoutedResponse {
     let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
@@ -75,7 +76,13 @@ pub(crate) async fn serve(
         || query
             .as_deref()
             .is_some_and(|query| query.split('&').any(|pair| pair == ASSETS_QUERY));
-    let host = served_host(host.as_deref());
+    let prefix = linked_port
+        .map(|_| format!("{}{}", super::computer::PREFIX, server_id))
+        .unwrap_or_default();
+    let linked_host = linked_port.map(|port| format!("127.0.0.1:{port}{prefix}"));
+    let host = linked_host
+        .as_deref()
+        .or_else(|| served_host(host.as_deref()));
     let assets = wants_assets && host.is_some();
     let policy = served_policy(&id, host, assets);
     let content_security_policy =
@@ -136,7 +143,7 @@ pub(crate) async fn serve(
         };
         let page = read_page(&gxserver_state_dir, &id)?;
         let page = if assets {
-            assets::split_page(page, &id)
+            assets::split_page_at(page, &id, &prefix)
         } else {
             page
         };
@@ -245,7 +252,7 @@ fn status(code: StatusCode) -> RoutedResponse {
 ///
 /// With `assets` (a host is named), `img-src` also allows the page's own picture route
 /// (assets.rs), named by address for the same reason as its connect rule.
-fn served_policy(id: &str, host: Option<&str>, assets: bool) -> String {
+pub(super) fn served_policy(id: &str, host: Option<&str>, assets: bool) -> String {
     match host {
         Some(host) => {
             let policy = PAGE_CONTENT_SECURITY_POLICY.replace(

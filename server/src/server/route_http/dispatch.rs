@@ -81,6 +81,24 @@ async fn route_http_unboxed(
         .await;
     }
 
+    use crate::visual_pages::computer;
+    if path.starts_with(computer::PREFIX) {
+        return computer::relay(&state, method, &parts.uri, body).await;
+    }
+
+    let (path, linked_port) = if let Some(rest) = path.strip_prefix(computer::PEER) {
+        let Some((visual, port)) = computer::peer_page(&state, &method, rest, &parts.headers)
+        else {
+            return RoutedResponse {
+                endpoint_path: None,
+                response: StatusCode::FORBIDDEN.into_response(),
+            };
+        };
+        (visual.to_owned(), Some(port))
+    } else {
+        (path, None)
+    };
+
     // Before the page itself: `/visual/<id>/scroll` is the page's own scroll position.
     if matches!(method, Method::GET | Method::POST) && crate::visual_pages::is_scroll_route(&path) {
         return crate::visual_pages::page_scroll(state.clone(), method, path, body).await;
@@ -147,6 +165,7 @@ async fn route_http_unboxed(
             path,
             query,
             host,
+            linked_port,
         )
         .await;
     }

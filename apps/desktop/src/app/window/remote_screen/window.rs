@@ -156,9 +156,7 @@ impl ScreenServer {
                 "http://127.0.0.1:{}",
                 gpui_local_gxserver_api_port()
             )),
-            ScreenServer::Connected(target) => {
-                Some(format!("http://127.0.0.1:{}", target.local_port))
-            }
+            ScreenServer::Connected(target) => target.tunnel_origin(),
             ScreenServer::Given => None,
         }
     }

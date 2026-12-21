@@ -47,6 +47,9 @@ impl RemoteBrowserTunnel {
     /// computer's gxserver, tried first, so the tunnel keeps working after the window that started
     /// it closes. SSH tunnels own their transport and ignore this.
     pub(crate) fn use_gxserver_route(&self, target: &GpuiRemoteGxserverRequestTarget) {
+        if target.local_port == 0 {
+            return;
+        }
         let BrowserTransport::Gxserver { routes } = &self.transport else {
             return;
         };
@@ -112,6 +115,9 @@ pub(crate) fn start_remote_browser_tunnel(
     route: RemoteBrowserRoute,
     previous_port: Option<u16>,
 ) -> Result<RemoteBrowserTunnel, String> {
+    if target.local_port == 0 {
+        return Err("Connect this computer for browser access.".into());
+    }
     // The proxy's own port, held open until the proxy listens on it. A reconnect asks for the
     // port the computer's last tunnel had, so the saved Browser profile's proxy still points at
     // it (CDXC:Browser 2026-12-16 in cef/shell/remote_browser.rs re-points it when it is taken).

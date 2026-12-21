@@ -8,6 +8,7 @@ mod assets;
 mod autofix;
 mod broadcast_mask;
 mod builtin;
+pub(crate) mod computer;
 mod delivery;
 mod draft_carry;
 mod drafts;

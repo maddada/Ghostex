@@ -68,7 +68,15 @@ pub(super) static CAPTURING: AtomicBool = AtomicBool::new(false);
 
 /// The page id when `url` is a page the gxserver at `port` on this computer's loopback serves
 /// (`http://127.0.0.1:<port>/visual/<id>`): this computer's own, or the tunnel to a remote one.
-pub(super) fn served_page_id(url: &str, port: u16) -> Option<String> {
+pub(super) fn served_page_id(
+    url: &str,
+    remote: Option<&GpuiRemoteGxserverRequestTarget>,
+) -> Option<String> {
+    // Thumbnail storage needs full access. Never store a linked page on this computer.
+    let port = remote.map_or_else(gpui_local_gxserver_api_port, |target| target.local_port);
+    if port == 0 {
+        return None;
+    }
     let url = gpui::http_client::Url::parse(url).ok()?;
     let local_host = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if url.scheme() != "http" || !local_host || url.port() != Some(port) {
@@ -93,10 +101,7 @@ pub(crate) fn picture_opened_page(
     viewport: (f32, f32),
     cx: &mut gpui::App,
 ) {
-    let port = remote
-        .as_ref()
-        .map_or_else(gpui_local_gxserver_api_port, |remote| remote.local_port);
-    let Some(page_id) = served_page_id(url, port) else {
+    let Some(page_id) = served_page_id(url, remote.as_ref()) else {
         return;
     };
     // No picture is taken while Broadcast mode is on (CDXC:ScreenshotMode 2026-12-16 in

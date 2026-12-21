@@ -31,8 +31,14 @@ pub(super) async fn handle_peer_http_request(
     let refuse = |status: StatusCode, error: &str, message: String| {
         json_response(status, rpc_error(error, message, Some(request_id.clone())))
     };
-    if !is_peer_allowed(&path)
-        || !(method == Method::POST || (method == Method::GET && path == "/api/health/server"))
+    use crate::visual_pages::computer;
+    let page = path
+        .strip_prefix(computer::PEER)
+        .and_then(computer::split)
+        .is_some_and(|(_, path)| computer::allowed(&method, path).is_some());
+    if !page
+        && (!is_peer_allowed(&path)
+            || !(method == Method::POST || (method == Method::GET && path == "/api/health/server")))
     {
         return Ok(refuse(
             StatusCode::NOT_FOUND,

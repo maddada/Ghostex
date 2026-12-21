@@ -69,6 +69,42 @@ pub(crate) fn gpui_remote_gxserver_port(
     }
 }
 
+impl GpuiRemoteGxserverRequestTarget {
+    pub(crate) fn tunnel_origin(&self) -> Option<String> {
+        (self.local_port != 0).then(|| format!("http://127.0.0.1:{}", self.local_port))
+    }
+
+    /// A linked computer has a grant on our gxserver, never a loopback tunnel.
+    pub(crate) fn linked_server(&self) -> Result<Option<&str>, &'static str> {
+        if self.local_port != 0 {
+            return Ok(None);
+        }
+        crate::app::gx_store::linked::server(&self.machine_id)
+            .filter(|_| self.token.is_empty())
+            .map(Some)
+            .ok_or("Invalid computer link")
+    }
+
+    /// Both original links and already resolved URLs (navigation and pending retries)
+    /// must name this exact computer. Never turn another loopback service into a local URL.
+    pub(crate) fn page_address(&self, mut url: Url) -> Option<String> {
+        let port = if let Some(sid) = self.linked_server().ok()? {
+            let prefix = format!("/linked/{sid}");
+            let path = url.path().strip_prefix(&prefix).unwrap_or(url.path());
+            if !is_visual_page_path(path) {
+                return None;
+            }
+            url.set_path(&format!("{prefix}{path}"));
+            gpui_local_gxserver_api_port()
+        } else {
+            self.local_port
+        };
+        url.set_host(Some("127.0.0.1")).ok()?;
+        url.set_port(Some(port)).ok()?;
+        Some(url.to_string())
+    }
+}
+
 /// Whether `path` is a Ghostex Live page route (`/visual/<32 hex>` or one of its sub-routes such
 /// as `/export` or `/link`).
 pub(crate) fn is_visual_page_path(path: &str) -> bool {
@@ -92,7 +128,7 @@ pub(crate) fn gpui_remote_machine_url(
     if !gpui_remote_link_is_loopback(url) {
         return GpuiRemoteMachineUrl::AsWritten;
     }
-    let Some(mut parsed) = normalize_address(url).and_then(|url| Url::parse(&url).ok()) else {
+    let Some(parsed) = normalize_address(url).and_then(|url| Url::parse(&url).ok()) else {
         return GpuiRemoteMachineUrl::AsWritten;
     };
     let host = parsed
@@ -113,16 +149,15 @@ pub(crate) fn gpui_remote_machine_url(
             &target.machine_id,
             &target.execution_target,
         ))
-        || is_visual_page_path(parsed.path());
+        || is_visual_page_path(parsed.path())
+        || (target.local_port == 0 && parsed.path().starts_with("/linked/"));
     if parsed.scheme() != "http" || !gxserver_host || !gxserver_route {
         return GpuiRemoteMachineUrl::MachineLoopback;
     }
-    if parsed.set_host(Some("127.0.0.1")).is_err()
-        || parsed.set_port(Some(target.local_port)).is_err()
-    {
-        return GpuiRemoteMachineUrl::MachineLoopback;
-    }
-    GpuiRemoteMachineUrl::Gxserver(parsed.to_string())
+    target
+        .page_address(parsed)
+        .map(GpuiRemoteMachineUrl::Gxserver)
+        .unwrap_or(GpuiRemoteMachineUrl::MachineLoopback)
 }
 
 /// Where a link inside a remote machine's page opens, the page shown through this computer's tunnel
@@ -141,7 +176,8 @@ pub(crate) fn gpui_remote_machine_page_link_url(
     let on_tunnel = normalize_address(url)
         .and_then(|url| Url::parse(&url).ok())
         .filter(|parsed| {
-            parsed.scheme() == "http"
+            target.local_port != 0
+                && parsed.scheme() == "http"
                 && parsed
                     .host_str()
                     .map(|host| host.trim_matches(['[', ']']).to_ascii_lowercase())
