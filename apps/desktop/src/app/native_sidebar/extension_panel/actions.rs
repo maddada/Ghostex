@@ -138,13 +138,7 @@ impl GhostexGpuiApp {
             PanelAction::MessageCoordinator(message)
                 if message.submit == Some(true) && place.can_submit() =>
             {
-                let mut params = place.wire();
-                params["baseRevision"] = json!(place.revision);
-                params["blockId"] = json!(block_id);
-                params["itemId"] = json!(item_id);
-                params["messageCoordinator"] = json!(message);
-                params["sendRequestId"] = json!(uuid::Uuid::new_v4().to_string());
-                self.send_native_panel_rpc(params, cx);
+                self.submit_panel_review(place, block_id, item_id, message, cx);
             }
             PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
                 place,
@@ -203,26 +197,15 @@ impl GhostexGpuiApp {
 
     fn send_native_panel_rpc(&mut self, params: Value, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |app, cx| {
-            let review = params["messageCoordinator"]["project"]
-                .as_str()
-                .map(str::to_string);
             let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
             if let Err(error) = answer {
                 let _ = app.update(cx, |app, cx| {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
-                        if review.is_some() {
-                            "Review couldn't be sent"
-                        } else {
-                            "Panel didn't update"
-                        },
+                        "Panel didn't update",
                         &error.message,
                         cx,
                     );
-                });
-            } else if let Some(project) = review {
-                let _ = app.update(cx, |app, cx| {
-                    app.dispatch_gpui_app_modal_toast("success", "Review sent", &project, cx);
                 });
             }
         })

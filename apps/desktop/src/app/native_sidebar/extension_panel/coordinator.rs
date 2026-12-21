@@ -1,17 +1,44 @@
 //! Coordinator sends always have a visible destination, plain text and a Ghostex-owned
 //! button. Pull them out of menus so a short extension-provided title can never send.
 
-use ghostex_gx_protocol::extension_panel::{PanelAction, PanelMenuItem};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use crate::app::gx_store::gx_rpc;
+use ghostex_gx_protocol::extension_panel::{MessageCoordinatorAction, PanelAction, PanelMenuItem};
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::v_flex;
+use serde_json::json;
 
 use super::PanelPlace;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::screenshot_mode::masked_string;
+
+// The same item can occur in two places (a panel and its Projects section). Both
+// copies share a receipt. A new revision or changed message gets a fresh button.
+fn review_key(
+    place: &PanelPlace,
+    block: &str,
+    item: Option<&str>,
+    message: &MessageCoordinatorAction,
+) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (
+        &place.extension_id,
+        place.surface,
+        &place.session,
+        place.revision,
+        block,
+        item,
+        &message.project,
+        &message.draft,
+    )
+        .hash(&mut hash);
+    hash.finish()
+}
 
 impl PanelPlace {
     pub(super) fn can_submit(&self) -> bool {
@@ -50,6 +77,51 @@ pub(super) fn without_reviews(
 }
 
 impl GhostexGpuiApp {
+    pub(super) fn submit_panel_review(
+        &mut self,
+        place: &PanelPlace,
+        block: &str,
+        item: Option<&str>,
+        message: &MessageCoordinatorAction,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = review_key(place, block, item, message);
+        let reviews = &mut self.native_sidebar.panel_reviews;
+        if reviews.iter().any(|(id, _)| *id == key) {
+            return;
+        }
+        reviews.push_back((key, "Sending…"));
+        if reviews.len() > 256 {
+            reviews.pop_front();
+        }
+        cx.notify();
+        let mut params = place.wire();
+        params["baseRevision"] = json!(place.revision);
+        params["blockId"] = json!(block);
+        params["itemId"] = json!(item);
+        params["messageCoordinator"] = json!(message);
+        params["sendRequestId"] = json!(uuid::Uuid::new_v4().to_string());
+        cx.spawn(async move |app, cx| {
+            let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
+            let _ = app.update(cx, |app, cx| {
+                let reviews = &mut app.native_sidebar.panel_reviews;
+                if let Err(error) = answer {
+                    reviews.retain(|(id, _)| *id != key);
+                    app.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "Review couldn't be sent",
+                        &error.message,
+                        cx,
+                    );
+                } else if let Some((_, status)) = reviews.iter_mut().find(|(id, _)| *id == key) {
+                    *status = "Sent";
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_panel_review(
         &self,
@@ -62,6 +134,13 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let message = action.coordinator_submit().expect("review action");
+        let key = review_key(place, block, item, message);
+        let status = self
+            .native_sidebar
+            .panel_reviews
+            .iter()
+            .find(|(id, _)| *id == key)
+            .map(|(_, status)| *status);
         let label = if place.can_submit() {
             "Send review"
         } else {
@@ -72,7 +151,7 @@ impl GhostexGpuiApp {
         let click_block = block.to_string();
         let click_item = item.map(str::to_string);
         let action = action.clone();
-        v_flex()
+        let preview = v_flex()
             .w_full()
             .min_w_0()
             .p(px(8.0 * scale))
@@ -84,7 +163,17 @@ impl GhostexGpuiApp {
                     .text_color(appearance.muted)
                     .child(masked_string(format!("Coordinator · {}", message.project))),
             )
-            .child(div().w_full().child(masked_string(message.draft.clone())))
+            .child(div().w_full().child(masked_string(message.draft.clone())));
+        if let Some(status) = status {
+            return preview
+                .child(
+                    div()
+                        .text_color(appearance.muted)
+                        .child(ghostex_i18n::tr(status)),
+                )
+                .into_any_element();
+        }
+        preview
             .child(
                 div()
                     .id(SharedString::from(id))
