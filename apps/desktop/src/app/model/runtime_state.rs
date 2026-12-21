@@ -30,6 +30,8 @@ pub(crate) struct GpuiKeepAwakeRuntime {
     #[cfg(target_os = "macos")]
     pub(crate) child: std::process::Child,
     #[cfg(target_os = "macos")]
+    pub(crate) remote_display: Option<ghostex_power_hold::RemoteDisplay>,
+    #[cfg(target_os = "macos")]
     pub(crate) lid_sleep_prevention_enabled: bool,
     #[cfg(target_os = "macos")]
     pub(crate) lid_sleep_prevention_install_attempted: bool,

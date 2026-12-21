@@ -79,3 +79,10 @@ the paint-over settles it:
 ## Mac permission guide
 
 When gxserver sets `GHOSTEX_SCREEN_GUIDED`, the Mac backend leaves the Accessibility prompt to Ghostex's floating guide. It still checks access and reports when control is unavailable.
+
+## macOS display wake
+
+In `src/mac/stream.rs`, retry a missing display briefly on start and restart.
+Keep the chosen display ID and report an unavailable display separately from
+permission denial. Check CoreGraphics sleep state on missing displays and
+missing first frames in `stream.rs`, `capture.rs` and `ffi.rs`.

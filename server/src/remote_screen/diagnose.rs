@@ -128,6 +128,9 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
         });
     };
     let no_recording = has("Screen Recording permission is missing") || has("declined TCCs");
+    let asleep = log
+        .lines()
+        .any(|line| line.contains("capture display ") && line.contains(" is asleep"));
     let no_accessibility = has("Accessibility permission is missing");
     if no_recording && no_accessibility {
         // Both are off on a Mac that never allowed it: ask for both in one trip to that computer.
@@ -143,6 +146,18 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
             true,
             format!("Screen & System Audio Recording is off on {name}."),
             format!("On {name}, open System Settings > Privacy & Security > Screen & System Audio Recording and turn on GhostexScreen. It covers the screen and its sound. Then open the screen again."),
+        );
+    } else if asleep || has("is not available for capture") {
+        // CoreGraphics may still list a sleeping panel that ScreenCaptureKit omits.
+        push(
+            "remoteScreenDisplayUnavailable",
+            true,
+            if asleep {
+                format!("The display on {name} is asleep.")
+            } else {
+                format!("{name} can't share that display.")
+            },
+            format!("Wake the display or open the lid on {name}, then retry Remote screen without resetting permissions. For closed-lid use, connect power, an active external display, keyboard and mouse."),
         );
     } else if no_accessibility {
         push(
@@ -196,8 +211,8 @@ pub(crate) fn unexplained(message: &str) -> Problem {
     Problem {
         code: "remoteScreenFailed",
         blocking: true,
-        title: format!("{name}'s screen didn't start."),
-        steps: format!("Copy the fix steps and give them to an agent on {name}, or send them with Send Bug / Feedback."),
+        title: format!("The screen helper on {name} failed."),
+        steps: format!("Try opening Remote screen again. If it still fails, copy the fix steps and send them with Send Bug / Feedback on {name}."),
         details: redact(message),
     }
 }

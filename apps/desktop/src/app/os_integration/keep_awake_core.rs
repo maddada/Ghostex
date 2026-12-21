@@ -279,6 +279,7 @@ impl GhostexGpuiApp {
                 started_at,
                 fire_at: gpui_keep_awake_fire_at(started_at, duration_minutes),
                 child,
+                remote_display: None,
                 lid_sleep_prevention_enabled: false,
                 lid_sleep_prevention_install_attempted: false,
                 lid_sleep_prevention_update_in_flight: false,

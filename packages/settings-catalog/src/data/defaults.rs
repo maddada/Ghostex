@@ -523,6 +523,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Closing a MacBook lid is not covered by the standard caffeinate idle-sleep assertion.
     // Keep lid-close sleep prevention as an explicit opt-in because it changes the system-wide `pmset disablesleep` policy with administrator approval.
     ("keepAwakePreventLidSleep", J::Bool(false)),
+    ("keepAwakeRemoteDisplay", J::Bool(true)),
     // CDXC:KeepAwake 2026-05-27-07:32:
     // The titlebar keep-awake affordance is optional chrome. Keep the per-control
     // hide preference off by default, but persist a Power setting that can remove

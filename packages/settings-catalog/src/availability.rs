@@ -165,6 +165,11 @@ const ROWS: &[RowAvailability] = &[
         hidden_while: None,
     },
     RowAvailability {
+        key: "keepAwakeRemoteDisplay",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
         key: "keepAwakeActivation",
         only_on: &[Platform::MacOs],
         hidden_while: None,
