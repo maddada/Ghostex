@@ -16,9 +16,34 @@ pub(crate) struct DocsPage {
     /// The page's path under the site, `""` for the start page.
     pub(crate) route: String,
     pub(crate) title: String,
-    pub(crate) blocks: Vec<(String, gpui::SharedString)>,
+    /// The one-line summary under the title.
+    pub(crate) description: String,
+    /// Everything under the title, in page order: the opening text, then each heading's part.
+    pub(crate) parts: Vec<DocsPart>,
     /// Its `##` headings: anchor and title.
     pub(crate) sections: Vec<(String, String)>,
+}
+
+/// The text above the first heading, or one heading and the text under it.
+pub(crate) struct DocsPart {
+    /// The heading's anchor, `""` for the opening text.
+    pub(crate) id: String,
+    pub(crate) heading: String,
+    /// 2 for `##`, 3 for `###`.
+    pub(crate) level: u8,
+    pub(crate) blocks: Vec<DocsBlock>,
+}
+
+pub(crate) enum DocsBlock {
+    Markdown(gpui::SharedString),
+    /// Numbered steps: each step's title and its Markdown.
+    Steps(Vec<(String, gpui::SharedString)>),
+    /// A tip, note or warning box.
+    Callout {
+        tone: String,
+        title: String,
+        text: gpui::SharedString,
+    },
 }
 
 pub(crate) struct DocsHit {
@@ -57,21 +82,10 @@ pub(crate) fn groups_from(index: &Value) -> Vec<DocsGroup> {
                 .map(|page| DocsPage {
                     route: text(page, "route"),
                     title: text(page, "title"),
-                    blocks: list(page, "sections")
+                    description: text(page, "description"),
+                    parts: list(page, "sections")
                         .iter()
-                        .map(|s| {
-                            let heading = text(s, "heading");
-                            let body = text(s, "text");
-                            let md = if heading.is_empty() {
-                                body
-                            } else {
-                                format!(
-                                    "{} {heading}\n\n{body}",
-                                    "#".repeat(if s["level"] == 2 { 2 } else { 3 })
-                                )
-                            };
-                            (text(s, "id"), md.into())
-                        })
+                        .map(|section| part_from(section, &text(page, "description")))
                         .collect(),
                     sections: list(page, "sections")
                         .iter()
@@ -83,6 +97,42 @@ pub(crate) fn groups_from(index: &Value) -> Vec<DocsGroup> {
         })
         .filter(|group: &DocsGroup| !group.pages.is_empty())
         .collect()
+}
+
+fn part_from(section: &Value, description: &str) -> DocsPart {
+    let body = text(section, "text");
+    let blocks = match section.get("blocks").and_then(Value::as_array) {
+        Some(blocks) => blocks.iter().filter_map(block_from).collect(),
+        // A gxserver from before the parts (14.0.0 and older) sends the words only. A page with
+        // no words of its own sends its description again, which the window already shows.
+        None if body.is_empty() || body == description => Vec::new(),
+        None => vec![DocsBlock::Markdown(body.into())],
+    };
+    DocsPart {
+        id: text(section, "id"),
+        heading: text(section, "heading"),
+        level: section.get("level").and_then(Value::as_u64).unwrap_or(2) as u8,
+        blocks,
+    }
+}
+
+fn block_from(block: &Value) -> Option<DocsBlock> {
+    match block.get("kind").and_then(Value::as_str)? {
+        "markdown" => Some(DocsBlock::Markdown(text(block, "text").into())),
+        "steps" => Some(DocsBlock::Steps(
+            list(block, "steps")
+                .iter()
+                .map(|step| (text(step, "title"), text(step, "text").into()))
+                .collect(),
+        )),
+        "callout" => Some(DocsBlock::Callout {
+            tone: text(block, "tone"),
+            title: text(block, "title"),
+            text: text(block, "text").into(),
+        }),
+        // A kind a later gxserver adds is left out rather than shown as raw words.
+        _ => None,
+    }
 }
 
 pub(crate) fn hits_from(found: &Value) -> Vec<DocsHit> {

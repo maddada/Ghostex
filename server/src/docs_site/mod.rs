@@ -23,6 +23,7 @@
 //! apps/desktop/src/app/window/docs_window/ (the window),
 //! packages/gx-core/src/sidebar_rail.rs (the rail item).
 
+mod blocks;
 mod guide;
 mod parse;
 mod search;
@@ -209,7 +210,8 @@ fn current(paths: &GxserverPaths, fresh: bool) -> Result<Arc<Loaded>, String> {
 
 /// `/api/docs`. `op`: `index` (the default: `{site, fetchedAt, groups: [{id, title, pages:
 /// [{route, title, description, url, sections: [{id, heading, level}]}]}]}`; `fresh: true`
-/// downloads first), `search` (`query`, `limit` up to 30: `{results: [{route, section,
+/// downloads first), `reader` (the same, each section with its `text` and the `blocks` the Docs
+/// window draws: `markdown`, `steps` and `callout`), `search` (`query`, `limit` up to 30: `{results: [{route, section,
 /// pageTitle, heading, group, url, snippet}]}`) and `read` (`page`: a route, a docs address or a
 /// title, with an optional `#section` or `section`: the page's sections with their text).
 pub(crate) fn handle(paths: &GxserverPaths, params: &Map<String, Value>) -> Result<Value, String> {
@@ -268,7 +270,11 @@ fn index_json(docs: &Loaded, reader: bool) -> Value {
                         .filter(|section| reader || !section.id.is_empty())
                         .map(|section| {
                             let mut result=json!({"id": section.id, "heading": section.heading, "level": section.level});
-                            if reader{result["text"]=json!(section.text);}
+                            if reader {
+                                result["text"] = json!(section.text);
+                                result["blocks"] =
+                                    section.blocks.iter().map(blocks::Block::to_json).collect();
+                            }
                             result
                         })
                         .collect();
