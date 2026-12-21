@@ -34,6 +34,49 @@ pub(crate) fn copy_id_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<Men
         })
 }
 
+/// The agent's own name for its Session ID row: "Claude", "Codex", "Grok", or a custom ACP
+/// agent's display name.
+fn agent_session_id_owner(row: &SessionRow) -> Option<String> {
+    let built_in = row
+        .agent_icon
+        .as_deref()
+        .and_then(crate::sidebar_view::agents::agent_name_by_icon)
+        .filter(|name| *name != "Browser");
+    let name = built_in
+        .map(str::to_string)
+        .or_else(|| row.menu_facts.agent_name.clone())?;
+    let name = name.trim();
+    let name = [" (cloud)", " Build", " CLI"]
+        .iter()
+        .fold(name, |name, suffix| {
+            name.strip_suffix(suffix).unwrap_or(name)
+        })
+        .trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The Copy submenu's "<Agent> Session ID" row: the agent's own id for this conversation (what
+/// `claude --resume <id>` or `codex resume <id>` take), or `None` while the session has none.
+///
+/// CDXC:ContextMenus 2026-12-22 DECISION:
+/// User: "please allow me to copy the id of the session from the agent provider tool itself (claude sdk etc) if possible ... call it "Claude Session ID" or "Codex Session ID" etc. (based on name of that agent tool". It sits right after Copy Reference and is left out, never disabled, while the session has no provider id. It reads the row's live `agentSessionId`, so after a resume, fork, /clear or account switch it copies the new one. The phone's Copy submenu matches.
+pub(crate) fn copy_agent_session_id_row(row: &SessionRow) -> Option<MenuItem> {
+    let id = row
+        .menu_facts
+        .agent_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())?;
+    let owner = agent_session_id_owner(row)?;
+    let mut item = MenuItem::row(
+        &format!("{owner} {}", ghostex_i18n::tr("Session ID")),
+        "hash",
+        MenuCommand::command(message::copy_text(id)),
+    );
+    item.agent_icon = row.agent_icon.clone();
+    Some(item)
+}
+
 /// The Copy submenu's Copy Link row (`https://ghostex.dev/open/session#<Global Ref>`), or `None`
 /// while the machine's daemon id is not known yet.
 pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<MenuItem> {
@@ -59,6 +102,7 @@ pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<M
 /// User (GitHub issue #373): a "Copy link" item next to Copy Details and Copy ID, named Copy Link to match the other Copy rows, and it copies the https page that works where people paste it (`session_page_url` in gx-protocol). Left out when the machine's daemon id is not known yet, since a link without the ref reaches nobody. The phone's Copy submenu matches.
 pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) -> MenuItem {
     let mut children: Vec<MenuItem> = copy_id_row(row, group).into_iter().collect();
+    children.extend(copy_agent_session_id_row(row));
     children.push(MenuItem::row(
         "Copy Details",
         "copy",

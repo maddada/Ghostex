@@ -2721,6 +2721,7 @@ name = "ghostex-gx-core"
 version = "0.1.0"
 dependencies = [
  "ghostex-gx-protocol",
+ "ghostex-i18n",
  "ghostex-settings-catalog",
  "serde",
  "serde_json",

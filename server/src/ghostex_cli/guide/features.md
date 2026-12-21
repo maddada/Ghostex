@@ -5710,7 +5710,10 @@ session's Copy menu starts with Copy Reference (named Copy ID up to 12.1.1), whi
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
 onto a chat box types the same mention where the cursor is (one per session
-when several selected rows are dragged together). The Copy menu copies the
+when several selected rows are dragged together). Right under it, "<Agent>
+Session ID" (Claude Session ID, Codex Session ID, ...) copies the agent's own
+id for the conversation, the one `claude --resume <id>` or `codex resume <id>`
+takes; it shows once the agent has one. The Copy menu copies the
 session's branch, its Linear issue ID and link, and its pull request or GitHub
 issue link when it has them.
 A session's Copy menu also has Copy Link, which copies an https link to that
