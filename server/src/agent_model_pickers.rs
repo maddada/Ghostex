@@ -460,11 +460,18 @@ fn parse_claude_picker(picker: &str, no_effort: &[String]) -> Vec<PickerRow> {
             continue;
         };
         if label.starts_with("Default") {
-            // "Default (recommended)  Opus 5.5 · Best for …"
+            // "Default (recommended)  Opus 5.5 · Best for …", or through a hub "Use the default
+            // model (currently Opus 5.6) · $4/$20 per Mtok".
             default_label = description
                 .as_deref()
                 .and_then(|text| text.split(" · ").next())
-                .map(|name| name.trim().to_string());
+                .map(|name| {
+                    name.split_once("(currently ")
+                        .and_then(|(_, rest)| rest.split_once(')'))
+                        .map_or(name, |(current, _)| current)
+                        .trim()
+                        .to_string()
+                });
             continue;
         }
         if rows.iter().any(|row| row.label == label) {
@@ -480,7 +487,8 @@ fn parse_claude_picker(picker: &str, no_effort: &[String]) -> Vec<PickerRow> {
     }
     if let Some(default) = default_label {
         for row in rows.iter_mut() {
-            row.default = row.label == default;
+            row.default = row.label == default
+                || bare_family_model(row).is_some_and(|named| named == default);
         }
     }
     rows
@@ -606,6 +614,65 @@ fn aliases_behind<'a>(picker: &[PickerRow], published: &'a [Value]) -> Vec<(Stri
     behind
 }
 
+/// The model a bare family row runs, as the picker's description names it: "Opus" described
+/// "Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok" is "Opus 5.6". `None` for a
+/// row whose label has its version, or whose description names none.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY: Claude Code signed in through a CLIProxyAPI hub (an API key
+/// and the hub's address) lists its aliases as bare families ("Opus", "Sonnet") and names the model
+/// each one runs only in the description; Claude resolves the alias itself, so the hub receives the
+/// model named there (`claude-opus-5-6` on 2.1.354, `claude-opus-5-5` on 2.1.353, read through a
+/// fake hub on 2026-12-22). Without a published row of that name (a catalog older than the model)
+/// the row kept the bare family name, and the menu and pill read "Opus" with no version.
+fn bare_family_model(row: &PickerRow) -> Option<String> {
+    use ghostex_gx_chat_core::menus::catalog::family_and_version;
+    let family = row.label.trim();
+    if family.is_empty() || !family.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    let named = row.description.as_deref()?.split(" \u{b7} ").next()?.trim();
+    let (named_family, _) = family_and_version(named)?;
+    (named_family == family.to_ascii_lowercase()).then(|| named.to_string())
+}
+
+/// The published row of a family's own alias (`opus[1m]` for Opus, `sonnet`, `haiku`, `fable`),
+/// the long-context one first.
+fn published_alias<'a>(published: &'a [Value], family: &str) -> Option<&'a Value> {
+    let alias = family.trim().to_ascii_lowercase();
+    let long = format!("{alias}[1m]");
+    let with_value = |wanted: &str| {
+        published
+            .iter()
+            .find(|row| row.get("value").and_then(Value::as_str) == Some(wanted))
+    };
+    with_value(&long).or_else(|| with_value(&alias))
+}
+
+/// A bare family row as the model it runs: the published row of that name when it is a current
+/// one, else the family's alias named for it (with the model's own efforts and Fast when the
+/// catalog has its row under Legacy), else the alias the picker row picks.
+fn bare_family_row(row: &PickerRow, published: &[Value]) -> Option<Value> {
+    let named = bare_family_model(row)?;
+    let own = find_row(published, &named);
+    if let Some(current) = own.filter(|own| own.get("group").is_none_or(Value::is_null)) {
+        return Some(current.clone());
+    }
+    let alias = published_alias(published, &row.label);
+    let mut model = own
+        .or(alias)
+        .cloned()
+        .unwrap_or_else(|| json!({ "fastMode": false }));
+    let object = model.as_object_mut()?;
+    let value = alias
+        .and_then(|alias| alias.get("value").cloned())
+        .unwrap_or_else(|| json!(derived_value("claude", &row.label)));
+    object.insert("value".to_string(), value);
+    object.insert("label".to_string(), json!(named));
+    object.remove("pickerLabel");
+    object.remove("notes");
+    Some(model)
+}
+
 /// Claude Code's lineup from its picker: each row keeps the published catalog's value, efforts and
 /// Fast when the catalog names it, takes the picker's description, and the rows under More models
 /// are its Legacy models.
@@ -635,6 +702,7 @@ pub(crate) fn claude_lineup(picker: &[PickerRow], published: &Value) -> Option<V
                 }
                 model
             })
+            .or_else(|| bare_family_row(row, &published_rows))
             .or_else(|| {
                 claude_row_names(row)
                     .iter()
@@ -681,11 +749,23 @@ pub(crate) fn claude_lineup(picker: &[PickerRow], published: &Value) -> Option<V
     // A current catalog model the picker read did not show stays offered: the read runs Claude
     // signed in as the computer's own login, which may not list a model the user's accounts run
     // (Claude Code 2.1.323 listed Fable 5.1 alone while the user's sessions ran Fable 5.2). One the
-    // picker showed under another value (a full id in place of the alias) is not offered twice.
+    // picker showed under another value (a full id in place of the alias) is not offered twice. A
+    // family's alias is not offered beside its bare row, which already names what it runs here.
+    let bare_aliases: Vec<String> = picker
+        .iter()
+        .filter(|row| bare_family_model(row).is_some())
+        .map(|row| row.label.trim().to_ascii_lowercase())
+        .collect();
     for row in &published_rows {
         let value = row.get("value");
         let label = row.get("label");
+        let bare_alias = value.and_then(Value::as_str).is_some_and(|value| {
+            bare_aliases
+                .iter()
+                .any(|alias| value.strip_suffix("[1m]").unwrap_or(value) == alias)
+        });
         if row.get("group").is_none()
+            && !bare_alias
             && !models
                 .iter()
                 .any(|known| known.get("value") == value || known.get("label") == label)
@@ -833,5 +913,112 @@ mod claude_lineup_tests {
         assert_eq!(value_of(&models, "Sonnet 5.6"), "sonnet");
         assert_eq!(value_of(&models, "Opus 5.5"), "claude-opus-5-5");
         assert_eq!(value_of(&models, "Sonnet 5.5"), "claude-sonnet-5-5");
+    }
+
+    /// The `/model` picker as Claude Code printed it signed in through a fake CLIProxyAPI hub (an
+    /// API key and the hub's address) on 2026-12-22, whose `/v1/models` listed Fable 5.2, Opus 5.6
+    /// and 5.5, Sonnet 5.6 and 5.5 and Haiku 5.5. `opus` is the model the hub was then asked for.
+    fn hub_picker(opus: &str, sonnet: &str) -> Vec<PickerRow> {
+        let screen = format!(
+            "Select model\n\
+             Your pick is the default for new sessions. For other models, use --model.\n\
+             \u{276f} 1. Default (recommended) \u{2714}  Use the default model (currently {opus}) \u{b7} $4/$20 per Mtok\n\
+             \x20 2. Opus                     {opus} \u{b7} For complex work and everyday tasks \u{b7} $4/$20 per Mtok\n\
+             \x20 3. Fable                    Fable 5.2 \u{b7} For your toughest challenges \u{b7} $8/$40 per Mtok\n\
+             \x20 4. Sonnet                   {sonnet} \u{b7} Most efficient for simpler tasks \u{b7} $2/$10 per Mtok\n\
+             \x20 5. Haiku                    Haiku 5.5 \u{b7} Fastest for quick answers \u{b7} $0.10/$0.50 per Mtok\n"
+        );
+        super::parse_claude_picker(&screen, &[])
+    }
+
+    fn labels(lineup: &[(String, String)]) -> Vec<&str> {
+        lineup.iter().map(|(label, _)| label.as_str()).collect()
+    }
+
+    /// Claude Code 2.1.354 through a hub: Opus and Sonnet are listed by family only, and the menu
+    /// names the 5.6 their aliases run there.
+    #[test]
+    fn a_hub_lists_each_family_by_the_model_it_runs() {
+        let lineup = claude_lineup(&hub_picker("Opus 5.6", "Sonnet 5.6"), &published()).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus 5.6"), "opus[1m]");
+        assert_eq!(value_of(&models, "Sonnet 5.6"), "sonnet");
+        assert_eq!(value_of(&models, "Fable 5.2"), "claude-fable-5-2");
+        assert_eq!(value_of(&models, "Haiku 5.5"), "haiku");
+        for bare in ["Opus", "Sonnet", "Fable", "Haiku"] {
+            assert!(!labels(&models).contains(&bare), "{bare} has its version");
+        }
+        let opus = lineup["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["label"] == "Opus 5.6")
+            .unwrap();
+        assert_eq!(opus["default"], true, "the hub's default is Opus 5.6");
+    }
+
+    /// Claude Code 2.1.353 through a hub: its aliases still run 5.5, so the menu says 5.5 and
+    /// offers no 5.6 the hub would not be asked for.
+    #[test]
+    fn a_hub_on_an_older_claude_code_names_the_5_5_its_aliases_run() {
+        let lineup = claude_lineup(&hub_picker("Opus 5.5", "Sonnet 5.5"), &published()).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus 5.5"), "opus[1m]");
+        assert_eq!(value_of(&models, "Sonnet 5.5"), "sonnet");
+        for absent in ["Opus 5.6", "Sonnet 5.6", "Opus", "Sonnet"] {
+            assert!(
+                !labels(&models).contains(&absent),
+                "no {absent} in {models:?}"
+            );
+        }
+        let opus = lineup["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["label"] == "Opus 5.5")
+            .unwrap();
+        assert_eq!(opus["fastMode"], true, "Opus 5.5 keeps its Fast");
+        assert!(opus.get("group").is_none(), "Opus 5.5 is current here");
+    }
+
+    /// A catalog from before 5.6 (its `opus[1m]` still "Opus 5.5", no 5.6 row) with Claude Code
+    /// 2.1.354 through a hub: the state the user's menu showed as "Opus" and "Sonnet".
+    #[test]
+    fn a_catalog_older_than_the_model_still_names_its_version() {
+        let mut old = published();
+        let rows = old["models"].as_array_mut().unwrap();
+        rows.retain(|row| {
+            !matches!(
+                row["value"].as_str(),
+                Some("claude-opus-5-5" | "claude-sonnet-5-5")
+            )
+        });
+        for row in rows.iter_mut() {
+            match row["value"].as_str() {
+                Some("opus[1m]") => row["label"] = "Opus 5.5".into(),
+                Some("sonnet") => row["label"] = "Sonnet 5.5".into(),
+                _ => {}
+            }
+        }
+        let lineup = claude_lineup(&hub_picker("Opus 5.6", "Sonnet 5.6"), &old).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus 5.6"), "opus[1m]");
+        assert_eq!(value_of(&models, "Sonnet 5.6"), "sonnet");
+        for absent in ["Opus", "Sonnet", "Opus 5.5", "Sonnet 5.5"] {
+            assert!(
+                !labels(&models).contains(&absent),
+                "no {absent} in {models:?}"
+            );
+        }
+    }
+
+    /// A family row whose description names no model keeps the family's name: Ghostex does not
+    /// guess which version an alias runs.
+    #[test]
+    fn a_family_row_without_a_version_is_not_given_one() {
+        let picker = [row("Opus", "Custom Opus model", false, false)];
+        let lineup = claude_lineup(&picker, &published()).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus"), "opus");
     }
 }
