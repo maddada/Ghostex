@@ -118,11 +118,14 @@ pub(crate) struct CanvasDrawing {
 pub(crate) struct CanvasProject {
     pub(crate) id: String,
     pub(crate) path: PathBuf,
+    standalone: Option<PathBuf>,
 }
 
 impl CanvasProject {
     pub(crate) fn drawings_dir(&self) -> PathBuf {
-        self.path.join(CANVAS_DRAWINGS_RELATIVE_PATH)
+        self.standalone
+            .clone()
+            .unwrap_or_else(|| self.path.join(CANVAS_DRAWINGS_RELATIVE_PATH))
     }
 
     fn gitignore(&self) -> PathBuf {
@@ -150,6 +153,10 @@ pub(crate) fn drawing_name(file: &str) -> String {
 
 /// Makes `.ghostex/` (with its `.gitignore`) and `drawings/` inside it.
 fn ensure_drawings_folder(project: &CanvasProject) -> std::io::Result<PathBuf> {
+    if let Some(folder) = &project.standalone {
+        fs::create_dir_all(folder)?;
+        return Ok(folder.clone());
+    }
     let ghostex = project.path.join(".ghostex");
     fs::create_dir_all(&ghostex)?;
     let gitignore = project.gitignore();
@@ -274,6 +281,9 @@ const GIT_INCLUDE_IGNORE_FILE_LINE: &str = "!.gitignore";
 
 /// Whether `file` is included in git (its line is in `.ghostex/.gitignore`).
 pub(crate) fn drawing_included_in_git(project: &CanvasProject, file: &str) -> bool {
+    if project.standalone.is_some() {
+        return false;
+    }
     let line = git_include_line(file);
     fs::read_to_string(project.gitignore())
         .is_ok_and(|text| text.lines().any(|existing| existing.trim_end() == line))
@@ -293,6 +303,11 @@ fn set_drawing_included_in_git(
     file: &str,
     included: bool,
 ) -> std::io::Result<()> {
+    if project.standalone.is_some() {
+        return Err(std::io::Error::other(
+            "Choose a project to include drawings in Git.",
+        ));
+    }
     ensure_drawings_folder(project)?;
     let path = project.gitignore();
     let text = fs::read_to_string(&path).unwrap_or_else(|_| GHOSTEX_FOLDER_GITIGNORE.to_string());
@@ -388,14 +403,8 @@ pub(crate) fn write_last_drawing(project_id: &str, file: &str) {
 }
 
 impl GhostexGpuiApp {
-    /// The project Canvas draws in, or `None` without a project on this computer. In No project
-    /// that is the home folder, so its drawings are `~/.ghostex/drawings/`.
-    ///
-    /// CDXC:Canvas 2026-11-28 DECISION:
-    /// User (Q5292, "No project folder"): Canvas boards with no project go to No project's folder,
-    /// `~/.ghostex/drawings/`. No project's own folder (`<state>/no-project`) only keeps it apart
-    /// from Main Hub; its chats start in the home folder, so Canvas does too, and the Community
-    /// extension's boards without a project are moved there (server/src/extensions/canvas_migration.rs).
+    /// CDXC:Canvas 2026-12-21 DECISION: Q2128 moves No Project drawings to
+    /// app data. Files keeps the virtual project-relative path on every client.
     pub(crate) fn canvas_project(&self) -> Option<CanvasProject> {
         let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
         if snapshot.is_quick_projectless {
@@ -406,12 +415,17 @@ impl GhostexGpuiApp {
             return None;
         }
         let path = snapshot.in_memory_project_path.clone()?;
-        let path = if self.gx_store_is_no_project_target(ghostex_gx_core::LOCAL_MACHINE_ID, &id) {
-            gpui_home_dir()
-        } else {
-            path
-        };
-        Some(CanvasProject { id, path })
+        let standalone = self
+            .gx_store_is_no_project_target(ghostex_gx_core::LOCAL_MACHINE_ID, &id)
+            .then(|| {
+                let paths = shared_settings::ghostex_storage_paths();
+                ghostex_paths::home_layout::drawings(&paths.data_dir, &paths.home_dir)
+            });
+        Some(CanvasProject {
+            id,
+            path,
+            standalone,
+        })
     }
 
     /// Whether Canvas can open here (its card is disabled otherwise).

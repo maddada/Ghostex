@@ -52,7 +52,10 @@ if [ -n "${SMOKE_STATE_DIR:-}" ]; then
 elif [ -n "${GHOSTEX_HOME:-}" ]; then
   STATE_DIR="$GHOSTEX_HOME/state"
 else
-  STATE_DIR="$HOME/.local/state/ghostex"
+  case "${XDG_STATE_HOME:-}" in
+    /*) STATE_DIR="$XDG_STATE_HOME/ghostex" ;;
+    *) STATE_DIR="$HOME/.local/state/ghostex" ;;
+  esac
 fi
 LOGS="$STATE_DIR/logs"
 CLAUDE_SETTINGS="${SMOKE_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"

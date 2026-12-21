@@ -204,9 +204,8 @@ fn resolve_search_paths(paths: &crate::paths::GxserverPaths) -> (String, PathBuf
         );
     }
     let home = paths.home_dir.to_string_lossy().to_string();
-    let cache_root = zehn_index::cache_root_from_env(&home);
-    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
-    let favorites_path = favorites::path_for(&home, xdg_config.as_deref());
+    let cache_root = paths.app_cache_dir.join("zehn");
+    let favorites_path = ghostex_paths::GhostexPaths::resolve().stars();
     (home, cache_root, favorites_path)
 }
 
@@ -1532,17 +1531,13 @@ mod tests {
     }
 
     #[test]
-    fn production_profiles_follow_zehn_own_environment_contract() {
+    fn production_profiles_share_favorites_with_the_cli() {
         let mut paths = crate::paths::get_gxserver_paths(None);
         paths.isolated_agent_home_dir = None;
         paths.home_dir = PathBuf::from("/Users/example");
         let (home, _cache_root, favorites_path) = resolve_search_paths(&paths);
         assert_eq!(home, "/Users/example");
-        // Matches ghostex_find::favorites::path_for, so `gx f` and the GUI share stars.
-        let expected = match std::env::var("XDG_CONFIG_HOME") {
-            Ok(dir) if !dir.is_empty() => PathBuf::from(dir).join("zehn").join("favorites"),
-            _ => PathBuf::from("/Users/example/.config/zehn/favorites"),
-        };
+        let expected = ghostex_paths::GhostexPaths::resolve().stars();
         assert_eq!(favorites_path, expected);
     }
 
