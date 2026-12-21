@@ -41,3 +41,59 @@ pub(super) fn meter_reading<'a>(shown: &'a Value, copies: &[&'a Value]) -> &'a V
         .filter(|row| readable(row))
         .unwrap_or(shown)
 }
+
+/// CDXC:AgentProviders 2026-12-10 DECISION:
+/// User (issue #1523, supersedes the 2026-09-11 "two tightest of five-hour, weekly and Fable" rule, which silently swapped which limits a tile showed): a Claude account whose plan reports a five-hour limit ($20 and $100 plans) always shows its five-hour and weekly limits; one that reports none ($200 plan) shows its Fable weekly limit and its weekly limit. No setting. Same rule as `account_headline_windows` in packages/gx-chat-core/src/menus/accounts_data.rs and packages/gx-core/src/sidebar_accounts/usage.rs; the popup in apps/desktop/src/app/window/account_usage/limits.rs still lists every limit.
+/// The popup draws these rows in order. The Claude chip takes the first two.
+/// A missing label means the popup uses the window's own model and duration.
+pub(crate) fn limit_rows(
+    windows: &[Value],
+    codex: bool,
+) -> Vec<(Option<&Value>, Option<&'static str>)> {
+    let main = || {
+        windows
+            .iter()
+            .filter(|w| w["model"].is_null() && w["id"] != "spend")
+    };
+    let session = main().find(|w| w["id"] == "fiveHour" || w["limitWindowSeconds"] == 18000);
+    let weekly = main()
+        .find(|w| w["id"] == "sevenDay" || w["limitWindowSeconds"].as_i64().unwrap_or(0) >= 604800);
+    let mut scoped = windows
+        .iter()
+        .filter(|w| w["model"].as_str().is_some_and(|s| !s.is_empty()));
+    let model = if codex {
+        None
+    } else {
+        scoped
+            .clone()
+            .find(|w| {
+                w["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains("fable")
+            })
+            .or_else(|| scoped.next())
+    };
+    let mut rows = Vec::with_capacity(3);
+    if session.is_some() || codex || (weekly.is_none() && model.is_none()) {
+        rows.push((session, Some("5h limit")));
+    } else if model.is_some() {
+        rows.push((model, None));
+    }
+    rows.push((weekly, Some("7d limit")));
+    if session.is_some() && model.is_some() {
+        rows.push((model, None));
+    }
+    rows
+}
+
+// Claude Swap can keep a successful reading through a missed poll. Allow three
+// normal five-minute polls before warning even when no error was reported.
+pub(crate) fn overdue(account: &Value, now: i64) -> bool {
+    if account["provider"] != "claude" {
+        return false;
+    }
+    let stamp = read_at(account);
+    stamp != i64::MIN && now.saturating_sub(stamp) >= 15 * 60_000
+}

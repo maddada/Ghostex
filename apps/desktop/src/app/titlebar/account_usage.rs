@@ -331,6 +331,15 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
             account["readingFrom"] = json!(machine_label(machine));
         }
         account["readingKey"] = source["titlebarKey"].clone();
+        account["signedOutHere"] = json!(
+            copies
+                .iter()
+                .any(|copy| text(copy, "titlebarMachine") == "local" && signed_out(copy))
+        );
+        // A failed local poll must not describe a newer remote reading as old.
+        if !std::ptr::eq(shown, source) && !needs_sign_in(shown) {
+            account["usageError"] = source["usageError"].clone();
+        }
         if source["machineUnreachable"] == true {
             account["readingOffline"] = json!(true);
             account["usageStale"] = json!(true);
@@ -614,33 +623,13 @@ fn badge_lines(account: &Value) -> Vec<String> {
             .filter_map(|w| pct(w).map(|v| format!("{v}%")))
             .collect()
     } else {
-        claude_headline_windows(windows)
+        super::account_readings::limit_rows(windows, false)
             .into_iter()
-            .filter_map(|w| pct(w).map(|v| format!("{v}%")))
+            .take(2)
+            .filter_map(|(row, _)| row)
+            .filter_map(|w| w["usedPercent"].as_f64().map(|v| format!("{}%", v.round())))
             .collect()
     }
-}
-
-/// CDXC:AgentProviders 2026-12-10 DECISION:
-/// User (issue #1523, supersedes the 2026-09-11 "two tightest of five-hour, weekly and Fable" rule, which silently swapped which limits a tile showed): a Claude account whose plan reports a five-hour limit ($20 and $100 plans) always shows its five-hour and weekly limits; one that reports none ($200 plan) shows its Fable weekly limit and its weekly limit. No setting. Same rule as `account_headline_windows` in packages/gx-chat-core/src/menus/accounts_data.rs and packages/gx-core/src/sidebar_accounts/usage.rs; the popup in apps/desktop/src/app/window/account_usage/limits.rs still lists every limit.
-pub(crate) fn claude_headline_windows(windows: &[Value]) -> Vec<&Value> {
-    let main: Vec<&Value> = windows.iter().filter(|w| w["model"].is_null()).collect();
-    let weekly = main.iter().copied().find(|w| {
-        text(w, "id") == "sevenDay" || w["limitWindowSeconds"].as_i64().unwrap_or(0) >= 604_800
-    });
-    let five_hour = main
-        .iter()
-        .copied()
-        .find(|w| text(w, "id") == "fiveHour" || w["limitWindowSeconds"].as_i64() == Some(18_000));
-    let first = five_hour.or_else(|| {
-        let scoped: Vec<&Value> = windows.iter().filter(|w| w["model"].is_string()).collect();
-        scoped
-            .iter()
-            .copied()
-            .find(|w| text(w, "model").to_lowercase().contains("fable"))
-            .or_else(|| scoped.first().copied())
-    });
-    [first, weekly].into_iter().flatten().collect()
 }
 
 /// One account's meter: the provider glyph with the account label on it and the two
@@ -985,6 +974,18 @@ impl GhostexGpuiApp {
     /// Show saved identities before polling usage, and publish each machine independently so a slow helper or offline remote cannot hide local accounts at startup.
     /// Usage still comes from gxserver's shared discovery cache.
     pub(crate) fn refresh_titlebar_accounts(&mut self, cx: &mut gpui::Context<Self>) {
+        self.poll_titlebar_accounts(false, cx);
+    }
+
+    // CDXC:AgentProviders 2026-12-21 DECISION: Opening Claude usage asks every connected
+    // computer for its latest reading. Use the server's throttled refresh, not readUsageNow,
+    // which launches a Claude terminal. A poll started before opening must not win the race.
+    pub(super) fn refresh_opened_claude_usage(&mut self, cx: &mut gpui::Context<Self>) {
+        self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
+        self.poll_titlebar_accounts(true, cx);
+    }
+
+    fn poll_titlebar_accounts(&mut self, refresh: bool, cx: &mut gpui::Context<Self>) {
         let revision = self.titlebar_accounts_revision;
         let mut targets = vec![("local".to_string(), None)];
         targets.extend(
@@ -1007,13 +1008,13 @@ impl GhostexGpuiApp {
                 // answered, and whether one of its failures was counted already.
                 let mut cached_answered = false;
                 let mut failure_counted = false;
-                for cached_only in [true, false] {
+                for &cached_only in if refresh { &[false][..] } else { &[true, false][..] } {
                     if !cached_only && !this.read_with(cx, |this, _| this.titlebar_accounts_revision == revision).unwrap_or(false) {
                         break;
                     }
                     let target = target.clone();
                     let result = cx.background_executor().spawn(async move {
-                        let params = json!({"operation":"titlebar", "cachedOnly":cached_only});
+                        let params = json!({"operation":"titlebar", "cachedOnly":cached_only, "refresh":refresh});
                         match target {
                             Some(target) => gpui_remote_gxserver_rpc_result(&target, "/api/agentAccounts", &params, Duration::from_secs(60)),
                             None => gpui_gxserver_rpc_result("/api/agentAccounts", &params, Duration::from_secs(60)),
@@ -1126,7 +1127,14 @@ impl GhostexGpuiApp {
                     .clone()
                     .unwrap_or_else(|| account_display_name(account));
                 let reading = meter_reading(account, &copies);
-                let (sign_in, unreachable, tooltip) = meter_state(&label, &copies, reading);
+                let (sign_in, unreachable, mut tooltip) = meter_state(&label, &copies, reading);
+                let outdated = provider == "claude"
+                    && (reading["usageStale"] == true
+                        || super::account_readings::overdue(reading, now_ms() as i64));
+                if outdated {
+                    let message = tooltip.get_or_insert_with(|| format!("{label} · Claude"));
+                    message.push_str("\nShowing older usage. Open to refresh.");
+                }
                 // CDXC:AgentProviders 2026-12-12 DECISION:
                 // Q21: a small reset icon at the logo's lower right, never a count in place
                 // of usage. Only banked resets count, independent of usage and refresh times.
@@ -1152,7 +1160,7 @@ impl GhostexGpuiApp {
                     has_reset,
                     accessible_label,
                     sign_in,
-                    unreachable,
+                    unreachable: unreachable || outdated,
                     tooltip,
                 })
             })

@@ -6,8 +6,8 @@
 //! account gate enumerates them apart from the pages that use them.
 //!
 //! SEE-ALSO: packages/shared/account-usage-label.ts (deleted 2026-10-01), packages/shared/account-usage-windows.ts (deleted 2026-10-01),
-//! packages/shared/account-display.ts (deleted 2026-10-01), apps/desktop/src/app/titlebar/account_usage.rs
-//! (`claude_headline_windows`, the titlebar's own copy of the headline rule).
+//! packages/shared/account-display.ts (deleted 2026-10-01), apps/desktop/src/app/titlebar/account_readings.rs
+//! (`limit_rows`, the titlebar's own copy of the headline rule).
 
 use crate::presentation_store::js_number;
 use crate::sidebar_view::text::is_js_whitespace;
@@ -115,8 +115,8 @@ fn fable_window(usage: &[AccountUsageWindow]) -> Option<usize> {
 /// rule, which silently swapped which limits showed): a Claude account whose plan reports a
 /// five-hour limit ($20 and $100 plans) always shows its weekly and five-hour limits; one that
 /// reports none ($200 plan) shows its weekly and Fable weekly limits. No setting. Codex keeps its
-/// weekly window and five-hour window. SEE-ALSO: `claude_headline_windows` in
-/// apps/desktop/src/app/titlebar/account_usage.rs.
+/// weekly window and five-hour window. SEE-ALSO: `limit_rows` in
+/// apps/desktop/src/app/titlebar/account_readings.rs.
 pub fn account_headline_windows(account: &AgentAccount) -> Vec<usize> {
     let main = || {
         account
