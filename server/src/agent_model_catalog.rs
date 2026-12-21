@@ -840,7 +840,15 @@ fn resolve_acp_model_inner(
     // as `opus[1m]` (and Sonnet 5.5 as `sonnet`, Haiku 5.5 as `haiku`). Map to the catalog row so
     // the pill shows "Opus 5.5" and the picker selects that row.
     if canonical == "claude" {
-        if let Some(row) = catalog_model("claude", raw) {
+        // A bare alias typed or launched by hand (`opus`) reads as the model of its long-context
+        // row (`opus[1m]`, "Opus 5.6"), the only Opus row the lineup lists, never as "Opus".
+        let alias_row = || {
+            raw.chars()
+                .all(|ch| ch.is_ascii_alphabetic())
+                .then(|| catalog_model("claude", &format!("{raw}[1m]")))
+                .flatten()
+        };
+        if let Some(row) = catalog_model("claude", raw).or_else(alias_row) {
             let label = row
                 .get("label")
                 .and_then(Value::as_str)
