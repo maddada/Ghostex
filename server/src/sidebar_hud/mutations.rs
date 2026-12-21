@@ -232,6 +232,68 @@ pub fn sidebar_hud_mutation_raises_accept_all(
     }
 }
 
+/// Check just the part of the shared list this request can overwrite. In particular,
+/// a save can create a missing row, so replaying it blindly can undo a deletion.
+pub(crate) fn can_retry_agent_mutation(
+    first: &[Value],
+    current: &[Value],
+    params: &Map<String, Value>,
+) -> bool {
+    let (before, old_order) = sidebar_agent_state_from_projects(first);
+    let (now, order) = sidebar_agent_state_from_projects(current);
+    let prior = |id: &str| before.iter().find(|agent| agent.agent_id == id);
+    let latest = |id: &str| now.iter().find(|agent| agent.agent_id == id);
+    match optional_trimmed_param(params, "operation").as_deref() {
+        Some("save") => {
+            // Adding by icon must still mean the same thing (restore or create).
+            let id = resolved_save_agent_id(&before, params);
+            if id != resolved_save_agent_id(&now, params) {
+                return false;
+            }
+            id.is_none_or(|id| match (prior(&id), latest(&id)) {
+                (Some(a), Some(b)) => {
+                    // Saves keep visibility and omitted overrides from the fresh row.
+                    a.name == b.name
+                        && a.command == b.command
+                        && a.icon == b.icon
+                        && (!params.contains_key("acceptAllMode")
+                            || a.accept_all_mode == b.accept_all_mode)
+                }
+                (a, b) => a == b,
+            })
+        }
+        Some("delete") => optional_trimmed_param(params, "agentId")
+            .is_some_and(|id| latest(&id).is_none() || prior(&id) == latest(&id)),
+        Some("setEnabled") => {
+            let enabled = params.get("enabled").and_then(Value::as_bool) == Some(true);
+            normalized_string_order(params.get("agentIds"))
+                .into_iter()
+                .chain(optional_trimmed_param(params, "agentId"))
+                .all(|id| {
+                    (is_default_sidebar_agent_id(&id) || latest(&id).is_some())
+                        && (is_sidebar_agent_enabled(&now, &id) == enabled
+                            || is_sidebar_agent_enabled(&before, &id) != enabled)
+                })
+        }
+        Some("order") => {
+            // Only the requested ids refill their slots. Ignore additions and deletions
+            // but never reverse another reorder of the surviving rows.
+            let old = full_sidebar_agent_order(&before, &old_order);
+            let new = full_sidebar_agent_order(&now, &order);
+            let mut requested = normalized_string_order(params.get("agentIds"));
+            requested.retain(|id| old.contains(id) && new.contains(id));
+            let selected = |ids: Vec<String>| {
+                ids.into_iter()
+                    .filter(|id| requested.contains(id))
+                    .collect::<Vec<_>>()
+            };
+            let current = selected(new);
+            current == requested || current == selected(old)
+        }
+        _ => false,
+    }
+}
+
 pub fn create_sidebar_hud_settings_mutation(
     projects: &[Value],
     params: &Map<String, Value>,

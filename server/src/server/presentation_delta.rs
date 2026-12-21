@@ -1,24 +1,68 @@
 use super::*;
+use crate::domain::repository::project::{PROJECT_CHANGED_DURING_UPDATE, PROJECT_UPDATE_ATTEMPTS};
+use crate::domain::DomainResult;
 use crate::session_chat_follower::{
     stop_session_chat_follower, sync_session_chat_follower_for_session,
 };
+use crate::sidebar_hud::SidebarAgentRosterUpdate;
+
+/// CDXC:AgentLauncher 2026-12-21 WHY:
+/// Even a pin moves projectsRevision. Rebuild from the original request after a miss,
+/// including the confirmation and any deferred cleanup. Compare with the first read
+/// on every retry so intervening edits never become the baseline for our own write.
+pub(crate) fn save_agent_roster<T>(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    prepare: impl Fn(&[Value]) -> DomainResult<T>,
+    roster: impl Fn(&T) -> Option<&SidebarAgentRosterUpdate>,
+    can_retry: impl Fn(&[Value], &[Value]) -> bool,
+) -> DomainResult<T> {
+    let mut original = None;
+    for _ in 0..PROJECT_UPDATE_ATTEMPTS {
+        let revision = repository.projects_revision()?;
+        let projects = repository.sidebar_projects()?;
+        if original
+            .as_deref()
+            .is_some_and(|first| !can_retry(first, &projects))
+        {
+            break;
+        }
+        let mutation = prepare(&projects)?;
+        let Some(update) = roster(&mutation) else {
+            // A sidebar command or a sync whose keys already match.
+            return Ok(mutation);
+        };
+        if try_save_agent_roster(state, repository, &revision, &projects, update)? {
+            return Ok(mutation);
+        }
+        original.get_or_insert(projects);
+    }
+    Err(DomainStateError {
+        code: "conflict",
+        message: PROJECT_CHANGED_DURING_UPDATE.to_string(),
+    })
+}
 
 /// One shared Settings or sync edit. Only visible projects need a delta. A parked
 /// project already has no row in clients and will publish its new settings on restore.
 /// Reserve the revisions with the write so a failed save publishes nothing.
-pub(crate) fn save_agent_roster(
+fn try_save_agent_roster(
     state: &AppState,
     repository: &DomainRepository<'_>,
     revision: &str,
     projects: &[Value],
-    roster: &crate::sidebar_hud::SidebarAgentRosterUpdate,
-) -> std::result::Result<(), DomainStateError> {
+    roster: &SidebarAgentRosterUpdate,
+) -> DomainResult<bool> {
     use crate::domain::sql_error;
     let db = repository.connection();
     let _event_sequence = lock_presentation_event_sequence(state)?;
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(sql_error)?;
-    let changed = repository.update_agent_roster(revision, &roster.agents, &roster.order)?;
+    let Some(changed) = repository.update_agent_roster(revision, &roster.agents, &roster.order)?
+    else {
+        tx.rollback().map_err(sql_error)?;
+        return Ok(false);
+    };
     let mut events = Vec::new();
     for project in projects
         .iter()
@@ -51,7 +95,7 @@ pub(crate) fn save_agent_roster(
     for event in events {
         state.event_hub.broadcast(event);
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Build under the presentation sequencer. Publish only after any transaction commits.
