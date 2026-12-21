@@ -240,14 +240,26 @@ pub(crate) async fn select_session_chat_model(
             ));
         }
         if model_change {
-            crate::acp::channel::set_model(
-                &target.project_id,
-                &target.session_id,
-                acp_agent.as_deref().unwrap_or_default(),
-                &model,
-                &effort,
-            )
-            .await?;
+            let family = acp_agent.as_deref().unwrap_or_default();
+            if crate::acp::local_command::is_local_family(family) {
+                crate::acp::family_options::apply_local_pick(
+                    &target.project_id,
+                    &target.session_id,
+                    family,
+                    &model,
+                    &effort,
+                )
+                .await?;
+            } else {
+                crate::acp::channel::set_model(
+                    &target.project_id,
+                    &target.session_id,
+                    family,
+                    &model,
+                    &effort,
+                )
+                .await?;
+            }
             // Remember the pick as this session's choice and (unless session-only) as the agent's
             // default for new chats and threads, matching Terminal mode.
             if let Err(error) =

@@ -1255,26 +1255,17 @@ impl GhostexGpuiApp {
     }
 }
 
-/// Whether a `/api/moveDraftSession` failure means the server predates in-place draft moves (HTTP
-/// 404 or unknown/unsupported operation), so the client should fall back to create + close.
+/// CDXC:Drafts 2026-12-21 WHY: Only a missing method means the server predates moves.
+/// A conflict, missing project or interrupted response must not create a second draft
+/// and send on its default model (#2001). The phone's draftProjectChoices.ts matches.
 fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
-    if matches!(
+    matches!(
         code,
-        Some("notFound" | "unsupportedOperation" | "unknownEndpoint" | "conflict")
-    ) {
-        return true;
-    }
-    let trimmed = message.trim();
-    if trimmed.is_empty() || trimmed == "{}" {
-        return true;
-    }
-    let lower = trimmed.to_lowercase();
-    lower.contains("404")
-        || lower.contains("not found")
-        || lower.contains("unknown endpoint")
-        || lower.contains("unsupported")
-        || lower.contains("not allowed")
-        || lower.contains("rejected the request")
+        Some("unsupportedOperation" | "unknownEndpoint" | "unsupportedClient")
+    ) || message
+        .to_ascii_lowercase()
+        .contains("no gxserver endpoint for post /api/movedraftsession")
+        || message.to_ascii_lowercase().contains("unknown endpoint")
 }
 
 #[cfg(test)]

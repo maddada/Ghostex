@@ -801,7 +801,7 @@ pub(crate) fn move_draft_session(
     repository: &DomainRepository<'_>,
     db: &Connection,
     params: &Map<String, Value>,
-    context: &ZmxServerContext,
+    _context: &ZmxServerContext,
 ) -> Result<AgentEndpointOutput, AgentEndpointError> {
     let lifecycle = read_lifecycle(params)?;
     if let Some(control) = params
@@ -856,33 +856,7 @@ pub(crate) fn move_draft_session(
     let agent_id = read_text_value(&session, "agentId").ok_or_else(|| {
         DomainStateError::bad_request("Only agent drafts can move to another project.")
     })?;
-    let settings = read_agent_settings(db)?;
-    let probe = dispatch_zmx_lifecycle_endpoint(
-        repository,
-        "/api/probeSessionProvider",
-        params,
-        context,
-        &settings,
-    )?;
-    let provider_exists = probe
-        .result
-        .get("providerState")
-        .and_then(|state| state.get("lifecycleState"))
-        .and_then(Value::as_str)
-        == Some("exists");
-    if provider_exists {
-        let mut stop_params = Map::new();
-        stop_params.insert("projectId".to_string(), json!(lifecycle.project_id.clone()));
-        stop_params.insert("sessionId".to_string(), json!(lifecycle.session_id.clone()));
-        let _ = dispatch_zmx_lifecycle_endpoint(
-            repository,
-            "/api/stopSessionProvider",
-            &stop_params,
-            context,
-            &settings,
-        );
-    }
-    let session = require_session(repository, &lifecycle)?;
+    let _guard = DraftAgentSwitch::begin(&lifecycle.project_id, &lifecycle.session_id)?;
     let mut runtime_settings = object_field(&session, "runtimeSettings");
     let preserved_account_id = read_text_from_map(&runtime_settings, "accountId");
     let preserved_first_input = params
@@ -890,7 +864,7 @@ pub(crate) fn move_draft_session(
         .and_then(Value::as_str)
         .filter(|text| !text.trim().is_empty())
         .map(str::to_string)
-        .or_else(|| read_text_from_map(&runtime_settings, FIRST_USER_INPUT_DRAFT_KEY));
+        .or_else(|| read_first_user_input_draft(&session));
     for key in [
         "agentActivity",
         "agentSessionId",
@@ -898,7 +872,6 @@ pub(crate) fn move_draft_session(
         "agentCommand",
         "launchAgentId",
         "agentName",
-        crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
         crate::accounts::hub::launch::RUNTIME_KEY,
     ] {
         runtime_settings.remove(key);
@@ -914,38 +887,6 @@ pub(crate) fn move_draft_session(
     ] {
         launch_settings.remove(key);
     }
-    let stored_selection: Option<(String, String)> = db
-        .query_row(
-            "SELECT model, effort FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![&lifecycle.project_id, &lifecycle.session_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
-        .ok();
-    let requested_model = params
-        .get("agentModel")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            stored_selection
-                .as_ref()
-                .map(|(model, _)| model.trim().to_string())
-                .filter(|model| !model.is_empty())
-        });
-    let requested_effort = params
-        .get("agentEffort")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            stored_selection
-                .as_ref()
-                .map(|(_, effort)| effort.trim().to_string())
-                .filter(|effort| !effort.is_empty())
-        });
-
     let mut create_params = Map::new();
     create_params.insert("projectId".to_string(), json!(target_project_id.clone()));
     create_params.insert("agentId".to_string(), json!(agent_id.clone()));
@@ -954,13 +895,96 @@ pub(crate) fn move_draft_session(
     if let Some(account_id) = preserved_account_id {
         create_params.insert("accountId".to_string(), json!(account_id));
     }
-    if let Some(model) = requested_model {
-        create_params.insert("agentModel".to_string(), json!(model));
-    }
-    if let Some(effort) = requested_effort {
-        create_params.insert("agentEffort".to_string(), json!(effort));
-    }
     create_params.insert("launchSettings".to_string(), Value::Object(launch_settings));
+    let local_family = |family: &&str| crate::acp::local_command::is_local_family(family);
+    let target_family = requested_agent_family_id(db, &target_project, &create_params);
+    let local_acp = target_family.as_deref().filter(local_family);
+    let source_family = crate::acp::session_acp_family(&session);
+    if source_family.as_deref().filter(local_family) != local_acp {
+        return Err(DomainStateError::bad_request(
+            "The saved ACP agent no longer matches this draft. Select the same agent in both projects and try again.",
+        ).into());
+    }
+
+    // CDXC:Drafts 2026-12-21 WHY: Any ACP picks are runtime options, never launch flags
+    // (#2001). A completed pick no longer has a queue row. Read it from the matching host
+    // before retiring it, outside the write transaction. A new pick wins over that reading.
+    let read_selection = || {
+        crate::session_chat_model_selection::read_pending_checked(
+            db,
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+        )
+        .map_err(crate::domain::sql_error)
+    };
+    let stored = read_selection()?;
+    let pending = stored
+        .as_ref()
+        .filter(|row| row.state != "failed" && !row.model.is_empty());
+    let explicit_model = read_text(params, "agentModel");
+    let explicit_effort = read_text(params, "agentEffort");
+    let keep_failure =
+        stored.as_ref().is_some_and(|row| row.state == "failed") && explicit_model.is_none();
+    let pin =
+        local_acp.and_then(|_| runtime_settings.remove(crate::agent_model_pins::SESSION_PIN_KEY));
+    let live = local_acp
+        .filter(|_| {
+            pending.is_none()
+                && (explicit_model.is_none() || explicit_effort.is_none())
+                && !keep_failure
+        })
+        .and_then(|family| {
+            crate::acp::channel::channel_state(&lifecycle.project_id, &lifecycle.session_id)
+                .filter(|state| state["family"] == family)
+        });
+    let previous = pending
+        .map(|row| (row.model.clone(), row.effort.clone()))
+        .or_else(|| {
+            live.as_ref().or(pin.as_ref()).and_then(|state| {
+                Some((
+                    read_text_value(state, "model")?,
+                    read_text_value(state, "effort").unwrap_or_default(),
+                ))
+            })
+        });
+    let model = explicit_model.or_else(|| previous.as_ref().map(|(id, _)| id.clone()));
+    // A different model may expose completely different effort levels.
+    let effort = explicit_effort.or_else(|| {
+        previous
+            .filter(|(id, level)| Some(id) == model.as_ref() && !level.is_empty())
+            .map(|(_, level)| level)
+    });
+    let runtime_pick = if let Some(family) = local_acp {
+        let effort = effort.as_deref().filter(|value| {
+            !ghostex_gx_chat_core::menus::catalog::is_placeholder_effort_value(value)
+        });
+        match model.as_deref() {
+            Some(model) if !keep_failure => {
+                let effort = effort.unwrap_or_default();
+                crate::session_chat_model_selection::validate_selection(family, model, effort)?;
+                Some((model, effort))
+            }
+            None if effort.is_some() => {
+                return Err(DomainStateError::bad_request(
+                    "Choose a model for this effort before moving the draft.",
+                )
+                .into())
+            }
+            _ => None,
+        }
+    } else {
+        if let Some(model) = model.as_ref() {
+            create_params.insert("agentModel".to_string(), json!(model));
+        }
+        if let Some(effort) = effort.as_ref() {
+            create_params.insert("agentEffort".to_string(), json!(effort));
+        }
+        None
+    };
+    if !keep_failure {
+        runtime_settings
+            .remove(crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY);
+    }
     create_params.insert(
         "runtimeSettings".to_string(),
         Value::Object(runtime_settings),
@@ -1001,6 +1025,16 @@ pub(crate) fn move_draft_session(
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| DomainStateError::corrupt_state(format!("SQLite error: {error}")))?;
+    // Recheck after resolving the launch. A send, switch or newer pick must not be overwritten.
+    let current = require_session(repository, &lifecycle)?;
+    if !session_is_draft(&current)
+        || current["agentId"] != session["agentId"]
+        || read_selection()?.as_ref().map(|row| &row.id) != stored.as_ref().map(|row| &row.id)
+    {
+        return Err(
+            DomainStateError::bad_request("The draft changed. Check it and try again.").into(),
+        );
+    }
     transaction
         .execute(
             r#"
@@ -1028,26 +1062,44 @@ pub(crate) fn move_draft_session(
             ],
         )
         .map_err(|error| DomainStateError::corrupt_state(format!("SQLite move error: {error}")))?;
-    let _ = transaction.execute(
+    transaction.execute(
         "INSERT OR IGNORE INTO id_allocations (id, kind, parentId, createdAt) VALUES (?1, 'session', ?2, ?3)",
         rusqlite::params![&lifecycle.session_id, &target_project_id, &now],
-    );
+    ).map_err(crate::domain::sql_error)?;
     for sql in [
-        "UPDATE OR REPLACE session_chat_drafts SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE OR REPLACE session_chat_draft_versions SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE OR REPLACE session_chat_draft_recovery SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
+        // The destination opens a different chat view. With the source client id it treats
+        // the saved text as its own echo and never offers it (gx-chat-core should_offer_draft).
+        "UPDATE session_chat_drafts SET projectId = ?1, originClientId = 'draft-move' WHERE projectId = ?2 AND sessionId = ?3",
+        "UPDATE session_chat_draft_versions SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
+        "UPDATE session_chat_draft_recovery SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
         "UPDATE session_chat_draft_handoffs SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE OR REPLACE session_chat_model_selections SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE OR REPLACE session_chat_resources SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
-        "UPDATE OR REPLACE coordinators SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
+        "UPDATE session_chat_model_selections SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
+        "UPDATE session_chat_resources SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
+        "UPDATE coordinators SET projectId = ?1 WHERE projectId = ?2 AND sessionId = ?3",
     ] {
-        let _ = transaction.execute(
+        transaction.execute(
             sql,
             rusqlite::params![&target_project_id, &lifecycle.project_id, &lifecycle.session_id],
-        );
+        ).map_err(crate::domain::sql_error)?;
+    }
+    if let Some((model, effort)) = runtime_pick {
+        // Preserve independent queued options and the selection's scope. An applying pick on
+        // the old host is still pending on the new one.
+        transaction.execute(
+            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(projectId,sessionId) DO UPDATE SET
+               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0",
+            rusqlite::params![&target_project_id, &lifecycle.session_id, uuid::Uuid::new_v4().to_string(), model, effort],
+        ).map_err(crate::domain::sql_error)?;
+        crate::session_chat_queue::bump_queue_version(
+            db,
+            &target_project_id,
+            &lifecycle.session_id,
+        )?;
     }
     if let Some(text) = incoming_text.filter(|text| !text.trim().is_empty()) {
-        let _ = transaction.execute(
+        transaction.execute(
             r#"
             INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt)
             VALUES (?1, ?2, ?3, 'draft-move', ?4)
@@ -1056,11 +1108,8 @@ pub(crate) fn move_draft_session(
               updatedAt = excluded.updatedAt
             "#,
             rusqlite::params![&target_project_id, &lifecycle.session_id, text, &now],
-        );
+        ).map_err(crate::domain::sql_error)?;
     }
-    transaction.commit().map_err(|error| {
-        DomainStateError::corrupt_state(format!("SQLite commit error: {error}"))
-    })?;
 
     if let Some(promote) = params.get("promoteCoordinator").and_then(Value::as_object) {
         let mut promote_params = Map::new();
@@ -1081,10 +1130,13 @@ pub(crate) fn move_draft_session(
         .get_session(&target_project_id, &lifecycle.session_id)?
         .ok_or_else(|| {
             DomainStateError::corrupt_state(format!(
-                "Moved draft {target_project_id}/{} disappeared after commit.",
+                "Moved draft {target_project_id}/{} disappeared.",
                 lifecycle.session_id
             ))
         })?;
+    transaction.commit().map_err(crate::domain::sql_error)?;
+    // The old zmx name includes the source project. Stop it only once the move is durable.
+    kill_draft_session_provider(&session);
     Ok(AgentEndpointOutput {
         presentation_session: Some((target_project_id.clone(), lifecycle.session_id.clone())),
         result: json!({

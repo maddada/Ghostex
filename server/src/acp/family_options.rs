@@ -502,3 +502,88 @@ fn select_values(config_options: &Value, id: &str) -> Option<Vec<String>> {
             .collect(),
     )
 }
+
+/// CDXC:Drafts 2026-12-21 WHY: A moved pick may come from a different project's catalog.
+/// Check the exact id before writing, then read the model's own effort list from the reply.
+/// Some agents only advertise effort after the switch (OpenCode's Hy4 flash), and the
+/// generic host echoes an effort even when there is no control to write it to.
+pub(crate) async fn apply_local_pick(
+    project: &str,
+    session: &str,
+    family: &str,
+    model: &str,
+    effort: &str,
+) -> Result<(), crate::domain::DomainStateError> {
+    use crate::session_chat_codex_picker::unsupported_selection;
+    let state = super::channel::request(
+        project,
+        session,
+        "state",
+        json!({}),
+        std::time::Duration::from_secs(3),
+    )
+    .await
+    .map_err(|_| crate::domain::DomainStateError {
+        code: "dependencyUnavailable",
+        message: "Waiting for the agent's model list.".into(),
+    })?;
+    if state["family"] != family {
+        return Err(crate::domain::DomainStateError {
+            code: "dependencyUnavailable",
+            message: "Waiting for the selected agent to start.".into(),
+        });
+    }
+    let state = if state["model"] == model {
+        state
+    } else {
+        if !state["availableModels"].as_array().is_some_and(|models| {
+            models.iter().any(|entry| {
+                entry
+                    .get("modelId")
+                    .or_else(|| entry.get("id"))
+                    .and_then(Value::as_str)
+                    == Some(model)
+            })
+        }) {
+            return Err(unsupported_selection(format!(
+                "This agent doesn't offer {model} here. Check the current model or choose another one."
+            )));
+        }
+        super::channel::set_model(project, session, family, model, "").await?
+    };
+    let configs = &state["configOptions"];
+    if super::omp_elicitation::find_model_config_id(configs)
+        .and_then(|id| select_current(configs, &id))
+        .is_some_and(|actual| actual != model)
+        || state["model"] != model
+    {
+        return Err(unsupported_selection(format!(
+            "The agent didn't confirm {model}. Check the current model before sending."
+        )));
+    }
+    if effort.is_empty() {
+        return Ok(());
+    }
+    let unavailable = || {
+        unsupported_selection(format!(
+            "{model} doesn't offer {effort} effort here. Check the current effort or choose another level."
+        ))
+    };
+    let id = super::omp_elicitation::find_effort_config_id(configs).ok_or_else(unavailable)?;
+    let value = select_values(configs, &id)
+        .and_then(|levels| {
+            levels
+                .into_iter()
+                .find(|level| level.eq_ignore_ascii_case(effort))
+        })
+        .ok_or_else(unavailable)?;
+    if select_current(configs, &id).as_deref() != Some(value.as_str()) {
+        let reply = super::channel::set_model(project, session, family, model, &value).await?;
+        if select_current(&reply["configOptions"], &id).as_deref() != Some(value.as_str()) {
+            return Err(unsupported_selection(format!(
+                "The agent didn't confirm {effort} effort for {model}. Check its current effort."
+            )));
+        }
+    }
+    Ok(())
+}

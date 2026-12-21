@@ -864,6 +864,13 @@ pub(crate) fn should_sync_live_zmx_process_identity(session: &Value) -> bool {
     session.get("lifecycleState").and_then(Value::as_str) == Some("running")
         && session.get("surface").and_then(Value::as_str) != Some("commands")
         && read_session_persistence_provider(session).as_deref() == Some("zmx")
+        // CDXC:Drafts 2026-12-21 WHY: An Any ACP host owns the agent identity. Its child
+        // can look like a built-in CLI (CodeBuddy, OpenCode, OMP). Adopting that child on
+        // a sidebar refresh erased the custom launch and account before a move (#2001).
+        && !(crate::acp::session_is_acp(session)
+            && session.pointer("/runtimeSettings/acpFamily")
+                .and_then(Value::as_str)
+                .is_some_and(crate::acp::local_command::is_local_family))
 }
 
 pub(crate) fn should_probe_title_signaled_zmx_process_identity(session: &Value) -> bool {
