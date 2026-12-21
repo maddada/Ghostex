@@ -44,7 +44,13 @@ pub fn document_with(
         Some(tray) => Tri::Value(tray),
         None => Tri::Absent,
     };
-    into.option_labels = Tri::Value(to_value(&options.option_labels));
+    let mut labels = to_value(&options.option_labels);
+    for field in ["model", "modelDisplay"] {
+        if let Some(label) = labels[field].as_str() {
+            labels[field] = json!(crate::menus::catalog::chat_model_label(label));
+        }
+    }
+    into.option_labels = Tri::Value(labels);
     into.option_menus = Tri::Value(to_value(&options.option_menus));
     into.session_options = Tri::Value(to_value(&options.session_options));
     into.option_dispatch_id = state.menus.option_dispatch_id.clone();

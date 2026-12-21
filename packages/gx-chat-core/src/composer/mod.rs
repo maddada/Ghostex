@@ -50,6 +50,7 @@ pub mod slash_catalogs;
 pub mod slash_commands;
 pub mod storage;
 pub mod submission;
+pub mod session_projects;
 pub mod suggestions;
 pub mod terminal_snippets;
 pub mod text;

@@ -111,6 +111,8 @@ pub struct SuggestionRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionPopup {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<super::session_projects::SessionProject>,
     pub kind: SuggestionKind,
     pub rows: Vec<SuggestionRow>,
     pub selected: usize,
@@ -813,6 +815,7 @@ pub fn suggestion_popup(
             .get(selected)
             .is_some_and(|(label, _)| text == label.as_str());
     Some(SuggestionPopup {
+        projects: super::session_projects::session_projects(&matches.session_matches),
         kind,
         rows: rows
             .into_iter()
@@ -853,9 +856,20 @@ pub fn suggestion_popup(
                     computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
                     number: pull_request(row_index).map(|choice| format!("#{}", choice.number)),
                     state: pull_request(row_index).map(|choice| choice.state.clone()),
-                    state_label: pull_request(row_index).map(|choice| {
-                        crate::composer::pull_requests::pull_request_state_label(choice).to_string()
-                    }),
+                    state_label: choice(row_index)
+                        .map(|session| {
+                            if session.own {
+                                crate::transcript::session_mentions::OWN_CHOICE_DETAIL.to_string()
+                            } else {
+                                session.state.clone()
+                            }
+                        })
+                        .or_else(|| {
+                            pull_request(row_index).map(|choice| {
+                                crate::composer::pull_requests::pull_request_state_label(choice)
+                                    .to_string()
+                            })
+                        }),
                     folder: kind == SuggestionKind::File
                         && matches
                             .file_matches

@@ -2582,11 +2582,13 @@ messages in that copy.
 Type `/` in the chat box to pick one of the agent's skills (`$` opens the same
 list), `@` to mention a project file or a model of one of your agents, `#` for a message of
 this chat or one of the project's pull requests, and `+` (at the start or after a space) to mention another agent
-session: one list of every agent you can reach, on this computer and your connected
-ones, newest first, with each session's logo, title and whether it is working, its
-project when it is another one, and its computer's icon at the end of the row (hover it
-for the name). Typing narrows it by title, project or computer, the closest match
-first. This chat is in the list too, last, marked This chat. A picked session
+session. On the phone, the list opens on this chat's project. Tap the project name
+beside **Agents** to switch projects or choose **All projects** to see agents grouped
+by project. On desktop, one list shows every reachable agent, newest first, with
+the project name for agents in other projects. When several computers are in the
+list, the icon at the end of each row identifies the computer. Hover or long-press
+it for the name. Type to search by title, project or computer. The current chat
+is marked **This chat**. A picked session
 goes in as a mention, `[<title>](<Global Ref>)`, which the agent can pass to
 `ghostex agents send`. The skills list holds the skills that agent's own CLI loads: its
 home skills folders (Codex, Pi, Cursor and GitHub Copilot also read
