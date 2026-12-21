@@ -1208,6 +1208,11 @@ pub struct PresentationSession {
     /// same as absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_order: Option<f64>,
+    /// When gxserver lifted the row to the top of the Manual order on its first message
+    /// (server/src/domain/repository/session_manual_order.rs); rows at `sidebarOrder` 0 sort by it,
+    /// newest first, else by `createdAt`. Absent from older gxservers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_order_at: Option<String>,
     /// `surface == workspace` and running or sleeping.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub visible_in_sidebar_by_default: bool,

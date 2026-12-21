@@ -415,28 +415,42 @@ pub enum UnifiedSessionOrder {
 
 /// How the Project sidebar orders the sessions of its Working and Sessions sections; see
 /// `ordering::order_kind` for the rule.
+///
+/// CDXC:Sidebar 2026-12-22 DECISION:
+/// User: "let's please make the default for session order and pinned order manual but if i create a new session and send a message in it in a project it should be top of the sessions manual sort ok?". Manual is the default (an unsaved value reads as Manual); someone who picked Recent, Alphabetical or Created keeps it. Moving to Manual, by choice or because the default changed, starts from the order the list showed: the app numbers every project's rows in that order first (gx_store/manual_order_seed.rs, `plan_manual_order_seed`), then saves `manual`, so nobody gets a shuffled or old hidden order. A new session's first message lifts it to the top (server/src/domain/repository/session_manual_order.rs). The Unified sidebar's order has no Manual and keeps Recent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProjectSessionOrder {
     /// Needs you first, then the working stint, then the last interaction (`sort_by_activity`).
-    #[default]
     Recent,
     /// By title, A to Z.
     Alphabetical,
     /// Newest session first, by when it was created.
     Created,
     /// The order the user drags the sessions into (`sidebarOrder`); nothing moves a row on its
-    /// own, and a new session leads until it is moved.
+    /// own, and a new session goes to the top when its first message is sent.
+    #[default]
     Manual,
 }
 
 impl ProjectSessionOrder {
-    /// The saved value: `alphabetical`, `created` or `manual`; anything else is Recent.
+    /// The saved value: `recent`, `alphabetical` or `created`; anything else, and nothing saved, is
+    /// Manual.
     pub fn from_setting(value: Option<&str>) -> Self {
         match value {
+            Some("recent") => Self::Recent,
             Some("alphabetical") => Self::Alphabetical,
             Some("created") => Self::Created,
-            Some("manual") => Self::Manual,
-            _ => Self::Recent,
+            _ => Self::Manual,
+        }
+    }
+
+    /// The saved value this order is written as.
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Alphabetical => "alphabetical",
+            Self::Created => "created",
+            Self::Manual => "manual",
         }
     }
 }
@@ -525,7 +539,10 @@ pub struct SidebarSettings {
     pub unified_working_section: bool,
     /// The Unified sidebar's Session order (`unifiedSessionOrder`, Recent by default).
     pub unified_session_order: UnifiedSessionOrder,
-    /// The Project sidebar's Session order (`projectSessionOrder`, Recent by default); Manual also
+    /// Whether `projectSessionOrder` is saved at all. Unsaved reads as Manual, the default since
+    /// 2026-12-22; the app saves it once it has numbered the rows (`plan_manual_order_seed`).
+    pub project_session_order_saved: bool,
+    /// The Project sidebar's Session order (`projectSessionOrder`, Manual by default); Manual also
     /// sets `sort_mode` to Manual.
     pub project_session_order: ProjectSessionOrder,
     /// The Unified sidebar's own hover strip (`unifiedSessionCardHoverButtons`); `session_card_hover_buttons`
@@ -597,7 +614,8 @@ impl Default for SidebarSettings {
             unified_sidebar: false,
             unified_working_section: true,
             unified_session_order: UnifiedSessionOrder::Recent,
-            project_session_order: ProjectSessionOrder::Recent,
+            project_session_order: ProjectSessionOrder::Manual,
+            project_session_order_saved: false,
             unified_card_hover_buttons: Value::Null,
             unified_group_by_project: false,
             group_sessions_by_tags: false,
@@ -693,6 +711,10 @@ impl SidebarSettings {
                     .and_then(Value::as_str),
             ),
             project_session_order,
+            project_session_order_saved: settings
+                .get(PROJECT_SESSION_ORDER_SETTING_KEY)
+                .and_then(Value::as_str)
+                .is_some(),
             unified_card_hover_buttons: settings
                 .get("unifiedSessionCardHoverButtons")
                 .cloned()

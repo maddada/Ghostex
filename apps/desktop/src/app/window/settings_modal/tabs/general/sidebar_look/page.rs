@@ -585,14 +585,15 @@ fn layout_rows(
         ) {
             rows.push(("sidebarHideProjectsWithoutSessions", row));
         }
-        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
-        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
+        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Manual by default
+        // since 2026-12-22, sidebar_view/inputs.rs); the Unified sidebar's own row is
+        // `unifiedSessionOrder`.
         if let Some(row) = page.select(
             g,
             s,
             "projectSessionOrder",
             "Session order",
-            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
+            "Manual, the default, keeps the Working and Sessions sections in the order you drag sessions into: a new session goes to the top when you send its first message, and after that only dragging moves it. Or order them by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Switching to Manual starts from the order the list shows at that moment. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
             g.options("PROJECT_SESSION_ORDER_OPTIONS"),
             Some(256.0),
             true,

@@ -627,6 +627,12 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sidebarOrder",
         session.get("sidebarOrder").cloned(),
     );
+    // CDXC:Sidebar 2026-12-22 SEE-ALSO: server/src/domain/repository/session_manual_order.rs; when the row was lifted to the top of the Manual order, the tie-break among rows at `sidebarOrder` 0.
+    insert_optional_string(
+        &mut output,
+        "sidebarOrderAt",
+        read_runtime_text(session, crate::domain::repository::SIDEBAR_ORDER_AT_KEY),
+    );
     insert_optional_string(&mut output, "snoozedAt", string_field(session, "snoozedAt"));
     insert_optional_string(
         &mut output,

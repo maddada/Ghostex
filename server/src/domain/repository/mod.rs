@@ -7,5 +7,7 @@ mod prompts_sessions;
 pub mod resource_sessions;
 pub mod session;
 pub mod session_find;
+mod session_manual_order;
+pub(crate) use session_manual_order::SIDEBAR_ORDER_AT_KEY;
 pub mod session_notes;
 pub mod session_search;

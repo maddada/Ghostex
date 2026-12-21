@@ -21,6 +21,7 @@ mod added_project;
 mod inventory;
 #[cfg(test)]
 mod manual_order_tests;
+mod manual_seed;
 mod merged_project_move;
 mod order_write;
 mod pinned_order;
@@ -38,6 +39,7 @@ pub use added_project::{
     NewProjectPlacement,
 };
 pub use inventory::sidebar_group_membership;
+pub use manual_seed::plan_manual_order_seed;
 pub use merged_project_move::plan_merged_project_move;
 pub use order_write::{
     owns_order_write_message, plan_order_write, OrderWrite, OrderWritePlan,

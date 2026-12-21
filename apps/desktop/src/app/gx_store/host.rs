@@ -158,6 +158,8 @@ pub(crate) struct GxStoreHost {
     pub(super) sidebar_snooze: super::sidebar_snooze::SidebarSnoozeCounters,
     pub(super) sidebar_bulk: super::sidebar_bulk::SidebarBulkCounters,
     pub(super) sidebar_drag: super::sidebar_drag::SidebarDragCounters,
+    /// A move to Manual session order, numbered from the order the list showed.
+    pub(super) manual_order_seed: super::manual_order_seed::ManualOrderSeed,
     /// Close Project's successor, which the sidebar page used to fill in.
     pub(super) close_project: super::sidebar_close_project::CloseProjectCounters,
     /// A local row's click, performed by the store's focus route instead of through the page.
