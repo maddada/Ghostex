@@ -4312,7 +4312,7 @@ Hover the model pill to see the configured Model & Effort Picker shortcut
 header to see how much of the context is used.
 
 The chat input row has one model pill. It shows the agent's logo, the model, and
-after it the reasoning level, for example "Opus 5.5 High". Claude's Opus 5.5
+after it the reasoning level, for example "Opus 5.6 High". Claude's Opus 5.5
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
 ("Opus 5.5 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
@@ -4935,7 +4935,7 @@ used on this computer is left out. The bell gets one
 notification; both go away once the session switches or
 resumes. The Accounts & limits popup's waiting box says the same. When another
 model has room on an account, the card's main button continues there ("Continue
-with Opus 5.5 on ST"), switching the account and the model together. A Fable
+with Opus 5.6 on ST"), switching the account and the model together. A Fable
 session first moves to another account with Fable usage left; when none has
 any, it continues on Opus at the same effort on an account with room by itself,
 unless Continue on Opus when Fable runs out is off in Settings > Accounts >
@@ -5779,7 +5779,7 @@ version of the Projects features in Cursor and Claude Code.
   message card's pickers, the model pill, or the agent's own model switch),
   whether you start it from the computer, a browser, the phone or
   `ghostex coordinator create`; the computer that runs it remembers this. Until
-  you have switched one, it starts on Opus 5.5 at High on Claude, High effort on
+  you have switched one, it starts on Opus 5.6 at High on Claude, High effort on
   Codex and Antigravity, and every other agent on its own default model. In its chat the message shows as a **First message** card at
   the top of the chat box (Show all, **Edit**, **Start**): change the model or
   effort with the model pill under the box (Ghostex takes the message out of the
@@ -6430,8 +6430,8 @@ version of the Projects features in Cursor and Claude Code.
   sits idle without it, the coordinator is told the message did not reach it
   and sends it again, so work handed out is never silently dropped.
 - **Thread models**: the coordinator picks each Claude thread's model when it
-  starts it: Opus 5.5 at high effort for substantial work, Opus 5.5 at medium
-  for hard but small changes, Sonnet 5.5 at high for small contained fixes. A
+  starts it: Opus 5.6 at high effort for substantial work, Opus 5.6 at medium
+  for hard but small changes, Sonnet 5.6 at high for small contained fixes. A
   coordinator on another agent starts its threads on its own agent and model,
   at high effort for substantial work and medium otherwise (ZCode threads take
   a model but no effort; DeepSeek Harness threads start on the agent's
@@ -7124,9 +7124,9 @@ with no recommended choice, or a session the rules could not keep moving. It
 starts the first time it is needed, as **Autopilot supervisor** in an
 **Autopilot** project that starts hidden in your sidebar (**Show hidden** lists
 it, and you can unhide it like any project), on the **Supervisor model** you pick under **Advanced**: any agent, model and
-effort from the new session's model picker (Claude Opus 5.5 at medium by
+effort from the new session's model picker (Claude Opus 5.6 at medium by
 default). When its pick is at its usage limit it moves to the one you set in
-**When it's at its limit**, then to Opus 5.5 at medium or GPT 6.1 Sol at high,
+**When it's at its limit**, then to Opus 5.6 at medium or GPT 6.1 Sol at high,
 whichever has room. To read its chat and see why it did each thing, use **Open supervisor**
 in Settings > Autopilot or in the Autopilot pill's menu (both show once it has
 started). It keeps notes

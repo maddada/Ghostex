@@ -2642,6 +2642,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     crate::agent_model_catalog::adopt_cached_copy(&gx_paths);
+    crate::agent_model_catalog::follow_cached_copy(&gx_paths);
     if spec.family == "claude" {
         return super::driver_claude::run(spec, parsed);
     }
