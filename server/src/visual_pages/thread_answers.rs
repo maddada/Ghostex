@@ -80,7 +80,7 @@ pub(super) fn answers_to_v2_thread(
 }
 
 /// Whether `session_ref` is a Lead on this computer with workers on other computers: their pages
-/// are copied here as the Lead's own (`sessionRef` only, lead_runtime.rs `deliver_remote`), so the
+/// are copied here as the Lead's own (`sessionRef` only, lead_runtime/remote.rs `deliver_remote`), so the
 /// Lead itself is what marks the copy as a worker's page.
 fn leads_remote_workers(db: &Connection, server_id: &str, session_ref: &str) -> bool {
     let reference = session_ref.trim();
