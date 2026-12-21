@@ -51,16 +51,49 @@ pub(crate) fn titlebar_menus_draw_in_window() -> bool {
     crate::cef::windowless_pages()
 }
 
+/// Unified in-window overlay coordinate registry (`W748 P4` safe slice).
+/// Tracks the active in-window overlay bounds per GPUI window without re-entering `GhostexGpuiApp`
+/// during render, serving as the single authority for `in_window_place`, `drawn_in_main_window`,
+/// and `titlebar_popup_viewport_height`.
+#[derive(Default)]
+struct OverlayLayerCoordinator {
+    active_places: std::collections::HashMap<gpui::WindowId, Size<Pixels>>,
+}
+
+impl OverlayLayerCoordinator {
+    fn set_place(&mut self, id: gpui::WindowId, size: Option<Size<Pixels>>) {
+        match size {
+            Some(size) => {
+                self.active_places.insert(id, size);
+            }
+            None => {
+                self.active_places.remove(&id);
+            }
+        }
+    }
+
+    fn clear_place(&mut self, id: gpui::WindowId) {
+        self.active_places.remove(&id);
+    }
+
+    fn place_for(&self, id: gpui::WindowId) -> Option<Size<Pixels>> {
+        self.active_places.get(&id).copied()
+    }
+
+    fn is_drawn_in_main_window(&self, id: gpui::WindowId) -> bool {
+        self.active_places.contains_key(&id)
+    }
+}
+
 thread_local! {
-    /// The size of the dropdown drawn inside each window that has one, written as that window's
-    /// root draws (`render_in_window_titlebar_popup`).
+    /// Per-window in-window overlay registry, updated as each window's root draws
+    /// (`render_in_window_titlebar_popup`) and cleared immediately on close/drop.
     ///
     /// CDXC:ContextMenus 2026-12-17 WHY: A panel asks where it draws while it draws, and a panel
     /// opening in a window of its own first draws while the app is still opening it ("cannot
     /// update GhostexGpuiApp while it is already being updated", CDXC:SessionLinks 2026-11-11 in
     /// native_sidebar/links_list.rs), so it cannot read the app to find out.
-    static IN_WINDOW_PLACES: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, Size<Pixels>>> =
-        Default::default();
+    static OVERLAY_COORDINATOR: std::cell::RefCell<OverlayLayerCoordinator> = Default::default();
 }
 
 /// The size of the dropdown drawn inside `window`, when a dropdown's content is drawing there
@@ -68,18 +101,19 @@ thread_local! {
 /// main window.
 pub(crate) fn in_window_place(window: &Window) -> Option<Size<Pixels>> {
     let id = gpui::Window::window_handle(window).window_id();
-    IN_WINDOW_PLACES.with(|places| places.borrow().get(&id).copied())
+    OVERLAY_COORDINATOR.with(|coord| coord.borrow().place_for(id))
 }
 
 /// Whether a dropdown's content is drawing inside the main window (`in_window_place`).
 pub(crate) fn drawn_in_main_window(window: &Window) -> bool {
-    in_window_place(window).is_some()
+    let id = gpui::Window::window_handle(window).window_id();
+    OVERLAY_COORDINATOR.with(|coord| coord.borrow().is_drawn_in_main_window(id))
 }
 
 /// The height a dropdown's content draws in: its own window's, or its place's inside the main
-/// window.
+/// window. Evaluates the fallback viewport size outside the thread-local borrow.
 pub(crate) fn titlebar_popup_viewport_height(window: &Window) -> Pixels {
-    in_window_place(window).map_or(window.viewport_size().height, |size| size.height)
+    in_window_place(window).map_or_else(|| window.viewport_size().height, |size| size.height)
 }
 
 impl GhostexGpuiApp {
@@ -216,6 +250,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(popup) = self.titlebar_popup_in_window.take() {
+            let id = gpui::Window::window_handle(window).window_id();
+            OVERLAY_COORDINATOR.with(|coord| coord.borrow_mut().clear_place(id));
             popup.release_focus(window, cx);
             cx.notify();
         }
@@ -227,12 +263,14 @@ impl GhostexGpuiApp {
         let Some(popup) = self.titlebar_popup_in_window.take() else {
             return;
         };
-        cx.notify();
         if let Some(main_window) = self.main_window_handle {
+            let id = main_window.window_id();
+            OVERLAY_COORDINATOR.with(|coord| coord.borrow_mut().clear_place(id));
             cx.defer(move |cx| {
                 let _ = main_window.update(cx, |_, window, cx| popup.release_focus(window, cx));
             });
         }
+        cx.notify();
     }
 
     /// Shows a `kind` panel drawn inside the window once it has measured itself. False when it is
@@ -365,10 +403,7 @@ impl GhostexGpuiApp {
             .titlebar_popup_in_window
             .as_ref()
             .map(|popup| popup.bounds.size);
-        IN_WINDOW_PLACES.with(|places| match place {
-            Some(size) => places.borrow_mut().insert(id, size),
-            None => places.borrow_mut().remove(&id),
-        });
+        OVERLAY_COORDINATOR.with(|coord| coord.borrow_mut().set_place(id, place));
         let popup = self.titlebar_popup_in_window.as_ref()?;
         let bounds = popup.bounds;
         let trigger = self
@@ -429,5 +464,27 @@ impl GhostexGpuiApp {
             None => piece.into_any_element(),
         };
         Some(deferred(piece).with_priority(25).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_coordinator_tracks_and_clears_in_window_places() {
+        let mut coord = OverlayLayerCoordinator::default();
+        let window_id = gpui::WindowId::from(42u64);
+        assert!(!coord.is_drawn_in_main_window(window_id));
+        assert_eq!(coord.place_for(window_id), None);
+
+        let overlay_size = gpui::size(px(320.0), px(240.0));
+        coord.set_place(window_id, Some(overlay_size));
+        assert!(coord.is_drawn_in_main_window(window_id));
+        assert_eq!(coord.place_for(window_id), Some(overlay_size));
+
+        coord.clear_place(window_id);
+        assert!(!coord.is_drawn_in_main_window(window_id));
+        assert_eq!(coord.place_for(window_id), None);
     }
 }
