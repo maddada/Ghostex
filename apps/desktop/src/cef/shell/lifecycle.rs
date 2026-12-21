@@ -659,8 +659,9 @@ pub(crate) struct ClipboardKeysLeftToPage(StdRc<RefCell<std::collections::VecDeq
 impl ClipboardKeysLeftToPage {
     fn note(&self, key: usize) {
         let mut keys = self.0.borrow_mut();
-        // A press the page takes never comes back, so only the latest few are kept.
-        if keys.len() >= 8 {
+        // A press the page takes never comes back, so only the latest are kept: enough that a held
+        // Cmd+V repeating while the page is busy never pushes out a press still waiting for its answer.
+        if keys.len() >= 64 {
             keys.pop_front();
         }
         keys.push_back(key);
