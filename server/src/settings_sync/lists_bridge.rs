@@ -179,18 +179,36 @@ impl Engine<'_> {
         wanted: &[(String, Option<Value>, String)],
     ) -> Result<(), DomainStateError> {
         let repository = DomainRepository::new(self.db, &self.server_id);
-        let revision = repository.projects_revision()?;
-        let projects = repository.sidebar_projects()?;
-        let (mut agents, mut order) = crate::sidebar_hud::synced_agent_roster(&projects);
-        let mut changed = false;
-        for (key, value, _) in wanted {
-            changed |= apply_agent_roster_entry(&mut agents, &mut order, key, value.as_ref());
-        }
-        if !changed {
-            return Ok(());
-        }
-        let roster = crate::sidebar_hud::synced_agent_roster_update(agents, &order);
-        crate::server::save_agent_roster(self.state, &repository, &revision, &projects, &roster)
+        crate::server::save_agent_roster(
+            self.state,
+            &repository,
+            |projects| {
+                let (mut agents, mut order) = crate::sidebar_hud::synced_agent_roster(projects);
+                let mut changed = false;
+                for (key, value, _) in wanted {
+                    changed |=
+                        apply_agent_roster_entry(&mut agents, &mut order, key, value.as_ref());
+                }
+                Ok(changed.then(|| crate::sidebar_hud::synced_agent_roster_update(agents, &order)))
+            },
+            Option::as_ref,
+            |first, current| {
+                // Sync replaces whole keys, including the entire order. A concurrent
+                // value is safe only if this exchange would leave it in place.
+                let values = |projects: &[Value]| {
+                    let (agents, order) = crate::sidebar_hud::synced_agent_roster(projects);
+                    agent_roster_values(&agents, &order)
+                        .into_iter()
+                        .collect::<HashMap<_, _>>()
+                };
+                let before = values(first);
+                let now = values(current);
+                wanted.iter().all(|(key, value, _)| {
+                    before.get(key) == now.get(key) || value.as_ref() == now.get(key)
+                })
+            },
+        )?;
+        Ok(())
     }
 
     fn skills_root(&self) -> PathBuf {

@@ -23,8 +23,8 @@ pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 pub(crate) const PROJECT_CHANGED_DURING_UPDATE: &str =
     "The project changed while it was being updated. Try again.";
 
-/// How many times `update_project` reads, merges and writes before it gives up.
-const PROJECT_UPDATE_ATTEMPTS: usize = 3;
+/// How many times a project or shared agent update reads, merges and writes.
+pub(crate) const PROJECT_UPDATE_ATTEMPTS: usize = 3;
 
 impl DomainRepository<'_> {
     /// Read the project and its protected columns together for `update_project`'s compare-and-set.
@@ -222,12 +222,10 @@ impl<'a> DomainRepository<'a> {
         revision: &str,
         agents: &Value,
         order: &Value,
-    ) -> DomainResult<HashSet<String>> {
+    ) -> DomainResult<Option<HashSet<String>>> {
+        // Only a stale snapshot is retryable. An empty set is a successful no-op.
         if self.projects_revision()? != revision {
-            return Err(DomainStateError {
-                code: "conflict",
-                message: PROJECT_CHANGED_DURING_UPDATE.to_string(),
-            });
+            return Ok(None);
         }
         let agents = crate::domain::stringify_domain_json_field("customAgents", agents)?;
         let order = crate::domain::normalize_string_array(Some(order));
@@ -243,7 +241,9 @@ impl<'a> DomainRepository<'a> {
         let rows = statement
             .query_map(params![agents, order, now_iso()], |row| row.get(0))
             .map_err(sql_error)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
+        rows.collect::<rusqlite::Result<_>>()
+            .map(Some)
+            .map_err(sql_error)
     }
 
     pub fn relocate_project(&self, params: &Map<String, Value>) -> DomainResult<Value> {

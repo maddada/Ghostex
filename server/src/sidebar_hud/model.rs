@@ -9,7 +9,7 @@ pub(super) struct DefaultSidebarAgent {
     pub(super) name: &'static str,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct StoredSidebarAgent {
     pub(super) accept_all_mode: Option<String>,
     pub(super) agent_id: String,

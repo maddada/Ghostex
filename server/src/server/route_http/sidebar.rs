@@ -146,9 +146,15 @@ pub(super) async fn route_sidebar_http(
                     CDXC:AgentLauncher 2026-06-24-20:54:
                     Settings mutation RPCs write through the production project repository after gxserver normalizes the narrow agent/action intent. Return refreshed HUD rows and updated project rows so GPUI clients do not reparse raw metadata or log command text, URLs, project names, paths, prompts, tokens, stdout/stderr, daemon bodies, or renderer payload contents.
                     */
-                    let project_revision = repository.projects_revision()?;
-                    let projects = repository.sidebar_projects()?;
-                    let mutation = create_sidebar_hud_settings_mutation(&projects, params)?;
+                    let mutation = save_agent_roster(
+                        &state,
+                        repository,
+                        |projects| create_sidebar_hud_settings_mutation(projects, params),
+                        |mutation| mutation.agent_roster.as_ref(),
+                        |first, current| {
+                            crate::sidebar_hud::can_retry_agent_mutation(first, current, params)
+                        },
+                    )?;
                     let hud_active_project_id = mutation.hud_active_project_id;
                     let mut item_ids = mutation.item_ids;
                     /*
@@ -166,13 +172,6 @@ pub(super) async fn route_sidebar_http(
                     let global_command_written = mutation.global_command_update.is_some();
                     let mut updated_projects = Vec::new();
                     if let Some(roster) = mutation.agent_roster {
-                        save_agent_roster(
-                            &state,
-                            repository,
-                            &project_revision,
-                            &projects,
-                            &roster,
-                        )?;
                         if let Some(id) = roster.forget_acp_command {
                             crate::sidebar_hud::forget_saved_acp_command(&id);
                         }
