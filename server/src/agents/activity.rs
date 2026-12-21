@@ -1718,10 +1718,14 @@ pub(crate) fn normalize_agent_hook_activity(
     ) {
         return Some("idle".to_string());
     }
+    // Rovo Dev's permission request waits on the user (CDXC:Notifications 2026-12-21 in
+    // agent_hooks/event_mapping.rs).
+    if lower == "on_tool_permission" {
+        return Some("attention".to_string());
+    }
     if matches!(
         lower.as_str(),
-        "on_tool_permission"
-            | "post_approval_response"
+        "post_approval_response"
             | "pretooluse"
             | "posttooluse"
             | "pre_tool_call"
@@ -1794,7 +1798,6 @@ pub(crate) fn normalize_agent_hook_activity(
             "beforeSubmitPrompt",
             "on_session_reset",
             "on_session_start",
-            "on_tool_permission",
             "post_approval_response",
             "postToolUse",
             "pre_llm_call",
