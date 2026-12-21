@@ -357,7 +357,16 @@ impl NativeChatView {
         let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
         let title_room =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - thread_room - end_room;
-        let title_cut = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
+        let stacked = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
+        let title_cut = stacked
+            && dock_text_cut(
+                &title,
+                14.0,
+                gpui::FontWeight::NORMAL,
+                dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X,
+                p,
+                cx,
+            );
         let hover = gpui::SharedString::from(format!("dock-status-hover:{key}"));
         // The time, and over it the Seen check that takes its place under the pointer, the way a
         // pinged row's ⋯ takes its age's (work_cards.rs `row_age_menu`).
@@ -422,7 +431,43 @@ impl NativeChatView {
                 )
             });
         let modal_key = key.clone();
-        div()
+        let mark = {
+            let (icon, color) = status_row_mark(row, green_icon, p);
+            svg()
+                .path(icon)
+                .flex_shrink_0()
+                .size(px(13.0 * s))
+                .text_color(color)
+        };
+        let label = div()
+            .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
+            .when(stacked, |line| line.w_full())
+            .when(!stacked, |line| line.flex_1())
+            .min_w_0()
+            .truncate()
+            .text_color(p.foreground)
+            .child(title.clone())
+            .when(title_cut, |line| {
+                line.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+                })
+            });
+        let meta = div().flex().items_center().gap(px(DOCK_GAP * s)).min_w_0();
+        let tail = |meta: gpui::Div| {
+            meta.when(!thread.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_shrink_1()
+                        .max_w(px(180.0 * s))
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.muted)
+                        .child(thread),
+                )
+            })
+            .child(end)
+        };
+        let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
             )))
@@ -438,48 +483,22 @@ impl NativeChatView {
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .chat_cursor_pointer()
-            .hover(|style| style.bg(p.foreground.opacity(0.04)))
-            .child({
-                let (icon, color) = status_row_mark(row, green_icon, p);
-                svg()
-                    .path(icon)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(color)
-            })
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(p.foreground)
-                    .child(title.clone())
-                    .when(title_cut, |line| {
-                        line.tooltip(move |window, cx| {
-                            crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
-                        })
-                    }),
-            )
-            .when(!thread.is_empty(), |line| {
-                line.child(
-                    div()
-                        .flex_shrink_1()
-                        .max_w(px(180.0 * s))
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.muted)
-                        .child(thread),
-                )
-            })
-            .child(end)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if note {
-                    this.open_dock_ask_modal(&modal_key, window, cx);
-                } else {
-                    this.open_work_target(open.clone(), window, cx);
-                }
-            }))
-            .into_any_element()
+            .hover(|style| style.bg(p.foreground.opacity(0.04)));
+        if stacked {
+            line.flex_col()
+                .gap(px(3.0 * s))
+                .child(tail(meta.w_full().child(mark)))
+                .child(label)
+        } else {
+            line.child(mark).child(label).child(tail(meta))
+        }
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if note {
+                this.open_dock_ask_modal(&modal_key, window, cx);
+            } else {
+                this.open_work_target(open.clone(), window, cx);
+            }
+        }))
+        .into_any_element()
     }
 }
