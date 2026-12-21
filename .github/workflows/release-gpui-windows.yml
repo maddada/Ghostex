@@ -116,7 +116,7 @@ env:
 
 jobs:
   build:
-    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-vs2026-arm' || 'windows-2025' }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     # CDXC:WindowsWedgedRunnerWatchdog 2026-09-01 (supersedes
     # CDXC:WindowsArm64BuildBudget 2026-08-19):
     # This job has now wedged twice, both times on windows-11-vs2026-arm, both
@@ -788,7 +788,7 @@ jobs:
   # artifact.
   runtime:
     name: native runtime (${{ inputs.arch }})
-    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-vs2026-arm' || 'windows-2025' }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     # Setup plus ~7 minutes of cargo; the budget leaves room for one watchdog
     # restart, the same arithmetic as jobs.build.
     timeout-minutes: 60

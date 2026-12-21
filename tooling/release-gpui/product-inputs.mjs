@@ -373,7 +373,7 @@ function windowsProduct(arch) {
        * Windows for a comment edit in a workflow the release never invokes.
        */
     ],
-    platform: { arch, os: 'windows', runnerLabel: arch === 'arm64' ? 'windows-11-vs2026-arm' : 'windows-2025' },
+    platform: { arch, os: 'windows', runnerLabel: arch === 'arm64' ? 'windows-11-arm' : 'windows-2025' },
     scopeFlag: arch === 'arm64' ? 'windowsArm64' : 'windowsX64',
     sideFiles: [],
     signing: { mode: (context) => (context.scope.signWindows ? 'authenticode' : 'unsigned') },
