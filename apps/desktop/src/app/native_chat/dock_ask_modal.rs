@@ -113,7 +113,12 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     let title_line = PROSE_LINE_HEIGHT + 3.0;
     let title_col = unscaled_width - 2.0 * PANEL_PAD_X - 24.0;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, title_col).max(1.0);
-    let head = TOP_BAND_HEIGHT + (title_lines * title_line + 10.0) * scale;
+    let meta_height = if text(row, "availability").is_empty() {
+        0.0
+    } else {
+        title_line + 4.0
+    };
+    let head = TOP_BAND_HEIGHT + (meta_height + title_lines * title_line + 10.0) * scale;
 
     let body_col = unscaled_width - 2.0 * PANEL_PAD_X - TEXT_LEAD;
     let mut body_unscaled = 0.0;

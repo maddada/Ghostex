@@ -97,13 +97,14 @@ impl NativeChatView {
         // The title under the band, whole.
         let title_size = PROSE_SIZE + 2.0;
         let title_line = PROSE_LINE_HEIGHT + 3.0;
-        let head = div()
+        // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
+        // line so a long status cannot force individual words to wrap.
+        let availability = text(&row, "availability");
+        let mark = div()
             .flex()
-            .flex_shrink_0()
-            .items_start()
+            .items_center()
             .gap(px(10.0 * s))
-            .px(px(PANEL_PAD_X * s))
-            .pb(px(10.0 * s))
+            .flex_shrink_0()
             .child(
                 div()
                     .h(px(title_line * s))
@@ -112,11 +113,27 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
             )
+            .when(!availability.is_empty(), |line| {
+                line.child(Self::status_availability_badge(&availability, p))
+            });
+        let head = div()
+            .flex()
+            .flex_shrink_0()
+            .items_start()
+            .gap(px(10.0 * s))
+            .when(!availability.is_empty(), |head| {
+                head.flex_col().gap(px(4.0 * s))
+            })
+            .px(px(PANEL_PAD_X * s))
+            .pb(px(10.0 * s))
+            .child(mark)
             .child(
                 div()
                     .id("dock-ask-title")
                     .role(gpui::Role::Heading)
-                    .flex_shrink(1.0)
+                    .when(!availability.is_empty(), |line| {
+                        line.w_full().flex_shrink_0()
+                    })
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -135,23 +152,6 @@ impl NativeChatView {
                         cx,
                     )),
             )
-            // CDXC:Coordinators 2026-12-15 DECISION:
-            // User (Q1636) picked "Posted by title, Details as icon" for the floating card: the
-            // availability chip follows the title, and Details is an icon button in the foot
-            // beside Seen and Reply that opens the details under the text.
-            .when(!text(&row, "availability").is_empty(), |head| {
-                head.child(
-                    div()
-                        .h(px(title_line * s))
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(Self::status_availability_badge(
-                            &text(&row, "availability"),
-                            p,
-                        )),
-                )
-            })
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
 
         // The text: the work it belongs to, the whole description, where it stands. It scrolls
