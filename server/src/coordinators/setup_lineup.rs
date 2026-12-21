@@ -587,12 +587,30 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
 
 /// A saved setup (the user's default, or a normalized one handed to `save`), read onto this
 /// computer's lineup; what it names that is gone here falls back to `base`.
+/// A saved thread pick on the newest version of its family that `agent` offers
+/// (agent_model_follow.rs); the pick as saved when nothing newer is listed.
+fn follow_newest(agent: &Agent, pick: Pick) -> Pick {
+    if pick.model.is_empty() {
+        return pick;
+    }
+    let effort = Some(pick.effort.as_str()).filter(|effort| !effort.is_empty());
+    let Some(newer) = crate::agent_model_follow::follow(&agent.family, &pick.model, effort, None)
+    else {
+        return pick;
+    };
+    match agent.model(&newer.model) {
+        Some(model) => Pick::of(agent, Some(model), newer.effort.as_deref()),
+        None => pick,
+    }
+}
+
 pub(crate) fn setup_from_json(value: &Value, agents: &[Agent], base: &Setup) -> Setup {
     let mut setup = base.clone();
     for (index, (key, _, _, _)) in KINDS.iter().enumerate() {
         if let Some(pick) = Pick::from_json(&value["work"][key]) {
             setup.work[index] = match find_agent(agents, &pick.agent) {
                 Some(agent) => {
+                    let pick = follow_newest(agent, pick);
                     // Keep an explicit unavailable pick visible. A launch must not silently
                     // trade a saved model or effort for a nearby one after a catalog refresh.
                     let model = if pick.model.is_empty() {

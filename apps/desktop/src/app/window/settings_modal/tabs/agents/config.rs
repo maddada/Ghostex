@@ -54,6 +54,7 @@ const GHOSTEX_NOTE: &str = "agentGhostexNote";
 const CLAUDE_TASK_TOOLS: &str = "sessionDetailsClaudeTaskTools";
 /// Coordinators' Codex threads run lean (server/src/agents/codex_lean.rs).
 const LEAN_CODEX_WORKERS: &str = "leanCodexWorkers";
+const FOLLOW_NEW_MODEL_VERSIONS: &str = "agentModelsFollowNewest";
 /// The size at and above which a chat counts as long, for every agent
 /// (server/src/agents/idle_compaction.rs).
 const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
@@ -264,6 +265,20 @@ impl AgentsTab {
         let section = search.section("config");
         let values = self.store.read(cx).values();
         let mut rows: Vec<AnyElement> = Vec::new();
+        // CDXC:AgentProviders 2026-12-22 SEE-ALSO: server/src/agent_model_follow.rs, where the
+        // user's decision is; the switch sits with the page's other every-agent choices.
+        if should_show_setting(&section, FOLLOW_NEW_MODEL_VERSIONS, self.row_tier) {
+            rows.push(toggle_field(
+                self,
+                p,
+                FOLLOW_NEW_MODEL_VERSIONS,
+                RowSpec::new("Follow new model versions")
+                    .description("Your Default model, the last model you picked in chat, and the models saved for coordinators, Autopilot, automations, GBots and titles start on the newest version of that model your agent offers, such as Opus 5.6 for Opus 5.5. 1M context and effort stay. Chats already running or resumed keep their model, and a model you type with /model or --model runs as typed.")
+                    .keyed(&values, FOLLOW_NEW_MODEL_VERSIONS),
+                values.bool(FOLLOW_NEW_MODEL_VERSIONS),
+                cx,
+            ));
+        }
         if should_show_setting(&section, LEAN_CODEX_WORKERS, self.row_tier) {
             rows.push(toggle_field(
                 self,

@@ -538,9 +538,18 @@ pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> T
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
-    TitleModelPick {
-        model: read("sessionTitleGenerationModel"),
-        effort: read("sessionTitleGenerationEffort"),
+    let model = read("sessionTitleGenerationModel");
+    let effort = read("sessionTitleGenerationEffort");
+    // A saved pick runs on the newest version of its family (agent_model_follow.rs).
+    let followed = model.as_deref().and_then(|model| {
+        crate::agent_model_follow::follow(agent, model, effort.as_deref(), settings.as_object())
+    });
+    match followed {
+        Some(newer) => TitleModelPick {
+            model: Some(newer.model),
+            effort: newer.effort.filter(|_| effort.is_some()),
+        },
+        None => TitleModelPick { model, effort },
     }
 }
 

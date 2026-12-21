@@ -106,6 +106,17 @@ pub(crate) fn create_agent_session_params_for_project(
         .and_then(|mark| mark.as_bool())
         == Some(true);
     let agent_config = resolve_project_agent_config(project, &agent_id, Some(&launch_settings));
+    // A saved pick (an automation's, a GBot's, a coordinator's, Autopilot's) starts on the newest
+    // version of its family; a model named for this start only runs as named (agent_model_follow.rs).
+    let followed_saved_pick = crate::agent_model_follow::follow_saved_pick(
+        params,
+        resume_agent_family_id(Some(agent_id.clone()), &agent_config, &launch_settings).as_deref(),
+        &settings,
+    );
+    let (params, followed_from) = match &followed_saved_pick {
+        Some((followed, saved)) => (followed, Some(saved.clone())),
+        None => (params, None),
+    };
     let agent_icon = read_text_from_map(&agent_config, "icon")
         .or_else(|| read_text_from_map(&launch_settings, "icon"));
     let configured_command = read_text_from_map(&agent_config, "command")
@@ -183,6 +194,9 @@ pub(crate) fn create_agent_session_params_for_project(
     } else {
         configured_command
     };
+    if let Some(saved) = followed_from {
+        crate::agent_model_follow::mark_followed(&mut runtime_settings, saved);
+    }
     // `start-thread --read-only` (CDXC:Coordinators 2026-11-13 in coordinators/read_only.rs): an
     // agent with no read-only mode is refused here, before any session exists; a box keeps its
     // own launch, so it is refused too. The marker keeps every later launch read-only, a copy of
@@ -358,13 +372,22 @@ pub(crate) fn create_agent_session_params_for_project(
                 None => crate::accounts::hub::launch::check_reachable(&paths, &hub_id),
             };
             match ready {
-                Ok(()) => Some(crate::accounts::hub::launch::apply(
-                    &paths,
-                    provider,
-                    &hub_id,
-                    base.as_deref(),
-                    &mut runtime_settings,
-                )?),
+                Ok(()) => {
+                    let base = crate::agent_model_follow::keep_on_hub(
+                        &paths,
+                        &hub_id,
+                        provider.id(),
+                        base,
+                        &mut runtime_settings,
+                    );
+                    Some(crate::accounts::hub::launch::apply(
+                        &paths,
+                        provider,
+                        &hub_id,
+                        base.as_deref(),
+                        &mut runtime_settings,
+                    )?)
+                }
                 Err(error) => {
                     let registry = crate::accounts::store::read(db)?;
                     let from_rule = !account_named
@@ -1594,18 +1617,22 @@ fn pin_remembered_agent_model(
         runtime_settings.insert(SESSION_PIN_KEY.to_string(), marker);
         return Ok(command);
     }
-    let pinned = resolve_launch_default(family, Some(settings)).and_then(|pin| {
-        let effort = pin.effort.as_deref();
-        with_agent_model_options(&base, family, Some(&pin.model), effort)
-            .ok()
-            .map(|command| (command, pin))
-    });
+    let pinned = crate::agent_model_pins::launch_default_and_saved_pick(family, Some(settings))
+        .and_then(|(pin, followed_from)| {
+            let effort = pin.effort.as_deref();
+            with_agent_model_options(&base, family, Some(&pin.model), effort)
+                .ok()
+                .map(|command| (command, pin, followed_from))
+        });
     Ok(match pinned {
-        Some((pinned_command, pin)) => {
+        Some((pinned_command, pin, followed_from)) => {
             runtime_settings.insert(
                 SESSION_PIN_KEY.to_string(),
                 session_marker(ORIGIN_DEFAULT, Some(&pin)),
             );
+            if let Some(saved) = followed_from {
+                crate::agent_model_follow::mark_followed(runtime_settings, saved);
+            }
             Some(pinned_command)
         }
         None => {

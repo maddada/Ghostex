@@ -4312,10 +4312,10 @@ Hover the model pill to see the configured Model & Effort Picker shortcut
 header to see how much of the context is used.
 
 The chat input row has one model pill. It shows the agent's logo, the model, and
-after it the reasoning level, for example "Opus 5.6 High". Claude's Opus 5.5
+after it the reasoning level, for example "Opus 5.6 High". Claude's Opus
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
-("Opus 5.5 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
+("Opus 5.6 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
 the level, on the computer and the phone, and pointing at the pill says Fast
 mode on. Click it to open the model picker: a row of agent tabs
 with a starred Favorites tab first, in the order of Settings > Agents (only agents
@@ -5297,6 +5297,15 @@ structured host inside `zmx` that is faster, more stable, and survives Ghostex r
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+A saved model follows new versions: when the agent on this computer offers a newer version of the
+same model (Opus 5.6 after Opus 5.5, GPT 6.2 Sol after GPT 6.1 Sol), the Default model, the last
+model picked in chat, and the models saved for coordinators, thread setups, Autopilot, automations,
+GBots and titles start on it, keeping 1M context and the effort (or the nearest level the new
+model has). It never switches to another model family or a preview, and on a CLIProxyAPI hub it
+waits until the hub lists the new model. Chats already running or resumed keep their model, a
+model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
+rewritten. Turn it off with **Follow new model versions** under Defaults
+(`agentModelsFollowNewest`).
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
@@ -7132,7 +7141,7 @@ starts the first time it is needed, as **Autopilot supervisor** in an
 it, and you can unhide it like any project), on the **Supervisor model** you pick under **Advanced**: any agent, model and
 effort from the new session's model picker (Claude Opus 5.6 at medium by
 default). When its pick is at its usage limit it moves to the one you set in
-**When it's at its limit**, then to Opus 5.6 at medium or GPT 6.1 Sol at high,
+**When it's at its limit**, then to Opus 5.6 at medium or GPT 6.2 Sol at high,
 whichever has room. To read its chat and see why it did each thing, use **Open supervisor**
 in Settings > Autopilot or in the Autopilot pill's menu (both show once it has
 started). It keeps notes

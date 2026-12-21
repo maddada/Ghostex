@@ -1198,6 +1198,13 @@ pub(crate) fn check_reachable(paths: &GxserverPaths, hub_id: &str) -> Result<(),
     })
 }
 
+/// The model ids hub `hub_id` lists for its clients, or `None` when it can't be read.
+pub(crate) fn offered_models(paths: &GxserverPaths, hub_id: &str) -> Option<Vec<String>> {
+    let hub = super::store::find(paths, hub_id)?;
+    let key = super::store::open_key(paths, &hub.client_key).ok()?;
+    super::client::client_model_ids(&hub.url, &key).ok()
+}
+
 /// The name a New sessions start on pin to a hub (`cliproxy:<hub id>`) shows, whether or not the
 /// extension is on: the hub's name, else its host.
 pub(crate) fn pinned_label(paths: &GxserverPaths, id: &str) -> Option<String> {

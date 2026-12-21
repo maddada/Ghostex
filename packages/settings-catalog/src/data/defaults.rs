@@ -32,6 +32,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Per-agent explicit default effort map (`{ "<family>": "<effort>" }`), used with that agent's
     // `agentDefaultModels` choice when the model has the level. Settings offers it for OpenCode.
     ("agentDefaultEfforts", J::Obj(&[])),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: saved model picks follow the newest version of
+    // their family, on by default (server/src/agent_model_follow.rs, where the user's decision is).
+    ("agentModelsFollowNewest", J::Bool(true)),
     // Per-agent dismissals of the chat strip's "Switch to Native" offer (Q4770), comma-separated
     // canonical families (e.g. `"claude,codex"`).
     ("nativeSwitchOfferDismissedAgents", J::Str("")),

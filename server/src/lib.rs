@@ -7,6 +7,7 @@ pub mod agent_hooks;
 pub(crate) mod agent_memory;
 pub mod agent_message_deliveries;
 pub mod agent_model_catalog;
+pub(crate) mod agent_model_follow;
 pub(crate) mod agent_model_lineups;
 pub(crate) mod agent_model_pickers;
 pub mod agent_model_pins;

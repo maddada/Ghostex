@@ -12189,7 +12189,7 @@
     {
       "key": "autopilotSupervisorFallback",
       "title": "When it's at its limit",
-      "subtitle": "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.6 at medium, then GPT 6.1 Sol at high, whichever has room).",
+      "subtitle": "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.6 at medium, then GPT 6.2 Sol at high, whichever has room).",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "supervisor",
@@ -12884,6 +12884,18 @@
       "type": "json",
       "default": {},
       "agentWritable": false
+    },
+    {
+      "key": "agentModelsFollowNewest",
+      "title": "Follow new model versions",
+      "subtitle": "Your Default model, the last model you picked in chat, and the models saved for coordinators, Autopilot, automations, GBots and titles start on the newest version of that model your agent offers, such as Opus 5.6 for Opus 5.5. 1M context and effort stay. Chats already running or resumed keep their model, and a model you type with /model or --model runs as typed.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
     },
     {
       "key": "leanCodexWorkers",

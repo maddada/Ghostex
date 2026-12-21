@@ -687,7 +687,7 @@ fn agent_reply(ink: &Ink, state: &PreviewState) -> AnyElement {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label("Claude", 11.5, ink.fg)),
             )
-            .child(label("· Opus 5.5", 11.5, ink.muted)),
+            .child(label("· Opus 5.6", 11.5, ink.muted)),
     );
     v_flex()
         .w_full()

@@ -777,7 +777,7 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
                 .gap(z(6.0))
                 .items_center()
                 .child(icon("agent-icons/claude.svg", 15.0, ink.claude))
-                .child(label("Opus 5.5", 13.5, ink.fg))
+                .child(label("Opus 5.6", 13.5, ink.fg))
                 .child(label("High", 13.5, ink.muted))
                 .child(icon("titlebar/chevron-down.svg", 12.0, ink.muted)),
         )
