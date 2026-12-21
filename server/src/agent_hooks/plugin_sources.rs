@@ -10,7 +10,7 @@ use super::config::{
 use super::probing::path_string;
 
 /// CDXC:AgentHooks 2026-12-20 WHY:
-/// The payload is read a line at a time with a timeout, not to the end of stdin, so an agent that never closes stdin can't hold the hook. The Rovo CLI (202612.18.1) writes its payload indented over several lines with `{` alone on the first, and reading only that line gave the helper `{` for every Rovo Dev event: it never learnt the session id `rovo run --restore` needs or which event fired. So a first line that opens an object and doesn't close it is followed by the rest of its lines. macOS `/bin/bash` 3.2 keeps a variable's old value when `read` times out, so the line is cleared before each read and the loop goes on only after a whole line; `read … || [ -n "$INPUT_LINE" ]` repeated the last line on every timeout.
+/// The payload is read a line at a time with a timeout, not to the end of stdin, so an agent that never closes stdin can't hold the hook. The Rovo CLI (202612.18.1) writes its payload indented over several lines with `{` alone on the first, and reading only that line gave the helper `{` for every Rovo Dev event: it never learnt the session id `rovo run --restore` needs or which event fired. So a first line that opens an object and doesn't close it is followed by the rest of its lines, for about 3 seconds at most in all, since an agent that keeps writing lines would otherwise hold the hook. `$SECONDS` sets that limit because bash 3.2 has no clock finer than a second and takes only whole seconds for `read -t`. macOS `/bin/bash` 3.2 keeps a variable's old value when `read` times out, so the line is cleared before each read and the loop goes on only after a whole line; `read … || [ -n "$INPUT_LINE" ]` repeated the last line on every timeout.
 pub(crate) fn build_notify_hook_script(executable: &str, hook_state_directory: &Path) -> String {
     format!(
         r#"#!/bin/bash
@@ -21,8 +21,9 @@ else
   INPUT_ARG=""
   IFS= read -r -t 1 INPUT_ARG || true
   if [[ "$INPUT_ARG" == "{{"* && "$INPUT_ARG" != *"}}" ]]; then
+    INPUT_DEADLINE=$((SECONDS + 2))
     INPUT_LINE=""
-    while IFS= read -r -t 1 INPUT_LINE; do
+    while [ "$SECONDS" -lt "$INPUT_DEADLINE" ] && IFS= read -r -t 1 INPUT_LINE; do
       INPUT_ARG="$INPUT_ARG"$'\n'"$INPUT_LINE"
       INPUT_LINE=""
     done
