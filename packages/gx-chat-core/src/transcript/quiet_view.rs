@@ -100,7 +100,10 @@ fn shared_is_empty<T>(list: &std::sync::Arc<Vec<T>>) -> bool {
 /// its own, "You answered “Sidebar picks”" and a short count, that opens onto the card.
 ///
 /// CDXC:SessionChat 2026-11-11 DECISION:
-/// User, of the full "You answered …" card listing every answer to a page under a quiet line: "let's hide this in quiet mode also fam (under a small section by itself basically, can expand it to see this)". In Quiet View an answers card (to a Ghostex page, a form, or a question or ask) is drawn shut as one small line of its own, never merged into the line of machinery since it is something he said: the answered mark, "You answered “<title>”" and a short count ("7 answers", "7 skipped" when all were skipped, or the one answer when there is only one and it is short); a click opens the card in place and another shuts it. With Expand the last turn on, the newest one shows open. His typed messages stay fully shown. Supersedes, for answers cards only, the 2026-11-11 pick that his answers are never hidden. The full view is unchanged.
+/// User, of the full "You answered …" card listing every answer to a page under a quiet line: "let's hide this in quiet mode also fam (under a small section by itself basically, can expand it to see this)". In Quiet View an answers card (to a Ghostex page, a form, or a question or ask) is drawn shut as one small line of its own, never merged into the line of machinery since it is something he said: the answered mark, "You answered “<title>”" and a short count ("7 answers", "7 skipped" when all were skipped, or the one answer when there is only one and it is short); a click opens the card in place and another shuts it. His typed messages stay fully shown. Supersedes, for answers cards only, the 2026-11-11 pick that his answers are never hidden. The full view is unchanged.
+///
+/// CDXC:SessionChat 2026-12-21 DECISION:
+/// User, picking Q2219 B "Checklist" for the receipts: "let's please make it collapsed by default when i answer and not expanded. i don't like when it's expanded and i answered a bunch of questions then it's too large in the transcript". The newest answers line no longer opens with Expand the last turn; only Expand all opens it. The line carries the page's open button (`page`) like the full view's card. Supersedes the 2026-11-11 "With Expand the last turn on, the newest one shows open".
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuietAnswers {
@@ -112,9 +115,12 @@ pub struct QuietAnswers {
     /// "7 answers", "7 skipped", "4 answers · 1 skipped · 1 note" or the one short answer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,
-    /// Starts open (`chatQuietViewExpandLast`, the newest answers after the last reply).
+    /// Starts open (Expand all only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// The answered page to open again (`{url, title, file?}`, the card's `page`), for one page.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub page: Value,
     /// True when submitted by an outside person via a shared Live page link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
@@ -242,6 +248,11 @@ fn page_answers(row: &Value) -> Option<QuietAnswers> {
         id,
         open: false,
         outside,
+        page: if cards.len() == 1 {
+            first["page"].clone()
+        } else {
+            Value::Null
+        },
     })
 }
 
@@ -282,6 +293,7 @@ fn turn_answers(turn: &str, questions: &[Value]) -> Option<QuietAnswers> {
         id,
         open: false,
         outside: false,
+        page: Value::Null,
     })
 }
 
@@ -1339,9 +1351,8 @@ fn stretches<'a>(
     context: &ChatContext,
 ) -> (Vec<QuietStretch>, Vec<QuietAnswers>) {
     let mut built: Vec<(QuietStretch, Counts)> = Vec::new();
-    // The answers cards, with the row each is drawn in, and the newest row with a reply.
+    // The answers cards, with the row each is drawn in.
     let mut answers: Vec<(QuietAnswers, usize)> = Vec::new();
-    let mut last_reply: Option<usize> = None;
     let mut open: Option<Open> = None;
     // The row each reply id is drawn in.
     let mut replies: Vec<(String, usize)> = Vec::new();
@@ -1363,9 +1374,6 @@ fn stretches<'a>(
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
         let placed = place(item, &mut counts, inputs, &mut after_internal_wake);
-        if matches!(placed, Place::Reads | Place::Ends(_)) && replies_in(item) {
-            last_reply = Some(at);
-        }
         match placed {
             Place::Reads => {
                 if let Some(Open { start, key, .. }) = open.take() {
@@ -1460,15 +1468,12 @@ fn stretches<'a>(
             line
         })
         .collect();
-    // Expand the last turn shows the newest answers card open, when no reply came after it.
-    let newest_answers = answers
-        .iter()
-        .rposition(|(_, row)| last_reply.is_none_or(|reply| *row >= reply));
+    // Answers lines start shut whatever Expand the last turn says (2026-12-21 DECISION on
+    // `QuietAnswers`); Expand all opens them.
     let answers = answers
         .into_iter()
-        .enumerate()
-        .map(|(at, (mut card, _))| {
-            card.open = inputs.all_open || (inputs.expand_last && Some(at) == newest_answers);
+        .map(|(mut card, _)| {
+            card.open = inputs.all_open;
             card
         })
         .collect();
@@ -1559,24 +1564,6 @@ fn answers_in(item: &TranscriptItem) -> Vec<QuietAnswers> {
             })
             .collect(),
         _ => Vec::new(),
-    }
-}
-
-/// Whether a row draws a reply of the agent's.
-fn replies_in(item: &TranscriptItem) -> bool {
-    let words = |row: &crate::document::ProjectedMessage| {
-        row["role"] == "assistant"
-            && row["text"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
-    };
-    match item {
-        TranscriptItem::Message { message } => words(message),
-        TranscriptItem::CompletedWork { final_message, .. } => final_message.iter().any(words),
-        TranscriptItem::GroupedWork { turns, .. } => turns
-            .iter()
-            .any(|turn| turn.final_message.iter().any(words)),
-        _ => false,
     }
 }
 

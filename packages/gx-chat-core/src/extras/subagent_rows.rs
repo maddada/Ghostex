@@ -85,6 +85,7 @@ fn scope<'a>(
         server_answered_pages: None,
         screen_mask,
         resource_index: None,
+        page_forms: None,
     }
 }
 
@@ -148,6 +149,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         answers_on_the_way: Vec::new(),
         resource_index_digest: 0,
         answered_page_ids: Default::default(),
+        page_forms_revision: 0,
         // A subagent's viewer has no bar of its own to share a turn's time with.
         worked_line_shown: false,
         screen_mask: crate::transcript::screen_mask::mask_key(state),

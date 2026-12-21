@@ -94,6 +94,10 @@ fn settle_with_ids(
                 crate::extras::work_cards::settle_page_counts(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if let Some(more) =
+                crate::transcript::page_labels::settle_rpc(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) = crate::extras::coordinator_board::wait_out_answer(
                 state,
                 *request_id,
@@ -324,10 +328,7 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
             .board_answer_requests
             .values()
             .any(|(k, _, _, _)| k == key)
-            || panels
-                .board_answer_sends
-                .values()
-                .any(|(k, _, _)| k == key)
+            || panels.board_answer_sends.values().any(|(k, _, _)| k == key)
             || panels
                 .board_answer_waiting
                 .iter()
@@ -476,10 +477,7 @@ fn is_board_answer_confirmed_by_server(state: &ChatState, key: &str) -> bool {
             .needs_you
             .as_ref()
             .and_then(|v| v["statuses"].as_array())
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|n| text(n, "id").eq_ignore_ascii_case(id))
-            });
+            .and_then(|rows| rows.iter().find(|n| text(n, "id").eq_ignore_ascii_case(id)));
         return note.is_none_or(|n| !text(n, "seenAt").trim().is_empty());
     }
     if let Some(rest) = key.strip_prefix("work-ask:") {
@@ -507,8 +505,7 @@ fn is_board_answer_confirmed_by_server(state: &ChatState, key: &str) -> bool {
         let item = crate::extras::work_source::work_of(state)
             .and_then(|work| work["items"].as_array())
             .and_then(|items| items.iter().find(|item| text(item, "ref") == reference));
-        return item
-            .is_none_or(|item| item["saidDone"] == true || text(item, "status") != "needs");
+        return item.is_none_or(|item| item["saidDone"] == true || text(item, "status") != "needs");
     }
     false
 }

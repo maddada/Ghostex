@@ -161,6 +161,8 @@ struct Chunk {
     learned: LearnedNames,
     lookups: RecipientLookups,
     tagged: Vec<TaggedRow>,
+    /// What its rows' page answers receipts were drawn from (`transcript::page_labels`).
+    page_facts: Vec<crate::transcript::page_labels::PageFact>,
     /// The loaded work each of its completed turns was built with.
     deferred: Vec<(String, Option<Vec<ChatRow>>)>,
     /// User-shown picture paths collected from this chunk's rows so [`SettledPrefix`] can build
@@ -690,6 +692,11 @@ impl SettledPrefix {
                     linked_tags: entry.linked_tags.clone(),
                 })
                 .collect(),
+            page_facts: used
+                .iter()
+                .filter_map(|id| cache.get(id))
+                .flat_map(|entry| entry.page_facts.iter().cloned())
+                .collect(),
             deferred: deferred_keys(&items)
                 .into_iter()
                 .map(|id| (id.to_string(), scope.deferred.get(id).cloned()))
@@ -888,6 +895,7 @@ impl SettledPrefix {
                 && chunk.tagged.iter().any(|row| {
                     linked_words(&row.tag_words, &scope.question_tags) != row.linked_tags
                 }))
+            || chunk.page_facts.iter().any(|fact| !fact.holds(scope))
             || chunk
                 .deferred
                 .iter()
@@ -1336,5 +1344,6 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
+        page_forms: Some(&state.extras.panels.page_forms),
     }
 }

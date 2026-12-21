@@ -288,6 +288,9 @@ impl ChatCore {
         // family made it (a form answer, Send now), before this turn's document is built.
         crate::menus::draft_worktree::note_first_message(&mut self.state, false, &effects);
         effects.extend(self.refresh_state());
+        // An answered Live page's questions, for its receipt (`page_labels`), once the rows above
+        // say which pages were answered.
+        effects.extend(crate::transcript::page_labels::ask_missing(&mut self.state));
         if tick_pre
             .as_ref()
             .is_some_and(|pre| pre.is_noop(self, &effects))

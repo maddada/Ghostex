@@ -209,6 +209,7 @@ fn build_after(
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
         resource_index: Some(state.session.resource_index.view()),
+        page_forms: Some(&state.extras.panels.page_forms),
     };
 
     // Turns a newer accepted prompt has closed since the prefix was settled join it, one chunk
