@@ -156,9 +156,14 @@ impl GhostexGpuiApp {
                             let Some(menu) = app.gx_store_workspace_menu(cx) else {
                                 return;
                             };
-                            Self::show_native_sidebar_context_menu(
+                            Self::show_native_sidebar_menu_hung(
                                 &menu,
                                 click_owner.get(),
+                                None,
+                                Some((
+                                    "workspace-tile".into(),
+                                    super::menus::press_position(event),
+                                )),
                                 event.position(),
                                 scale,
                                 window,

@@ -284,6 +284,7 @@ impl GhostexGpuiApp {
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
         key: &'static str,
+        press: Option<gpui::Point<gpui::Pixels>>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -314,7 +315,13 @@ impl GhostexGpuiApp {
                     .or(self.sidebar_rail.more_bounds.get());
                 if let Some(anchor) = anchor {
                     let menu = self.remote_screen_rail_menu();
-                    Self::show_native_rail_menu(&menu, anchor, 1.0, window, cx);
+                    Self::show_native_rail_menu(
+                        &menu,
+                        anchor,
+                        Some((format!("rail:{key}"), press)),
+                        window,
+                        cx,
+                    );
                 }
             }
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
