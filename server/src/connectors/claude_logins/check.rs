@@ -32,9 +32,7 @@ pub(crate) fn check_claude_login_connectors(
         }
         login.checked_at = Some(chrono::Utc::now().to_rfc3339());
     });
-    // The hub's tool descriptions name the apps a login has on claude.ai (map/own_wins.rs), and
-    // the map reads them again; chats on this login reload through connectors/reload/watch.rs.
-    super::super::bump_tools_revision();
+    // Chats on this login reload through connectors/reload/watch.rs.
     let service = params
         .get("service")
         .and_then(Value::as_str)

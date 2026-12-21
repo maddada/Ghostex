@@ -1,5 +1,5 @@
-//! The Connect dialog (Services › Connect a service…): the services Ghostex knows, each with the
-//! way it recommends connecting it, then that way for the one picked: a browser sign-in to the
+//! The Connect app dialog (the Connectors page's Connect app): the services Ghostex knows, each
+//! with the way it recommends connecting it and "Added" once it is shared, then that way for the one picked: a browser sign-in to the
 //! service's own server under a name the user chooses, the GitHub CLI sign-in, Composio, Slack's
 //! two ways, or any server by its address. The list and each way come from gxserver
 //! (`serverCatalog` in `/api/readConnectors`, server/src/connectors/servers/catalog.rs).
@@ -8,12 +8,12 @@
 //! User (Connectors Hub, Q1099) on Slack: "we just tell the user to connect their codex/antigravity/claude to their company using the slack connector from there. composio could also be a good option that's shared among many tools in case the user is able to install it on that slack workspace (if they are admin or can ask admin to accept for example and if they dont want to configure the slack connector multiple times)". So Slack's page shows exactly those two ways and no Ghostex Slack app.
 use super::super::super::fields::{
     ButtonVariant, SettingsDialogSpec, dialog_footer, settings_button, settings_dialog,
-    settings_list_item_wrapped, settings_text_input,
+    settings_list_item_wrapped_with_icon, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
-use super::page_tabs::PageTab;
+use super::view::View;
 use super::widgets::detail;
 use crate::app::window::native_modal_kit::*;
 use gpui::{
@@ -96,18 +96,18 @@ impl ConnectorsTab {
     ) {
         self.connect = None;
         if !self.composio_signed_in(workspace) {
-            self.set_page_tab(PageTab::Sources, cx);
+            self.set_view(View::SignIns, cx);
             self.store.update(cx, |store, cx| {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then open By app and choose Add app to connect {name}."),
+                    &format!("Then choose Connect app to connect {name}."),
                     cx,
                 )
             });
             return;
         }
-        self.set_page_tab(PageTab::Services, cx);
+        self.set_view(View::Home, cx);
         self.composio_connect(workspace, app, cx);
     }
 
@@ -134,7 +134,7 @@ impl ConnectorsTab {
             return;
         }
         self.connect = None;
-        self.set_page_tab(PageTab::Services, cx);
+        self.set_view(View::Home, cx);
         self.server_add(&workspace, &target, &name, cx);
     }
 
@@ -176,19 +176,42 @@ impl ConnectorsTab {
         catalog: &[Value],
         cx: &mut Context<Self>,
     ) -> (SettingsDialogSpec, Vec<AnyElement>, Vec<AnyElement>) {
+        // The dialog's workspace's map rows, to tell whether each app's own way is connected.
+        let rows_by_service: Vec<Value> = self
+            .connect
+            .as_ref()
+            .and_then(|dialog| self.map_workspace(&dialog.workspace))
+            .map(|workspace| list(&workspace, "rows"))
+            .unwrap_or_default();
         let rows: Vec<AnyElement> = catalog
             .iter()
             .map(|service| {
                 let id = text(service, "id");
                 let pick = id.clone();
-                settings_list_item_wrapped(
-                    p,
-                    text(service, "name"),
-                    detail(text(service, "why")),
-                    Some(settings_button(
+                let path = text(service, "path");
+                let row = rows_by_service
+                    .iter()
+                    .find(|row| text(row, "service") == id);
+                // Added means the way this dialog connects it is there (Executor sharing Gmail
+                // leaves Gmail's Composio connection to make). A service's own server can hold a
+                // second account ("Linear · clients"), so a connected one offers Add another.
+                let has = |key: &str| row.is_some_and(|row| !list(row, key).is_empty());
+                let added = match path.as_str() {
+                    "server" => has("connectionIds"),
+                    "composio" | "slack" => has("composioApps"),
+                    "gh" => row.is_some_and(|row| {
+                        list(row, "sources").iter().any(|source| source == "gh")
+                    }),
+                    _ => false,
+                };
+                let another = added && path == "server";
+                let control = if added && !another {
+                    super::look::trailing(p, "Added")
+                } else {
+                    settings_button(
                         p,
                         SharedString::from(format!("connectors-connect-pick-{id}")),
-                        "Choose",
+                        if another { "Add another" } else { "Connect" },
                         None,
                         ButtonVariant::Outline,
                         false,
@@ -197,7 +220,14 @@ impl ConnectorsTab {
                             page.pick_service(Some(pick.clone()), cx)
                         },
                         cx,
-                    )),
+                    )
+                };
+                settings_list_item_wrapped_with_icon(
+                    p,
+                    super::look::app_icon(&id, 18.0, p),
+                    text(service, "name"),
+                    detail(text(service, "why")),
+                    Some(control),
                 )
             })
             .collect();
@@ -213,10 +243,10 @@ impl ConnectorsTab {
             cx,
         );
         (
-            SettingsDialogSpec::new("connectors-connect-dialog", "Add app")
+            SettingsDialogSpec::new("connectors-connect-dialog", "Connect an app")
                 .width(560.0)
                 .description(
-                    "Choose an app to see the recommended way to connect it in this workspace. Composio lets Ghostex share one sign-in across agents."
+                    "Pick an app. Ghostex shows the best way to connect it and shares it with every agent."
                         .into_any_element(),
                 ),
             vec![v_flex().w_full().gap(px(2.0)).children(rows).into_any_element()],
@@ -329,7 +359,7 @@ impl ConnectorsTab {
                     None,
                     |page: &mut Self, _window, cx| {
                         page.close_connect_dialog(cx);
-                        page.set_page_tab(PageTab::Sources, cx);
+                        page.set_view(View::SignIns, cx);
                     },
                     cx,
                 ));

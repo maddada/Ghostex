@@ -11229,25 +11229,28 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   its address, the rules, removing a connection or app, signing out, a
   Claude login's own connectors and Executor's install, self-hosted address
   and This computer stay yours in Settings › Connectors. Settings › Connectors
-  opens **By app**. Open an app to see who can use it, which connections
-  are shared and which belong to one account. Switch to **By account** to
-  check one agent account without changing access. **Compare all** shows
-  the full map. **Add app** recommends a setup for each app.
-  **Manage connections** lets you reconnect or remove a shared connection
-  and see Composio and Executor apps. **Sign-ins** holds the accounts and
-  tools behind those connections, including Composio, Executor, GitHub CLI
-  and Google Workspace CLI. **Rules** holds each workspace's Ask, Allow and
-  Never choices. For servers found in an agent's settings, **Move to hub**
-  starts a shared connection and copies the command to remove the original.
-  Ghostex does not edit the agent's settings. Check the shared connection
-  before removing a copy marked **Loads twice**.
-  On the phone, choose a computer and workspace, then switch between **By app**
-  and **By account**. **Add app** shows the recommended setup. Supported
-  Composio apps can open in the phone's browser. Rules and computer sign-ins
-  stay on the computer.
+  opens on what your agents can use: **Needs attention** lists anything
+  broken, **Shared with all agents** the apps Ghostex shares, and **Built
+  into your agents** each agent that brings connectors of its own (a Claude
+  login's claude.ai connectors, the servers in an agent's own settings).
+  Open an app to see which agents can use it and how it's shared, with
+  Disconnect, Sign in again and Remove there; open an agent to see what it
+  brings and which shared apps it gets. **Connect app** recommends a setup
+  for each app and marks the ones already shared **Added**. **Approvals and
+  sign-ins** holds the workspace's Ask, Allow and Never choice, **Rules for
+  single tools**, and **Sign-ins** for Composio, Executor, GitHub CLI and
+  Google Workspace CLI. For a server found in an agent's own settings,
+  **Share with all agents** connects the service once for every agent; the
+  agent keeps its own copy, and both load. Ghostex does not edit the
+  agent's settings.
+  The phone has the same page: pick a computer, then Needs attention,
+  Shared with all agents and Built into your agents. **Connect app** shows
+  the recommended setup, and supported Composio apps open in the phone's
+  browser. Rules and computer sign-ins stay on the computer.
   `ghostex connectors map` prints the map.
-  When a Claude login already has the app, Ghostex skips the shared copy
-  for that login. To set up a separate connection for another login, open
+  When a Claude login already has the app, both copies load: the login's
+  own claude.ai connector and the shared one. To set up a separate
+  connection for another login, open
   the app and choose **Add on claude.ai**. Ghostex opens claude.ai's connector
   page in each login's own browser, one login after another; connect the
   service there, come back to Settings, and Check confirms it landed before
@@ -11311,7 +11314,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   part of Connectors and also experimental.
 - Services' own MCP servers are a third way: Linear, Notion, Atlassian (Jira
   and Confluence), Sentry, Supabase and Stripe, or any other remote MCP
-  server by its https:// address. Settings › Connectors › By app › Add app lists the services Ghostex knows, each with the way that works
+  server by its https:// address. Settings › Connectors › Connect app lists the services Ghostex knows, each with the way that works
   best for it: a browser sign-in to the service's own server, signed in once
   for every agent in the workspace; GitHub through the GitHub CLI sign-in
   above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Discord and

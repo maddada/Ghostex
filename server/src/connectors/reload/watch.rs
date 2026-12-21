@@ -31,7 +31,7 @@ fn signature(
     if crate::accounts::reset_used::session_provider(session) != Some(Provider::Claude) {
         return None;
     }
-    let mut parts = super::super::map::session_own_services(db, home, session);
+    let mut parts = login_claude_ai_services(db, home, session);
     let identity = crate::accounts::session_identity::display_account_id(
         registry,
         Provider::Claude,
@@ -45,6 +45,54 @@ fn signature(
     servers.sort();
     parts.extend(servers.into_iter().map(|name| format!("server:{name}")));
     Some(parts.join(","))
+}
+
+/// The claude.ai connectors of the login a Claude session runs on, as service keys; empty for
+/// every other agent, and while Ghostex may not read agents' sign-ins.
+fn login_claude_ai_services(
+    db: &rusqlite::Connection,
+    home: &std::path::Path,
+    session: &Value,
+) -> Vec<String> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Vec::new();
+    }
+    if crate::accounts::reset_used::session_provider(session) != Some(Provider::Claude) {
+        return Vec::new();
+    }
+    let registry = crate::accounts::store::read(db).unwrap_or_default();
+    let account = crate::accounts::session_identity::display_account_id(
+        &registry,
+        Provider::Claude,
+        session,
+        home,
+    )
+    .and_then(|id| registry.accounts.iter().find(|account| account.id == id));
+    let apps = match account {
+        Some(account) => {
+            crate::accounts::claude_connectors::read_account_claude_ai_connectors(
+                home,
+                &account.selector,
+                &account.identity,
+            )
+            .apps
+        }
+        None => {
+            let file =
+                match crate::accounts::session_identity::session_home(session, Provider::Claude) {
+                    Some(folder) => folder.join(".claude.json"),
+                    None => ghostex_paths::agent_homes::claude_json_path(home),
+                };
+            crate::accounts::claude_connectors::read_file_claude_ai_connectors(&file)
+        }
+    };
+    let mut services: Vec<String> = apps
+        .iter()
+        .map(|app| super::super::map::service_key(app))
+        .collect();
+    services.sort();
+    services.dedup();
+    services
 }
 
 /// The running Claude chats and their signatures. Blocking.

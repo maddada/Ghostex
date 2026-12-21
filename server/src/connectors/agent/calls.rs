@@ -18,7 +18,6 @@ use crate::server::AppState;
 // The providers, here or on the main computer for connectors (connectors/main_computer/).
 use super::super::main_computer::source::composio::{self, ComposioDecision};
 use super::super::main_computer::source::executor::{self, Step};
-use super::super::map::{left_out_message, service_key};
 use super::cards::{self, Answer, CARD_TIMEOUT};
 use super::rules::{self, Rule};
 use super::session::AgentSession;
@@ -247,15 +246,6 @@ async fn composio_call(
     tool: String,
     arguments: Value,
 ) -> Value {
-    if tool == "COMPOSIO_MULTI_EXECUTE_TOOL" {
-        let left_out = composio::rule_tools(&tool, &arguments)
-            .iter()
-            .map(|slug| service_key(&composio::toolkit_of(slug)))
-            .find(|service| session.own_services.contains(service));
-        if let Some(service) = left_out {
-            return text_result(left_out_message(&service), true);
-        }
-    }
     if composio::call_decision(&tool, &arguments) == ComposioDecision::Ask {
         let keys = composio::rule_tools(&tool, &arguments);
         let inputs = match arguments.get("tools") {
@@ -343,44 +333,6 @@ async fn program_permission(
     .await
 }
 
-/// An app an Executor call or program reaches that this session's own Claude login has on
-/// claude.ai (connectors/map/own_wins.rs).
-fn executor_left_out(session: &AgentSession, tool: &str, arguments: &Value) -> Option<String> {
-    if session.own_services.is_empty() {
-        return None;
-    }
-    let slugs: Vec<String> = match tool {
-        "call" => executor::plan_calls(arguments)
-            .ok()?
-            .into_iter()
-            .filter_map(|call| {
-                call.key
-                    .strip_prefix("executor:")
-                    .and_then(|rest| rest.split('.').next())
-                    .map(str::to_string)
-            })
-            .collect(),
-        "execute" => {
-            let program = executor::plan_program(arguments).ok()?;
-            program
-                .keys
-                .iter()
-                .filter_map(|key| {
-                    key.strip_prefix("executor:")
-                        .and_then(|rest| rest.split('.').next())
-                        .map(str::to_string)
-                })
-                .chain(program.whole_apps)
-                .collect()
-        }
-        _ => return None,
-    };
-    slugs
-        .iter()
-        .map(|slug| service_key(slug))
-        .find(|service| session.own_services.contains(service))
-}
-
 async fn executor_call(
     state: &Arc<AppState>,
     session: &AgentSession,
@@ -388,15 +340,6 @@ async fn executor_call(
     tool: String,
     arguments: Value,
 ) -> Value {
-    let left_out = {
-        let (session, tool, arguments) = (session.clone(), tool.clone(), arguments.clone());
-        blocking(move || executor_left_out(&session, &tool, &arguments))
-            .await
-            .flatten()
-    };
-    if let Some(service) = left_out {
-        return text_result(left_out_message(&service), true);
-    }
     // The calls the user already approved on this call's card, one pause each, so Executor's own
     // pause for one of them doesn't ask again.
     let mut approved: Vec<String> = Vec::new();

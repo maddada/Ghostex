@@ -1,126 +1,18 @@
-//! A workspace's Composio: its sign-in (Sources tab), and the apps connected or suggested there,
-//! each with Connect or Disconnect (Services tab).
+//! A workspace's Composio sign-in, on the Sign-ins view. Its apps show on the home list and in
+//! each app's view.
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{busy_key, flag, list, text};
-use super::page_tabs::PageTab;
 use super::widgets::{detail, note_row};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement as _, Styled as _, px};
 use gpui_component::h_flex;
 use serde_json::Value;
 
 impl ConnectorsTab {
-    /// Services: the apps connected in the workspace's Composio, or suggested, each with Connect
-    /// or Disconnect. Signing in is on Sources.
-    pub(super) fn composio_apps_section(
-        &mut self,
-        p: &SettingsPalette,
-        workspace: &Value,
-        title: String,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let composio = workspace.get("composio")?;
-        let id = text(workspace, "workspaceId");
-        let signed_in = flag(composio, "signedIn");
-        let offline = !self.rpc_available(cx);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if signed_in {
-            for app in list(composio, "apps") {
-                let slug = text(&app, "slug");
-                let connected = flag(&app, "connected");
-                let (workspace, app_slug) = (id.clone(), slug.clone());
-                let control = Some(if connected {
-                    let busy = self.is_busy(&id, &format!("composio-disconnect-{slug}"));
-                    settings_button(
-                        p,
-                        format!("connectors-{id}-composio-disconnect-{slug}"),
-                        if busy {
-                            "Disconnecting…"
-                        } else {
-                            "Disconnect"
-                        },
-                        None,
-                        ButtonVariant::Outline,
-                        offline || busy,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.composio_disconnect(&workspace, &app_slug, cx)
-                        },
-                        cx,
-                    )
-                } else {
-                    let busy = self.is_busy(&id, &format!("composio-connect-{slug}"));
-                    settings_button(
-                        p,
-                        format!("connectors-{id}-composio-connect-{slug}"),
-                        if busy { "Opening…" } else { "Connect" },
-                        None,
-                        ButtonVariant::Outline,
-                        offline || busy,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.composio_connect(&workspace, &app_slug, cx)
-                        },
-                        cx,
-                    )
-                });
-                rows.push(settings_list_item(
-                    p,
-                    Some(if connected {
-                        ListItemStatus::Success
-                    } else {
-                        ListItemStatus::Neutral
-                    }),
-                    None,
-                    text(&app, "name"),
-                    Some(detail(if connected {
-                        "Connected through Composio"
-                    } else {
-                        "Not connected"
-                    })),
-                    control,
-                ));
-            }
-        } else {
-            rows.push(settings_list_item(
-                p,
-                Some(ListItemStatus::Neutral),
-                None,
-                "Composio isn't signed in",
-                Some(detail("Open Sign-ins to connect your Composio account.")),
-                Some(settings_button(
-                    p,
-                    format!("connectors-{id}-composio-go-sources"),
-                    "Go to Sign-ins",
-                    None,
-                    ButtonVariant::Outline,
-                    false,
-                    None,
-                    |page: &mut Self, _window, cx| page.set_page_tab(PageTab::Sources, cx),
-                    cx,
-                )),
-            ));
-        }
-        if let Some(note) = self.notes.get(&busy_key(&id, "composio-apps")) {
-            rows.push(note_row(p, note));
-        }
-        rows.extend(self.sign_in_panel(p, &id, "composio-apps", cx));
-        settings_section(
-            p,
-            title,
-            Some(
-                "Gmail, Slack, Linear and more, connected once for every agent in this workspace."
-                    .into(),
-            ),
-            None,
-            rows,
-        )
-    }
-
-    /// Sources: the workspace's Composio sign-in.
+    /// The workspace's Composio sign-in.
     pub(super) fn composio_section(
         &mut self,
         p: &SettingsPalette,
@@ -182,7 +74,7 @@ impl ConnectorsTab {
                 None,
                 "Signed in",
                 Some(detail(if connected.is_empty() {
-                    "No apps yet. Choose Add app under By app.".to_string()
+                    "No apps yet. Choose Connect app.".to_string()
                 } else {
                     connected.join(", ")
                 })),
@@ -231,7 +123,7 @@ impl ConnectorsTab {
         settings_section(
             p,
             title,
-            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.".into()),
+            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.".into()),
             None,
             rows,
         )
