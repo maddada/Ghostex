@@ -3432,7 +3432,11 @@ in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar, which floats near the bottom (it
 reads "N suggested" until you change something, and turns green once you have
-answered every question). In the
+answered every question), along with **Ask for changes** beside Skip all and Submit.
+You can also pick **Ask for changes…** (to send a note with your picks so far so the
+agent publishes a replacement in its place) or **Withdraw page** (to take the page
+back immediately with a 10-second Undo before telling the agent) from the Inbox row's
+⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
 a link in it that opens in the app's browser, or opening another page puts the
 page aside instead of closing it. A hidden page keeps running: its pill in

@@ -92,6 +92,75 @@ function setup(root){
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Seen":"Submit");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   /* Skip all: has no keyboard shortcut, asks before dropping any picks or typed text, and never clears picks, notes or typed text on the page (the draft keeps them until the user really sends). */
+  var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";
+  var changeDrawer=el("div","gx-change-drawer"),changeHead=el("div","gx-change-head"),changeTitle=el("b",null,"Ask for changes"),changeTarget=el("span",null,""),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel","Cancel"),changeSend=el("button","gx-change-send","Send to agent");
+  changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");
+  changeInput.placeholder="What should the agent change on this page?";
+  changeCancel.type="button";changeSend.type="button";
+  changeHead.append(changeTitle,changeTarget);changeFoot.append(changeHint,changeCancel,changeSend);changeDrawer.append(changeHead,changeInput,changeFoot);
+  function syncChangeDrawer(){
+    var t=window.ghostex&&ghostex.target;
+    changeTarget.textContent=t&&t.hint?"\u00b7 "+t.hint:"";
+    var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
+    if(!changeHint.classList.contains("gx-error")){
+      changeHint.textContent=picked>0?"Your "+picked+(picked===1?" pick carries":" picks carry")+" over when replaced.":"The new version takes this page\u2019s place.";
+    }
+    var closed=!!(t&&t.canAskForChanges===false);
+    changeSend.disabled=closed||!changeInput.value.trim();
+  }
+  function hideChangeDrawer(){if(changeDrawer)changeDrawer.hidden=true;}
+  function openChangeBox(){
+    if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
+    hideSkipConfirm();
+    changeHint.classList.remove("gx-error");
+    syncChangeDrawer();
+    if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
+    changeDrawer.hidden=false;
+    changeInput.focus();
+    if(changeDrawer.scrollIntoView)try{changeDrawer.scrollIntoView({block:"nearest",behavior:"smooth"});}catch(x){}
+    return true;
+  }
+  window.__ghostexKit.openChangeBox=openChangeBox;
+  document.addEventListener("gx-page-meta",function(){if(!changeDrawer.hidden)syncChangeDrawer();});
+  changeInput.addEventListener("input",function(){changeHint.classList.remove("gx-error");syncChangeDrawer();});
+  askChanges.addEventListener("click",function(){
+    if(!changeDrawer.hidden){hideChangeDrawer();return;}
+    openChangeBox();
+  });
+  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(!seen&&askChanges.offsetParent)askChanges.focus();});
+  function submitChangeRequest(){
+    var text=changeInput.value.trim();
+    if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges)return;
+    var collected=collect(),picked={};
+    questions.forEach(function(q){
+      if(!q.el.classList.contains("gx-has-answer"))return;
+      var v=collected[q.key];
+      if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
+      picked[q.tag||q.key]=v;
+    });
+    changeSend.disabled=changeCancel.disabled=changeInput.disabled=true;
+    changeHint.classList.remove("gx-error");
+    changeHint.textContent="Sending to agent\u2026";
+    ghostex.requestChanges(text,collected,picked).then(function(res){
+      hideChangeDrawer();
+      changeInput.value="";
+      changeInput.disabled=changeCancel.disabled=false;
+      button.disabled=askChanges.disabled=skipAll.disabled=true;
+      status.classList.remove("gx-error");
+      var who=res&&res.targetState==="waiting_computer"&&res.computerName?"Waiting for "+res.computerName:res&&res.targetTitle?"Updating \u00b7 waiting for "+res.targetTitle:"Changes requested.";
+      status.textContent=who;
+    },function(err){
+      changeInput.disabled=changeCancel.disabled=false;
+      syncChangeDrawer();
+      changeHint.classList.add("gx-error");
+      changeHint.textContent=err&&err.message||"Could not send your change request.";
+    });
+  }
+  changeSend.addEventListener("click",submitChangeRequest);
+  changeInput.addEventListener("keydown",function(e){
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();submitChangeRequest();}
+    else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
+  });
   var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.append(el("span",null,"Skip all"));
   var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
@@ -113,7 +182,8 @@ function setup(root){
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
     send(out);
   }
-  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,skipAll,button);}if(notesCard)root.append(notesCard);if(!seen)root.append(skipConfirm);root.append(bar);
+  var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
+  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);if(canShowAskChanges)bar.append(sendCount,status,askChanges,skipAll,button);else bar.append(sendCount,status,skipAll,button);}if(notesCard)root.append(notesCard);root.append(changeDrawer);if(!seen)root.append(skipConfirm);root.append(bar);
   skipAll.addEventListener("click",function(){
     if(button.disabled)return;
     var prompt=skipPrompt();
@@ -128,12 +198,14 @@ function setup(root){
     if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
   },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Answered";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"The agent has your answers.";}
+  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Answered";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"The agent has your answers.";}
   function reviewOnly(){
+    hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
     if(notes)notes.readOnly=true;
     syncOptions();allPills();
-    button.disabled=skipAll.disabled=true;
+    button.disabled=skipAll.disabled=askChanges.disabled=true;
+    askChanges.remove();
     info.remove();
     root.querySelectorAll(".gx-send-button,.gx-skip-all").forEach(function(b){b.removeAttribute("data-gx-tip");});
   }
@@ -315,12 +387,13 @@ function setup(root){
       if(target)enterPreview(target);
     };
   }
-  if(!window.ghostex){button.disabled=true;skipAll.remove();skipConfirm.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
+  if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
+  if(ghostex.withdrawn){reviewOnly();status.textContent="You withdrew this page. No answer is needed.";setupOutsideAnswers();return;}
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
+  if(exported){askChanges.remove();changeDrawer.remove();if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
   prefill();var prefillJson=JSON.stringify(collect());
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object"){restore(saved,true);if(JSON.stringify(collect())!==prefillJson)userTouched=true;}syncOptions();
   syncSeenButton();syncAnswerButton();

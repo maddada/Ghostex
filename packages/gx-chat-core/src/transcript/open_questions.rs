@@ -913,10 +913,26 @@ pub fn mark_inherited(askers: &mut [Asker], messages: &[ChatRow], forked_at: Opt
 pub struct WithdrawnPage {
     pub tags: Vec<String>,
     pub total: usize,
-    /// A later page from the same file replaced it (`Asker::replaced`): its card reads Replaced,
+    /// A later page from the same file or `--replaces` replaced it: its card reads Replaced,
     /// whether it asked questions or only waited to be seen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    /// Newer replacement page reference (`{id, title, url?}`), so the Replaced chat card can offer
+    /// an "Open new version" button directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<serde_json::Value>,
+    /// True when the user withdrew this page via "Withdraw page" (renders Withdrawn, not Replaced).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn_by_user: bool,
+    /// True when the agent retired this page without a replacement (renders Withdrawn, not Replaced).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
+    /// True while an "Ask for changes…" revision is in progress on this page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updating: bool,
+    /// Target agent or computer name while `updating` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updating_target: Option<String>,
 }
 
 /// The question pages whose cards say what was withdrawn, by page id: a page not answered whose
@@ -950,6 +966,7 @@ pub fn withdrawn_pages(askers: &[Asker]) -> std::collections::BTreeMap<String, W
                         tags,
                         total: asker.tags.len(),
                         replaced: asker.replaced,
+                        ..WithdrawnPage::default()
                     },
                 )
             })

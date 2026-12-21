@@ -418,6 +418,9 @@ impl NativeChatView {
         // Its questions a later block withdrew, some or all (`withdrawnPages`, the core's
         // open_questions.rs): the card says so where an answered page says Answered.
         let mut fully_withdrawn = false;
+        let mut is_user_withdrawn = false;
+        let mut is_updating = false;
+        let mut replaced_by: Option<(String, String, Option<String>)> = None;
         let withdrawn = page_id
             .as_deref()
             .filter(|_| !answered)
@@ -434,10 +437,48 @@ impl NativeChatView {
                 // A newer `ghostex show` of the same file replaced it (the core's
                 // `Asker::replaced`); the newest card is the page.
                 if entry["replaced"] == true {
+                    if let Some(target) = entry["replacedBy"].as_object() {
+                        let new_url = target
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        if !new_url.is_empty() {
+                            let new_title = target
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Updated page")
+                                .to_string();
+                            let new_id = target
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                            replaced_by = Some((new_url, new_title, new_id));
+                        }
+                    }
                     (
                         "Replaced".to_string(),
                         "Replaced by a newer version of this page".to_string(),
                     )
+                } else if entry["withdrawnByUser"] == true || entry["retired"] == true {
+                    fully_withdrawn = true;
+                    is_user_withdrawn = true;
+                    (
+                        "Withdrawn".to_string(),
+                        "Withdrawn, no answer needed".to_string(),
+                    )
+                } else if entry["updating"] == true {
+                    is_updating = true;
+                    let target = entry["updatingTarget"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(|t| format!("Updating: {t} is revising this page"))
+                        .unwrap_or_else(|| {
+                            "The agent is preparing an updated version of this page".to_string()
+                        });
+                    ("Updating".to_string(), target)
                 } else if tags.len() >= total {
                     fully_withdrawn = true;
                     (
@@ -471,12 +512,12 @@ impl NativeChatView {
         // Dismiss) reads Seen, as one marked seen on the page does (gx-chat-core
         // questions/later.rs `mark_seen`).
         let seen_only = page.awaits_seen && page.questions.is_none();
-        // A page its agent retired is on that removed list too, but reads Replaced
-        // (`withdrawnPages`' `replaced`, gx-chat-core transcript/document.rs).
+        // A page its agent retired is on that removed list too, but reads Replaced or Withdrawn
+        // (`withdrawnPages`, gx-chat-core transcript/document.rs).
         let replaced = page_id
             .as_deref()
             .is_some_and(|id| self.snapshot["withdrawnPages"][id]["replaced"] == true);
-        let withdrawn = if replaced {
+        let withdrawn = if replaced || is_user_withdrawn || is_updating {
             withdrawn
         } else if canceled && seen_only {
             Some(("Seen".to_string(), "Seen, no answer needed".to_string()))
@@ -489,9 +530,9 @@ impl NativeChatView {
             withdrawn
         };
         // CDXC:SessionChat 2026-12-12 DECISION:
-        // Answered, Seen and other finished Live pages take one row. A partial withdrawal
-        // leaves the remaining questions prominent. Summary can still fold pending cards.
-        let resolved = answered || canceled || replaced || fully_withdrawn;
+        // Answered, Seen and other finished Live pages take one row. A partial withdrawal or
+        // active Updating state leaves the card open. Summary can still fold pending cards.
+        let resolved = answered || (canceled && !is_updating) || replaced || fully_withdrawn;
         let waiting = waiting.filter(|_| !resolved);
         let later = later && !resolved;
         let collapsible = p.collapse_page_cards && !resolved;
@@ -548,6 +589,7 @@ impl NativeChatView {
             });
         };
         let open_card = open.clone();
+        let replaced_chat = cx.weak_entity();
         let window_bg = p.card_row;
         let bar_hover = super::cards::card_hover_fill(p);
         let collapse_key = fold_key.clone();
@@ -802,6 +844,42 @@ impl NativeChatView {
                             crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         })
                         .child(label),
+                )
+            })
+            .when_some(replaced_by, |this, (new_url, new_title, new_id)| {
+                let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+                let hover_fill = p.foreground.opacity(hover);
+                let chat = replaced_chat.clone();
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("visual-page-new-version:{key}")))
+                        .role(gpui::Role::Button)
+                        .aria_label("Open new version")
+                        .flex_shrink_0()
+                        .h(px(28.0 * s))
+                        .px(px(11.0 * s))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.0 * s))
+                        .bg(p.foreground.opacity(rest))
+                        .text_color(p.foreground)
+                        .text_size(px(12.5 * s))
+                        .font_weight(FontWeight::MEDIUM)
+                        .chat_cursor_pointer()
+                        .hover(move |style| style.bg(hover_fill))
+                        .child("Open new version")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = chat.update(cx, |chat, cx| {
+                                chat.open_page_card(
+                                    new_url.clone(),
+                                    new_title.clone(),
+                                    None,
+                                    new_id.clone(),
+                                    cx,
+                                )
+                            });
+                        }),
                 )
             })
             .when(later, |this| {

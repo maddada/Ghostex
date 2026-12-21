@@ -175,6 +175,9 @@ struct CoordinatorNotes {
     /// The questions the user dismissed since the agent's last note, as the note names them, and
     /// the note (`crate::session_chat_dismissed`). Any session, not only a coordinator.
     dismissed: Option<(Vec<String>, String)>,
+    /// Finalized user withdrawals via "Withdraw page" (after the 10-second Undo window), carrying
+    /// `<ghostex-page-withdrawn>` passively onto the agent's next message (zero wasted wake).
+    withdrawn_pages: Option<(Vec<String>, String)>,
     /// Sticky list of direct worker-published Live pages that a v2 coordinator has not yet linked
     /// in an assistant reply (`coordinators/digest.rs`). Never wakes an idle coordinator and is
     /// NOT deleted on send; pruned lazily once cited, settled/retired, superseded, or 24h old.
@@ -220,6 +223,7 @@ impl CoordinatorNotes {
             .chain(self.standing_role.as_ref().map(|role| role.note.as_str()))
             .chain(self.open_questions.as_deref())
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.withdrawn_pages.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.unlinked_pages.as_deref())
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
@@ -258,6 +262,14 @@ fn coordinator_playbook_note(
         let names = crate::session_chat_dismissed::untold(&db, project_id, session_id);
         ghostex_gx_chat_core::session::appended_notes::dismissed_note(&names)
             .map(|note| (names, note))
+    };
+    let withdrawn_pages = {
+        let pages =
+            crate::session_chat_dismissed::untold_withdrawn_pages(&db, project_id, session_id);
+        crate::session_chat_dismissed::format_withdrawn_pages_note(&pages).map(|note| {
+            let ids = pages.into_iter().map(|p| p.page_id).collect();
+            (ids, note)
+        })
     };
     let playbook = crate::coordinators::playbook_update_note(&db, &repository, &key)
         .ok()
@@ -316,6 +328,7 @@ fn coordinator_playbook_note(
         || standing_role.is_some()
         || open_questions.is_some()
         || dismissed.is_some()
+        || withdrawn_pages.is_some()
         || unlinked_pages.is_some()
         || digest.is_some())
     .then_some(CoordinatorNotes {
@@ -324,6 +337,7 @@ fn coordinator_playbook_note(
         standing_role,
         open_questions,
         dismissed,
+        withdrawn_pages,
         unlinked_pages,
         digest,
     })
@@ -532,6 +546,9 @@ fn record_coordinator_playbook_note(
         }
         if let Some((names, _)) = &notes.dismissed {
             crate::session_chat_dismissed::forget(&db, project_id, session_id, names);
+        }
+        if let Some((ids, _)) = &notes.withdrawn_pages {
+            crate::session_chat_dismissed::forget_withdrawn_pages(&db, project_id, session_id, ids);
         }
         if let Some((lines, _)) = &notes.digest {
             crate::coordinators::forget_coordinator_digest(&db, &key, lines);

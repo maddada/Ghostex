@@ -103,10 +103,20 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
         return no_such_page();
     };
     let state_dir = state.paths.root_dir.clone();
-    let record = tokio::task::spawn_blocking(move || read_record(&state_dir, &id))
-        .await
-        .ok()
-        .flatten();
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (record, target) = tokio::task::spawn_blocking(move || {
+        let Some(record) = read_record(&state_dir, &id) else {
+            return (None, None);
+        };
+        let target = crate::storage::open_gxserver_database(&paths)
+            .ok()
+            .and_then(|db| super::user_actions::resolve_page_target(&db, &server_id, &record))
+            .map(|t| t.to_json());
+        (Some(record), target)
+    })
+    .await
+    .unwrap_or((None, None));
     let Some(record) = record else {
         return no_such_page();
     };
@@ -124,6 +134,20 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     // `replacedBy` and `carried` (draft_carry.rs), so an open page learns of its replacement.
     for (key, value) in super::draft_carry::page_notices(&record) {
         body[key] = value;
+    }
+    if let Some(cr) = record.get("changeRequest") {
+        body["changeRequest"] = cr.clone();
+    }
+    if let Some(w) = record.get("withdrawn").and_then(Value::as_object) {
+        if w.get("by").and_then(Value::as_str) == Some("user") {
+            body["withdrawn"] = json!({
+                "by": "user",
+                "at": w.get("at").cloned().unwrap_or(Value::Null),
+            });
+        }
+    }
+    if let Some(target) = target {
+        body["target"] = target;
     }
     reply(StatusCode::OK, body)
 }

@@ -319,6 +319,42 @@ fn now<'a>(
 /// says so itself, with its own Open newest, `visual_pages/theme.rs`).
 fn gone_notice(state: &ChatState, page_id: &str) -> Value {
     let view = state.session.resource_index.view();
+    if view.is_withdrawn_by_user(page_id)
+        || state
+            .extras
+            .panels
+            .pending_page_withdrawals
+            .contains_key(&page_id.to_ascii_lowercase())
+    {
+        return json!({
+            "label": "Withdrawn",
+            "line": "You withdrew this page. It stays here until you move on.",
+            "newest": Value::Null,
+        });
+    }
+    if let Some(rep) = view.replaced_by_page(page_id) {
+        let url = rep
+            .url
+            .clone()
+            .or_else(|| crate::questions::open_questions::page_url(state, &rep.id))
+            .or_else(|| {
+                view.page_by_id_ignore_ascii_case(&rep.id)
+                    .and_then(|e| e.url.clone())
+            });
+        let command = match url {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": rep.id,
+                "page": { "url": url, "title": rep.title, "pageId": rep.id },
+            }),
+            None => json!({ "type": "openResource", "id": rep.id }),
+        };
+        return json!({
+            "label": "Replaced",
+            "line": "A newer version replaced this page. It stays here until you move on.",
+            "newest": { "label": "Open newest", "command": command },
+        });
+    }
     let records = view.records();
     let retired = retired_ids(state);
     let newest = records

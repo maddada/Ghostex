@@ -1077,6 +1077,28 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT => {
+            crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)
+                .await
+        }
+        crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT => {
+            crate::visual_pages::handle_undo_withdraw_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::visual_pages::REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT => {
+            crate::visual_pages::handle_request_changes_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT => {
             crate::ghostex_cli::visual_page_check::handle_check_visual_page_http(
                 endpoint.path,

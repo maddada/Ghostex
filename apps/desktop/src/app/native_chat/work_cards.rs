@@ -220,6 +220,23 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
             "children": snooze,
         }));
     }
+    if row["askForChanges"].is_object() {
+        rows.push(json!({
+            "label": "Ask for changes\u{2026}",
+            "iconPath": "titlebar/edit.svg",
+            "command": {
+                "type": "replyToSelection",
+                "question": row["askForChanges"],
+            },
+        }));
+    }
+    if row["withdraw"].is_object() {
+        rows.push(json!({
+            "label": "Withdraw page",
+            "iconPath": "titlebar/file-minus.svg",
+            "command": row["withdraw"],
+        }));
+    }
     rows
 }
 
@@ -1519,6 +1536,10 @@ impl NativeChatView {
                 let title = text(row, "title");
                 let outcome = text(row, "outcome");
                 let age = text(row, "age");
+                let undo = row["undo"].clone();
+                let undo_label = Some(text(row, "undoLabel"))
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| "Undo".to_string());
                 let clicked = row.clone();
                 let clickable = row["showInChat"].is_object()
                     || row["open"].is_object()
@@ -1591,6 +1612,31 @@ impl NativeChatView {
                                     .text_size(px(PROSE_SIZE * 0.93 * s))
                                     .text_color(p.muted)
                                     .child(outcome),
+                            )
+                        })
+                        .when(undo.is_object(), |el| {
+                            el.child(
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "dock-recent-undo:{key}:{idx}"
+                                    )))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(undo_label.clone())
+                                    .flex_shrink_0()
+                                    .px(px(7.0 * s))
+                                    .py(px(1.5 * s))
+                                    .rounded(px(5.0 * s))
+                                    .bg(p.foreground.opacity(0.08))
+                                    .text_size(px(PROSE_SIZE * 0.88 * s))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.foreground)
+                                    .chat_cursor_pointer()
+                                    .hover(|style| style.bg(p.foreground.opacity(0.14)))
+                                    .child(undo_label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.invoke(undo.clone(), cx);
+                                    })),
                             )
                         })
                         .map(|el| match age_slot {
@@ -4289,13 +4335,18 @@ impl NativeChatView {
     /// in (the chat's, or the floating Work card's).
     pub(super) fn show_dock_row_menu(
         &mut self,
-        rows: Vec<Value>,
+        mut rows: Vec<Value>,
         at: gpui::Point<gpui::Pixels>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if rows.is_empty() {
             return;
+        }
+        for row in &mut rows {
+            if row["command"]["type"] == "replyToSelection" && !row["command"]["at"].is_array() {
+                row["command"]["at"] = json!([f32::from(at.x), f32::from(at.y)]);
+            }
         }
         let in_main = self
             .open_main_window(cx)

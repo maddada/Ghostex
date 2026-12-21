@@ -133,6 +133,20 @@ pub(crate) fn handle_read_http(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
+    let seen_only = record
+        .as_deref()
+        .and_then(|record| record.get("awaitsSeen"))
+        .and_then(Value::as_bool)
+        == Some(true)
+        && counts.is_none();
+    let action_info = record.as_deref().map(|record| {
+        super::user_actions::page_action_info(
+            &state.paths,
+            state.metadata.server_id.as_str(),
+            record,
+            answered,
+        )
+    });
     let mut answer = json!({
         "pageId": id,
         "refreshable": source.is_some(),
@@ -147,6 +161,13 @@ pub(crate) fn handle_read_http(
         "sessionId": session_id,
         "starred": starred,
         "createdAtMs": created_at_ms,
+        "seenOnly": seen_only,
+        "canAskForChanges": action_info.as_ref().is_some_and(|info| info.can_ask_for_changes),
+        "canWithdraw": action_info.as_ref().is_some_and(|info| info.can_withdraw),
+        "withdrawnByUser": action_info.as_ref().is_some_and(|info| info.withdrawn_by_user),
+        "withdrawUndoUntilMs": action_info.as_ref().and_then(|info| info.withdraw_undo_until_ms),
+        "updating": action_info.as_ref().and_then(|info| info.updating.as_ref()),
+        "target": action_info.as_ref().and_then(|info| info.target.as_ref()).map(|t| t.to_json()),
     });
     let wants_questions = read_domain_rpc_params(body)
         .ok()

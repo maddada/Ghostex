@@ -1,0 +1,1566 @@
+//! User-initiated Live page actions: "Ask for changes…" (`<ghostex-page-change>`) and
+//! "Withdraw page" (instant local hide, 10-second Undo window, then passive
+//! `<ghostex-page-withdrawn>` to the owning agent or coordinator).
+//!
+//! CDXC:LivePages 2026-12-21 DECISION:
+//! User picks on the options page (W770) and implementation-plan page (`f46273a1`):
+//! - Short labels: "Ask for changes…" and "Withdraw page" in both ⋯ menus (Inbox row after
+//!   Snooze; Live page under a new "Ask the agent" section) plus an "Ask for changes" button in
+//!   question pages' bottom bar (`seen-only-bar: A`, inline drawer `change-box: A`).
+//! - Withdraw happens right away with a 10-second Undo window (Recent row + Undo toast) before
+//!   telling the agent passively on its next turn (zero wasted wake).
+//! - Finished-but-intact worker threads reopen directly on Ask for changes (with a passive
+//!   coordinator digest line); deleted, archived, or worktree-cleaned threads fall back to their
+//!   parent coordinator (`finished-routing: A`).
+//! - Never sets `answeredAt` on Ask for changes (preserves `draft` for `draft_carry` when the
+//!   agent runs `ghostex show --replaces <id>`) and never fires `AfterApproval` standing rules.
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{header, StatusCode},
+    response::IntoResponse,
+};
+use ghostex_gx_chat_core::questions::resource_index::{
+    PageUpdatingInfo, ReplacedPageRef, ResourceEntry,
+};
+use serde_json::{json, Map, Value};
+
+use super::{
+    retire,
+    serve::VISUAL_PAGE_ROUTE_PREFIX,
+    store::{is_page_id, read_record, read_record_shared, update_record, visual_pages_dir},
+};
+use crate::{
+    domain::{read_domain_rpc_params, DomainRepository, DomainStateError},
+    protocol::rpc_success,
+    server::{domain_error_response, routed_json, AppState, RoutedResponse},
+};
+
+pub(crate) const WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/withdrawVisualPage";
+pub(crate) const UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/undoWithdrawVisualPage";
+pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisualPageChanges";
+
+const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
+const REQUEST_CHANGES_BODY_MAX_BYTES: usize = 256 * 1024;
+const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
+const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
+const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
+const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
+const CHANGE_RETRY_DELAYS_SECS: [u64; 5] = [5, 10, 20, 40, 60];
+
+fn withdraw_undo_window_ms() -> i64 {
+    std::env::var("GXSERVER_TEST_WITHDRAW_UNDO_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(WITHDRAW_UNDO_WINDOW_MS)
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Whether `path` is `POST /visual/<32-hex-id>/request-changes`.
+pub(crate) fn is_request_changes_route(path: &str) -> bool {
+    path.strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
+        .and_then(|tail| tail.strip_suffix(REQUEST_CHANGES_SUFFIX))
+        .is_some_and(is_page_id)
+}
+
+fn request_changes_page_id(path: &str) -> Option<&str> {
+    path.strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
+        .and_then(|tail| tail.strip_suffix(REQUEST_CHANGES_SUFFIX))
+        .filter(|id| is_page_id(id))
+}
+
+/// Resolved destination for a Live page's "Ask for changes…" or "Withdraw page".
+#[derive(Clone, Debug)]
+pub(crate) struct PageTargetInfo {
+    pub(crate) server_id: String,
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    /// `"working" | "idle" | "asleep" | "finished_reopen" | "coordinator_fallback" |
+    ///   "remote_online" | "remote_offline" | "closed"`
+    pub(crate) state: String,
+    /// Plain-language line for the note box header (no internal IDs).
+    pub(crate) hint: String,
+    pub(crate) computer_name: Option<String>,
+    pub(crate) can_ask_for_changes: bool,
+    pub(crate) is_thread_direct: bool,
+    pub(crate) is_lead: bool,
+    pub(crate) coordinator: Option<(String, String)>,
+}
+
+impl PageTargetInfo {
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "title": self.title,
+            "state": self.state,
+            "hint": self.hint,
+            "computerName": self.computer_name,
+            "canAskForChanges": self.can_ask_for_changes,
+        })
+    }
+
+    pub(crate) fn target_ref(&self) -> String {
+        format!("{}:{}:{}", self.server_id, self.project_id, self.session_id)
+    }
+}
+
+fn session_live_state(session: &Value) -> &'static str {
+    let lifecycle = session
+        .get("lifecycleState")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if lifecycle.eq_ignore_ascii_case("done") || lifecycle.eq_ignore_ascii_case("archived") {
+        return "finished_reopen";
+    }
+    let working = session
+        .pointer("/runtimeSettings/agentActivity/working")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if working {
+        return "working";
+    }
+    let runtime_state = session
+        .pointer("/runtimeSettings/sessionState")
+        .or_else(|| session.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let sleeping = session
+        .pointer("/runtimeSettings/sleepState/sleeping")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || matches!(
+            runtime_state.to_ascii_lowercase().as_str(),
+            "asleep" | "sleeping" | "stopped" | "dormant" | "exited"
+        );
+    if sleeping {
+        "asleep"
+    } else {
+        "idle"
+    }
+}
+
+fn session_title(session: &Value) -> String {
+    session
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("the agent")
+        .to_string()
+}
+
+fn local_session_hint(title: &str, state: &str) -> String {
+    match state {
+        "asleep" => format!("goes to {title}, which is asleep and wakes for it"),
+        "finished_reopen" => format!("goes to {title}, which reopens for it"),
+        "working" => format!("goes to {title}"),
+        _ => format!("goes to {title}"),
+    }
+}
+
+/// Resolves the target agent/coordinator/computer for `record` without mutating any state.
+pub(crate) fn resolve_page_target(
+    db: &rusqlite::Connection,
+    local_server_id: &str,
+    record: &Value,
+) -> Option<PageTargetInfo> {
+    let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
+    let reply_to_ref = record["replyToSessionRef"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let primary_ref = reply_to_ref.unwrap_or(owner_ref);
+    if primary_ref.is_empty() {
+        return None;
+    }
+
+    let (server_id, _) = primary_ref.split_once(':')?;
+    let (Some(project_id), Some(session_id)) =
+        crate::agent_hooks::probing::parse_global_session_ref(primary_ref)
+    else {
+        return None;
+    };
+
+    // Remote computer target.
+    if server_id != local_server_id {
+        let computer = crate::connected_computers::find(server_id);
+        let comp_name = computer
+            .as_ref()
+            .map(|c| c.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| server_id.to_string());
+        let online = computer
+            .as_ref()
+            .is_some_and(|c| c.agent_access && c.waiting_message().is_none());
+        let title = record
+            .pointer("/fromThread/title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(comp_name.as_str())
+            .to_string();
+        let (state, hint) = if online {
+            (
+                "remote_online".to_string(),
+                format!("goes to {title} on {comp_name}"),
+            )
+        } else {
+            (
+                "remote_offline".to_string(),
+                format!("goes to {title} on {comp_name} when it reconnects"),
+            )
+        };
+        return Some(PageTargetInfo {
+            server_id: server_id.to_string(),
+            project_id,
+            session_id,
+            title,
+            state,
+            hint,
+            computer_name: Some(comp_name),
+            can_ask_for_changes: true,
+            is_thread_direct: false,
+            is_lead: false,
+            coordinator: None,
+        });
+    }
+
+    let repo = DomainRepository::new(db, local_server_id);
+    // Determine if this page originated from a coordinator worker thread or lead worker.
+    let thread_record = crate::coordinators::read_thread(db, &project_id, &session_id)
+        .ok()
+        .flatten();
+    let lead_link = crate::agents::lead_links::read_lead_link(db, &project_id, &session_id)
+        .ok()
+        .flatten();
+    let owner_key = match crate::agent_hooks::probing::parse_global_session_ref(owner_ref) {
+        (Some(p), Some(s)) if p != project_id || s != session_id => Some((p, s)),
+        _ => None,
+    };
+    let parent_coordinator: Option<(String, String)> = if let Some(ref tr) = thread_record {
+        if !tr.coordinator_project_id.is_empty() && !tr.coordinator_session_id.is_empty() {
+            Some(tr.coordinator_key())
+        } else {
+            owner_key.clone()
+        }
+    } else if let Some(ref link) = lead_link {
+        Some(link.lead_key())
+    } else {
+        owner_key.clone()
+    };
+    let is_worker_page = reply_to_ref.is_some() || thread_record.is_some() || lead_link.is_some();
+
+    // Check if the primary local session is still deliverable (intact on disk, not cleaned).
+    if let Ok(Some(session)) = repo.get_session(&project_id, &session_id) {
+        if crate::work_mode::cleaned_thread_wake_refusal(&session).is_none() {
+            let title = session_title(&session);
+            let live = session_live_state(&session);
+            let hint = local_session_hint(&title, live);
+            return Some(PageTargetInfo {
+                server_id: local_server_id.to_string(),
+                project_id,
+                session_id,
+                title,
+                state: live.to_string(),
+                hint,
+                computer_name: None,
+                can_ask_for_changes: true,
+                is_thread_direct: is_worker_page && parent_coordinator.is_some(),
+                is_lead: lead_link.is_some() && thread_record.is_none(),
+                coordinator: parent_coordinator,
+            });
+        }
+    }
+
+    // Primary worker thread is deleted, archived, or worktree-cleaned: fall back to parent
+    // coordinator (including coordinator_threads lookup for keepLocal pages).
+    if let Some((coord_p, coord_s)) = parent_coordinator {
+        if let Ok(Some(coord_session)) = repo.get_session(&coord_p, &coord_s) {
+            if crate::work_mode::cleaned_thread_wake_refusal(&coord_session).is_none() {
+                let title = session_title(&coord_session);
+                return Some(PageTargetInfo {
+                    server_id: local_server_id.to_string(),
+                    project_id: coord_p,
+                    session_id: coord_s,
+                    title: title.clone(),
+                    state: "coordinator_fallback".to_string(),
+                    hint: format!("goes to {title}, which picks this thread up again"),
+                    computer_name: None,
+                    can_ask_for_changes: true,
+                    is_thread_direct: false,
+                    is_lead: false,
+                    coordinator: None,
+                });
+            }
+        }
+    }
+
+    // Original standalone session (and any parent coordinator) is gone or closed.
+    Some(PageTargetInfo {
+        server_id: local_server_id.to_string(),
+        project_id,
+        session_id,
+        title: "Closed chat".to_string(),
+        state: "closed".to_string(),
+        hint: "The original chat is closed.".to_string(),
+        computer_name: None,
+        can_ask_for_changes: false,
+        is_thread_direct: false,
+        is_lead: false,
+        coordinator: None,
+    })
+}
+
+/// Resolves target + action availability for `/api/readVisualPageSource` and `serve.rs`.
+pub(crate) fn page_action_info(
+    paths: &crate::paths::GxserverPaths,
+    local_server_id: &str,
+    record: &Value,
+    answered: bool,
+) -> PageActionSummary {
+    let replaced = record
+        .get("replacedBy")
+        .and_then(|r| r.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty());
+    let withdrawn_obj = record.get("withdrawn").and_then(Value::as_object);
+    let withdrawn_by_user = withdrawn_obj
+        .and_then(|w| w.get("by"))
+        .and_then(Value::as_str)
+        == Some("user");
+    let withdraw_undo_until_ms = withdrawn_obj
+        .filter(|w| w.get("notifiedAt").is_none_or(Value::is_null))
+        .and_then(|w| w.get("undoUntilMs"))
+        .and_then(Value::as_i64);
+    let retired = record.get("retiredAt").is_some();
+    let updating = parse_change_request(record);
+    let target = crate::storage::open_gxserver_database(paths)
+        .ok()
+        .and_then(|db| resolve_page_target(&db, local_server_id, record));
+    let open = !answered && !replaced && !retired;
+    let can_ask_for_changes = open && target.as_ref().is_some_and(|t| t.can_ask_for_changes);
+    let can_withdraw = open;
+    PageActionSummary {
+        can_ask_for_changes,
+        can_withdraw,
+        withdrawn_by_user,
+        withdraw_undo_until_ms,
+        updating,
+        target,
+    }
+}
+
+pub(crate) struct PageActionSummary {
+    pub(crate) can_ask_for_changes: bool,
+    pub(crate) can_withdraw: bool,
+    pub(crate) withdrawn_by_user: bool,
+    pub(crate) withdraw_undo_until_ms: Option<i64>,
+    pub(crate) updating: Option<PageUpdatingInfo>,
+    pub(crate) target: Option<PageTargetInfo>,
+}
+
+fn parse_change_request(record: &Value) -> Option<PageUpdatingInfo> {
+    let req = record.get("changeRequest")?.as_object()?;
+    Some(PageUpdatingInfo {
+        note: req
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        requested_at_ms: req
+            .get("requestedAtMs")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        target_title: req
+            .get("targetTitle")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        target_state: req
+            .get("targetState")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        computer_name: req
+            .get("computerName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
+/// Hydrates additive Live page fields (`replaced_by`, `withdrawn_by_user`,
+/// `withdraw_undo_until_ms`, `updating`) on a `ResourceEntry` directly from the cached
+/// `<id>.json` record. Never alters `entry.status` outside the v11.2.1-safe allowlist.
+pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceEntry) {
+    if entry.kind != "page" || !is_page_id(&entry.id) {
+        return;
+    }
+    let Some(record) = read_record_shared(root_dir, &entry.id) else {
+        return;
+    };
+    if let Some(rep) = record.get("replacedBy").and_then(Value::as_object) {
+        if let Some(rep_id) = rep
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| is_page_id(id))
+        {
+            let rep_title = rep
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page")
+                .to_string();
+            let rep_url = entry.url.as_deref().and_then(|u| {
+                let prefix = u.rsplit_once("/visual/")?.0;
+                Some(format!("{prefix}/visual/{rep_id}"))
+            });
+            entry.replaced_by = Some(ReplacedPageRef {
+                id: rep_id.to_string(),
+                title: rep_title,
+                url: rep_url,
+            });
+        }
+    }
+    if let Some(w) = record.get("withdrawn").and_then(Value::as_object) {
+        if w.get("by").and_then(Value::as_str) == Some("user") {
+            entry.withdrawn_by_user = true;
+            if let Some(at_ms) = w.get("atMs").and_then(Value::as_i64) {
+                entry.settled_at_ms =
+                    Some(entry.settled_at_ms.map_or(at_ms, |prev| prev.max(at_ms)));
+            }
+            if w.get("notifiedAt").is_none_or(Value::is_null) {
+                let until = w.get("undoUntilMs").and_then(Value::as_i64);
+                if until.is_some_and(|u| u > now_ms()) {
+                    entry.withdraw_undo_until_ms = until;
+                }
+            }
+        }
+    }
+    if entry.status == "waiting" {
+        entry.updating = parse_change_request(&record);
+    } else {
+        entry.updating = None;
+    }
+}
+
+fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
+    let params = read_domain_rpc_params(body)?;
+    params
+        .get("pageId")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .and_then(retire::page_id_of)
+        .ok_or_else(|| DomainStateError::bad_request("This call requires a valid pageId."))
+}
+
+fn chats_for_page(db: &rusqlite::Connection, id: &str, record: &Value) -> Vec<(String, String)> {
+    let publisher = record
+        .get("sessionRef")
+        .and_then(Value::as_str)
+        .map(crate::agent_hooks::probing::parse_global_session_ref)
+        .and_then(|parsed| match parsed {
+            (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
+            _ => None,
+        });
+    retire::chats_showing(db, id, publisher)
+}
+
+fn bump_and_emit_chats(state: &AppState, chats: &[(String, String)]) {
+    crate::session_chat_resources::invalidate_cache();
+    for (project_id, session_id) in chats {
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
+        retire::emit_frame(state, project_id, session_id);
+    }
+}
+
+/// `POST /api/withdrawVisualPage` `{ pageId }`: hides the page from Pings right away, records a
+/// reversible 10-second Undo window (preserving `draft`), and schedules the passive
+/// `<ghostex-page-withdrawn>` notification once the 10 seconds pass.
+pub(crate) async fn handle_withdraw_http(
+    state: &Arc<AppState>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let id = match page_id_from_rpc(body) {
+        Ok(id) => id,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let state_clone = state.clone();
+    let result = tokio::task::spawn_blocking(move || withdraw_page_sync(&state_clone, &id)).await;
+    match result {
+        Ok(Ok(outcome)) => {
+            if let Some((page_id, token, delay_ms)) = outcome.schedule {
+                spawn_withdraw_timer(state.clone(), page_id, token, delay_ms);
+            }
+            routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, outcome.payload),
+            )
+        }
+        Ok(Err(error)) => domain_error_response(endpoint_path, request_id, error),
+        Err(_) => domain_error_response(
+            endpoint_path,
+            request_id,
+            DomainStateError {
+                code: "internalError",
+                message: "Could not withdraw the page.".to_string(),
+            },
+        ),
+    }
+}
+
+struct WithdrawOutcome {
+    payload: Value,
+    schedule: Option<(String, String, u64)>,
+}
+
+fn withdraw_page_sync(state: &AppState, id: &str) -> Result<WithdrawOutcome, DomainStateError> {
+    let dir = &state.paths.root_dir;
+    let Some(existing) = read_record(dir, id) else {
+        return Err(DomainStateError {
+            code: "notFound",
+            message: "No such page.".to_string(),
+        });
+    };
+    if super::questions::answered_in(&existing) {
+        return Err(DomainStateError {
+            code: "conflict",
+            message: "This page is already answered.".to_string(),
+        });
+    }
+    if existing
+        .get("replacedBy")
+        .and_then(|r| r.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Err(DomainStateError {
+            code: "conflict",
+            message: "A newer version already replaced this page.".to_string(),
+        });
+    }
+    // Idempotent if already withdrawn by user with active Undo window.
+    if let Some(w) = existing.get("withdrawn").and_then(Value::as_object) {
+        if w.get("by").and_then(Value::as_str) == Some("user") {
+            let until = w.get("undoUntilMs").and_then(Value::as_i64);
+            let token = w
+                .get("undoToken")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            return Ok(WithdrawOutcome {
+                payload: json!({
+                    "pageId": id,
+                    "withdrawn": true,
+                    "undoUntilMs": until,
+                    "undoToken": token,
+                }),
+                schedule: None,
+            });
+        }
+    }
+
+    let now = now_ms();
+    let window = withdraw_undo_window_ms();
+    let undo_until_ms = now + window;
+    let undo_token = uuid::Uuid::new_v4().simple().to_string();
+    let retired_at = now_rfc3339();
+    let title = existing
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page")
+        .to_string();
+
+    let updated = update_record(dir, id, |record| {
+        if super::questions::answered_in(record) {
+            return None;
+        }
+        record["retiredAt"] = json!(retired_at);
+        record["withdrawn"] = json!({
+            "by": "user",
+            "at": retired_at,
+            "atMs": now,
+            "undoUntilMs": undo_until_ms,
+            "undoToken": undo_token,
+            "notifiedAt": Value::Null,
+        });
+        if let Some(obj) = record.as_object_mut() {
+            obj.remove("changeRequest");
+        }
+        Some(record.clone())
+    })
+    .ok_or_else(|| DomainStateError {
+        code: "conflict",
+        message: "Could not withdraw this page.".to_string(),
+    })?;
+
+    retire::remember_retired(id);
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let chats = chats_for_page(&db, id, &updated);
+        for (project_id, session_id) in &chats {
+            let _ = retire::note_retired_in_session(&db, project_id, session_id, id);
+            let _ =
+                crate::session_chat_open_questions::set_removed(state, project_id, session_id, id);
+        }
+        bump_and_emit_chats(state, &chats);
+    }
+
+    Ok(WithdrawOutcome {
+        payload: json!({
+            "pageId": id,
+            "title": title,
+            "withdrawn": true,
+            "undoUntilMs": undo_until_ms,
+            "undoToken": undo_token,
+        }),
+        schedule: Some((id.to_string(), undo_token, window.max(1) as u64)),
+    })
+}
+
+fn spawn_withdraw_timer(state: Arc<AppState>, page_id: String, undo_token: String, delay_ms: u64) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        finalize_user_withdrawal(state, page_id, undo_token).await;
+    });
+}
+
+/// `POST /api/undoWithdrawVisualPage` `{ pageId, undoToken? }`: reverses a user-initiated
+/// withdrawal within its 10-second Undo window (before the agent is notified), clearing
+/// `retired_memo()`, `sessionChatPagesRetired`, `sessionChatQuestionsRemoved`, and restoring
+/// `session_chat_resources` status to `"waiting"` with `draft` untouched.
+pub(crate) async fn handle_undo_withdraw_http(
+    state: &Arc<AppState>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let id = match page_id_from_rpc(body) {
+        Ok(id) => id,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let supplied_token = read_domain_rpc_params(body).ok().and_then(|p| {
+        p.get("undoToken")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let state_clone = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        undo_withdraw_page_sync(&state_clone, &id, supplied_token.as_deref())
+    })
+    .await;
+    match result {
+        Ok(Ok(payload)) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, payload),
+        ),
+        Ok(Err(error)) => domain_error_response(endpoint_path, request_id, error),
+        Err(_) => domain_error_response(
+            endpoint_path,
+            request_id,
+            DomainStateError {
+                code: "internalError",
+                message: "Could not undo the withdrawal.".to_string(),
+            },
+        ),
+    }
+}
+
+fn undo_withdraw_page_sync(
+    state: &AppState,
+    id: &str,
+    supplied_token: Option<&str>,
+) -> Result<Value, DomainStateError> {
+    let dir = &state.paths.root_dir;
+    let now = now_ms();
+    let restored = update_record(dir, id, |record| {
+        let w = record.get("withdrawn")?.as_object()?;
+        if w.get("by").and_then(Value::as_str) != Some("user") {
+            return None;
+        }
+        if !w.get("notifiedAt").is_none_or(Value::is_null) {
+            return None;
+        }
+        let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
+        if now > until + WITHDRAW_UNDO_GRACE_MS {
+            return None;
+        }
+        if let Some(expected) = w.get("undoToken").and_then(Value::as_str) {
+            if let Some(given) = supplied_token {
+                if given != expected {
+                    return None;
+                }
+            }
+        }
+        if let Some(obj) = record.as_object_mut() {
+            obj.remove("retiredAt");
+            obj.remove("withdrawn");
+        }
+        Some(record.clone())
+    })
+    .ok_or_else(|| DomainStateError {
+        code: "conflict",
+        message: "The 10-second Undo window has already ended.".to_string(),
+    })?;
+
+    // Reverse all in-memory & SQLite retirement state.
+    retire::forget_retired(id);
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let chats = chats_for_page(&db, id, &restored);
+        for (project_id, session_id) in &chats {
+            let _ = retire::unnote_retired_in_session(&db, project_id, session_id, id);
+            crate::session_chat_resources::restore_withdrawn_page(&db, project_id, session_id, id);
+            let _ = crate::session_chat_open_questions::unset_removed(
+                state, project_id, session_id, id,
+            );
+        }
+        bump_and_emit_chats(state, &chats);
+    }
+
+    Ok(json!({
+        "pageId": id,
+        "restored": true,
+    }))
+}
+
+/// Finalizes a user withdrawal after the 10-second Undo window expires: locks out further Undo,
+/// clears coordinator work waits, and records a passive `<ghostex-page-withdrawn>` note for the
+/// owning agent's next turn (zero wasted wake) or forwards to a remote computer.
+async fn finalize_user_withdrawal(state: Arc<AppState>, page_id: String, expected_token: String) {
+    let state_clone = state.clone();
+    let page_id_clone = page_id.clone();
+    let finalized = tokio::task::spawn_blocking(move || {
+        finalize_user_withdrawal_sync(&state_clone, &page_id_clone, &expected_token)
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let Some(FinalizedWithdraw {
+        remote_target,
+        title,
+    }) = finalized
+    else {
+        return;
+    };
+
+    if let Some((server_id, project_id, session_id)) = remote_target {
+        let safe_title = escape_attr(&title);
+        let message = format!(
+            "<ghostex-page-withdrawn page=\"{page_id}\" title=\"{safe_title}\">\nThe user withdrew this page. Stop waiting for its answers. If you still need them, ask again in a new page.\n</ghostex-page-withdrawn>"
+        );
+        let request_id = format!("visual-page-withdrawn-{page_id}");
+        let _ = crate::server::deliver_remote_page_answers(
+            &server_id,
+            &project_id,
+            &session_id,
+            message,
+            &request_id,
+            true,
+        )
+        .await;
+    }
+}
+
+struct FinalizedWithdraw {
+    remote_target: Option<(String, String, String)>,
+    title: String,
+}
+
+fn finalize_user_withdrawal_sync(
+    state: &AppState,
+    id: &str,
+    expected_token: &str,
+) -> Option<FinalizedWithdraw> {
+    let dir = &state.paths.root_dir;
+    let notified_at = now_rfc3339();
+    let record = update_record(dir, id, |record| {
+        let w = record.get_mut("withdrawn")?.as_object_mut()?;
+        if w.get("by").and_then(Value::as_str) != Some("user") {
+            return None;
+        }
+        if !w.get("notifiedAt").is_none_or(Value::is_null) {
+            return None;
+        }
+        let token = w
+            .get("undoToken")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !expected_token.is_empty() && token != expected_token {
+            return None;
+        }
+        w.insert("notifiedAt".to_string(), json!(notified_at));
+        w.remove("undoToken");
+        Some(record.clone())
+    })?;
+
+    let title = record
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page")
+        .to_string();
+    let mut remote_target = None;
+
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let chats = chats_for_page(&db, id, &record);
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        for (project_id, session_id) in &chats {
+            let _ = crate::session_needs_you::settle_done_statuses_for_page(
+                state, &db, &repo, project_id, session_id, id,
+            );
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                std::slice::from_ref(&id.to_string()),
+            );
+            crate::coordinators::clear_wait_for_withdrawn_page(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                id,
+            );
+        }
+
+        if let Some(target) = resolve_page_target(&db, state.metadata.server_id.as_str(), &record) {
+            if target.server_id != state.metadata.server_id.as_str() {
+                remote_target = Some((target.server_id, target.project_id, target.session_id));
+            } else if target.state != "closed" {
+                crate::session_chat_dismissed::record_withdrawn_page(
+                    &db,
+                    &target.project_id,
+                    &target.session_id,
+                    id,
+                    &title,
+                );
+                if let Some(coord) = target.coordinator {
+                    crate::coordinators::record_coordinator_digest(
+                        &db,
+                        &coord,
+                        &format!(
+                            "User withdrew Live page \"{title}\" (stopped waiting for its answers)"
+                        ),
+                    );
+                }
+            }
+        }
+        bump_and_emit_chats(state, &chats);
+    }
+
+    Some(FinalizedWithdraw {
+        remote_target,
+        title,
+    })
+}
+
+/// Resumes any pending 10-second withdrawal timers after a gxserver restart.
+pub(crate) fn resume_pending_withdrawals(state: Arc<AppState>) {
+    let dir = state.paths.root_dir.clone();
+    tokio::spawn(async move {
+        let pending = tokio::task::spawn_blocking(move || scan_pending_withdrawals(&dir))
+            .await
+            .unwrap_or_default();
+        let now = now_ms();
+        for (id, token, undo_until_ms) in pending {
+            let delay = (undo_until_ms - now).max(0) as u64;
+            spawn_withdraw_timer(state.clone(), id, token, delay);
+        }
+    });
+}
+
+fn scan_pending_withdrawals(state_dir: &Path) -> Vec<(String, String, i64)> {
+    let pages_dir = visual_pages_dir(state_dir);
+    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_page_id(stem) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let Some(w) = record.get("withdrawn").and_then(Value::as_object) else {
+            continue;
+        };
+        if w.get("by").and_then(Value::as_str) == Some("user")
+            && w.get("notifiedAt").is_none_or(Value::is_null)
+        {
+            let token = w
+                .get("undoToken")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
+            found.push((stem.to_string(), token, until));
+        }
+    }
+    found
+}
+
+/// `POST /api/requestVisualPageChanges` `{ pageId, note, draft?, pickedSoFar? }` (owner-only RPC).
+pub(crate) async fn handle_request_changes_http(
+    state: &Arc<AppState>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let id = match page_id_from_rpc(body) {
+        Ok(id) => id,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let params = match read_domain_rpc_params(body) {
+        Ok(p) => p,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let note = params
+        .get("note")
+        .or_else(|| params.get("text"))
+        .or_else(|| params.get("change"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let draft = params.get("draft").cloned();
+    let picked = params.get("pickedSoFar").cloned();
+    match request_page_changes(state, &id, note, draft, picked).await {
+        Ok(payload) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, payload),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+/// Pre-auth `POST /visual/<id>/request-changes` called from the Live page's inline bottom-bar
+/// drawer (plain-text JSON body, no CORS preflight, works on Desktop CEF, Mobile WebView
+/// including v11.2.1+, GPUI Web tabs, Catch up, and Files view).
+pub(crate) async fn submit_request_changes_http(
+    state: Arc<AppState>,
+    path: String,
+    body: Body,
+) -> RoutedResponse {
+    let Some(id) = request_changes_page_id(&path).map(str::to_string) else {
+        return json_page_reply(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "error": "No such page."}),
+        );
+    };
+    let Ok(bytes) = to_bytes(body, REQUEST_CHANGES_BODY_MAX_BYTES).await else {
+        return json_page_reply(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"ok": false, "error": "The change request is too large."}),
+        );
+    };
+    let parsed: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            return json_page_reply(
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "error": "Invalid JSON body."}),
+            );
+        }
+    };
+    let note = parsed
+        .get("note")
+        .or_else(|| parsed.get("change"))
+        .or_else(|| parsed.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let draft = parsed.get("draft").cloned();
+    let picked = parsed.get("pickedSoFar").cloned();
+    match request_page_changes(&state, &id, note, draft, picked).await {
+        Ok(mut payload) => {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("ok".to_string(), json!(true));
+            }
+            json_page_reply(StatusCode::OK, payload)
+        }
+        Err(error) => {
+            let status = match error.code {
+                "notFound" => StatusCode::NOT_FOUND,
+                "conflict" => StatusCode::CONFLICT,
+                "badRequest" => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            json_page_reply(status, json!({"ok": false, "error": error.message}))
+        }
+    }
+}
+
+fn json_page_reply(status: StatusCode, body: Value) -> RoutedResponse {
+    let response = (
+        status,
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        body.to_string(),
+    )
+        .into_response();
+    RoutedResponse {
+        endpoint_path: None,
+        response,
+    }
+}
+
+async fn request_page_changes(
+    state: &Arc<AppState>,
+    id: &str,
+    raw_note: String,
+    incoming_draft: Option<Value>,
+    incoming_picked: Option<Value>,
+) -> Result<Value, DomainStateError> {
+    let note: String = raw_note
+        .trim()
+        .chars()
+        .take(CHANGE_NOTE_MAX_CHARS)
+        .collect();
+    if note.is_empty() {
+        return Err(DomainStateError::bad_request(
+            "Write what you want the agent to change.",
+        ));
+    }
+
+    let state_clone = state.clone();
+    let id_clone = id.to_string();
+    let note_clone = note.clone();
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_change_request_sync(
+            &state_clone,
+            &id_clone,
+            &note_clone,
+            incoming_draft,
+            incoming_picked,
+        )
+    })
+    .await
+    .map_err(|_| DomainStateError {
+        code: "internalError",
+        message: "Could not send your change request.".to_string(),
+    })??;
+
+    // Deliver `<ghostex-page-change>` durably (background retry on offline remote / transient busy).
+    let deliver_state = state.clone();
+    let deliver_id = id.to_string();
+    let deliver_target = prepared.target.clone();
+    let deliver_message = prepared.message.clone();
+    let deliver_title = prepared.title.clone();
+    let deliver_req_ms = prepared.requested_at_ms;
+
+    let first_err = deliver_change_once(
+        &deliver_state,
+        &deliver_id,
+        &deliver_title,
+        &deliver_target,
+        &deliver_message,
+        deliver_req_ms,
+    )
+    .await
+    .err();
+
+    if let Some(err) = first_err {
+        // Schedule durable retries (important for offline remote computers or busy startup).
+        tokio::spawn(async move {
+            for wait in CHANGE_RETRY_DELAYS_SECS {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                // Stop retrying if page was already replaced, answered, or withdrawn.
+                let still_pending = read_record_shared(&deliver_state.paths.root_dir, &deliver_id)
+                    .is_some_and(|r| {
+                        r.pointer("/changeRequest/requestedAtMs")
+                            .and_then(Value::as_i64)
+                            == Some(deliver_req_ms)
+                            && !super::questions::answered_in(&r)
+                            && r.get("retiredAt").is_none()
+                    });
+                if !still_pending {
+                    return;
+                }
+                if deliver_change_once(
+                    &deliver_state,
+                    &deliver_id,
+                    &deliver_title,
+                    &deliver_target,
+                    &deliver_message,
+                    deliver_req_ms,
+                )
+                .await
+                .is_ok()
+                {
+                    let dir = deliver_state.paths.root_dir.clone();
+                    let pid = deliver_id.clone();
+                    let s2 = deliver_state.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let rec = update_record(&dir, &pid, |record| {
+                            if let Some(cr) = record
+                                .get_mut("changeRequest")
+                                .and_then(Value::as_object_mut)
+                            {
+                                cr.insert("targetState".to_string(), json!("sent"));
+                                return Some(record.clone());
+                            }
+                            None
+                        });
+                        if let (Some(rec), Ok(db)) =
+                            (rec, crate::storage::open_gxserver_database(&s2.paths))
+                        {
+                            let chats = chats_for_page(&db, &pid, &rec);
+                            bump_and_emit_chats(&s2, &chats);
+                        }
+                    })
+                    .await;
+                    return;
+                }
+            }
+            let _ = deliver_state.logger.log(crate::logging::GxserverLogInput {
+                level: crate::logging::LogLevel::Warn,
+                event: "visualPages.changeRequestDeliveryFailed".to_string(),
+                server_id: Some(deliver_state.metadata.server_id.clone()),
+                request_id: None,
+                client: None,
+                duration_ms: None,
+                error: Some(err),
+                details: Some(json!({ "pageId": deliver_id })),
+            });
+        });
+    }
+
+    Ok(json!({
+        "pageId": id,
+        "updating": true,
+        "requestedAtMs": prepared.requested_at_ms,
+        "targetTitle": prepared.target.title,
+        "targetState": prepared.target_state,
+        "computerName": prepared.target.computer_name,
+        "pickedCount": prepared.picked_count,
+    }))
+}
+
+struct PreparedChangeRequest {
+    title: String,
+    target: PageTargetInfo,
+    target_state: String,
+    message: String,
+    requested_at_ms: i64,
+    picked_count: usize,
+}
+
+fn prepare_change_request_sync(
+    state: &AppState,
+    id: &str,
+    note: &str,
+    incoming_draft: Option<Value>,
+    incoming_picked: Option<Value>,
+) -> Result<PreparedChangeRequest, DomainStateError> {
+    let dir = &state.paths.root_dir;
+    let Some(existing) = read_record(dir, id) else {
+        return Err(DomainStateError {
+            code: "notFound",
+            message: "No such page.".to_string(),
+        });
+    };
+    if super::questions::answered_in(&existing) {
+        return Err(DomainStateError {
+            code: "conflict",
+            message: "This page is already answered.".to_string(),
+        });
+    }
+    if existing.get("retiredAt").is_some()
+        || existing
+            .get("replacedBy")
+            .and_then(|r| r.get("id"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    {
+        return Err(DomainStateError {
+            code: "conflict",
+            message: "This page was already replaced or withdrawn.".to_string(),
+        });
+    }
+
+    let db =
+        crate::storage::open_gxserver_database(&state.paths).map_err(|e| DomainStateError {
+            code: "internalError",
+            message: e.to_string(),
+        })?;
+    let target = resolve_page_target(&db, state.metadata.server_id.as_str(), &existing)
+        .filter(|t| t.can_ask_for_changes)
+        .ok_or_else(|| DomainStateError {
+            code: "conflict",
+            message: "The original chat is closed.".to_string(),
+        })?;
+
+    let target_state = match target.state.as_str() {
+        "remote_offline" => "waiting_computer".to_string(),
+        "asleep" | "finished_reopen" => "waking".to_string(),
+        _ => "sent".to_string(),
+    };
+
+    let req_ms = now_ms();
+    let req_iso = now_rfc3339();
+    let title = existing
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page")
+        .to_string();
+
+    let updated = update_record(dir, id, |record| {
+        if super::questions::answered_in(record) || record.get("retiredAt").is_some() {
+            return None;
+        }
+        // Preserve/update the user's draft on disk so `draft_carry` carries picks onto the
+        // replacement page when the agent runs `ghostex show --replaces <id>`.
+        if let Some(draft) = incoming_draft {
+            if draft.is_object() {
+                record["draft"] = draft;
+                record["draftEditedAt"] = json!(req_ms);
+            }
+        }
+        record["changeRequest"] = json!({
+            "note": note,
+            "requestedAt": req_iso,
+            "requestedAtMs": req_ms,
+            "targetRef": target.target_ref(),
+            "targetTitle": target.title,
+            "targetState": target_state,
+            "computerName": target.computer_name,
+        });
+        Some(record.clone())
+    })
+    .ok_or_else(|| DomainStateError {
+        code: "conflict",
+        message: "Could not record the change request on this page.".to_string(),
+    })?;
+
+    let picked_map = extract_picked_so_far(dir, id, &updated, incoming_picked);
+    let picked_count = picked_map.len();
+    let message = format_change_request_message(id, &title, note, &picked_map);
+
+    // Move coordinator work item back to In progress and note an Updating coming page.
+    let chats = chats_for_page(&db, id, &updated);
+    for (project_id, session_id) in &chats {
+        let key = (project_id.clone(), session_id.clone());
+        if crate::coordinators::read_coordinator(&db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            crate::coordinators::resume_item_for_page_update(&db, &key, id);
+            let builder = (target.project_id.clone(), target.session_id.clone());
+            let builder_server = (target.server_id != state.metadata.server_id.as_str())
+                .then_some(target.server_id.as_str());
+            let _ = crate::coordinators::add_coming_page(
+                &db,
+                &key,
+                builder_server,
+                &builder,
+                &title,
+                note,
+                "updating",
+            );
+        }
+    }
+    bump_and_emit_chats(state, &chats);
+
+    Ok(PreparedChangeRequest {
+        title,
+        target,
+        target_state,
+        message,
+        requested_at_ms: req_ms,
+        picked_count,
+    })
+}
+
+fn extract_picked_so_far(
+    state_dir: &Path,
+    id: &str,
+    record: &Value,
+    incoming_picked: Option<Value>,
+) -> Map<String, Value> {
+    if let Some(Value::Object(map)) = incoming_picked {
+        let mut clean = Map::new();
+        for (k, v) in map {
+            if !is_empty_pick(&v) {
+                clean.insert(k, v);
+            }
+        }
+        return clean;
+    }
+    let Some(kit) = record.pointer("/draft/kit").and_then(Value::as_object) else {
+        return Map::new();
+    };
+    let questions = super::questions::stored_page_questions(state_dir, id);
+    let mut clean = Map::new();
+    for (k, v) in kit {
+        if k == "seen" || is_empty_pick(v) {
+            continue;
+        }
+        // Prefer the question's tag when available, matching the options page wire example.
+        let key = questions
+            .as_deref()
+            .and_then(|qs| qs.iter().find(|q| q.key == *k))
+            .and_then(|q| (!q.tag.is_empty()).then(|| q.tag.clone()))
+            .unwrap_or_else(|| k.clone());
+        clean.insert(key, v.clone());
+    }
+    clean
+}
+
+fn is_empty_pick(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => {
+            let t = s.trim();
+            t.is_empty() || t == ghostex_gx_visual::questions::SKIPPED
+        }
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
+fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn format_change_request_message(
+    id: &str,
+    title: &str,
+    note: &str,
+    picked: &Map<String, Value>,
+) -> String {
+    let mut body = Map::new();
+    body.insert("change".to_string(), json!(note));
+    if !picked.is_empty() {
+        body.insert("picked so far".to_string(), Value::Object(picked.clone()));
+    }
+    let payload = serde_json::to_string_pretty(&Value::Object(body)).unwrap_or_default();
+    let keep_line = if picked.is_empty() {
+        ""
+    } else {
+        "\nKeep the picks above where the new page asks the same question."
+    };
+    format!(
+        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\n</ghostex-page-change>",
+        escape_attr(title),
+    )
+}
+
+async fn deliver_change_once(
+    state: &Arc<AppState>,
+    id: &str,
+    page_title: &str,
+    target: &PageTargetInfo,
+    message: &str,
+    requested_at_ms: i64,
+) -> Result<(), String> {
+    let request_id = format!("{CHANGE_DELIVERY_PREFIX}{id}-{requested_at_ms}");
+    if target.server_id != state.metadata.server_id.as_str() {
+        return crate::server::deliver_remote_page_answers(
+            &target.server_id,
+            &target.project_id,
+            &target.session_id,
+            message.to_string(),
+            &request_id,
+            true,
+        )
+        .await;
+    }
+
+    let thread_key = (target.project_id.clone(), target.session_id.clone());
+    let reopen_plan = if target.is_thread_direct && !target.is_lead {
+        crate::session_chat_send::plan_page_answer_reopen(state, &thread_key, now_ms()).await
+    } else {
+        None
+    };
+
+    let (error, _) = super::answers::deliver_message(
+        state,
+        target.project_id.clone(),
+        target.session_id.clone(),
+        message.to_string(),
+        request_id.clone(),
+        true,
+        false,
+    )
+    .await;
+    if let Some(error) = error {
+        return Err(super::delivery::plain_reason(&error));
+    }
+
+    if let Some(plan) = reopen_plan {
+        let reopened = crate::session_chat_send::apply_page_answer_reopen(
+            state,
+            plan,
+            message.to_string(),
+            request_id,
+        )
+        .await;
+        if let Some(coord) = target.coordinator.clone() {
+            let state_clone = state.clone();
+            let page_title = page_title.to_string();
+            let worker_title = target.title.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = crate::storage::open_gxserver_database(&state_clone.paths) {
+                    let reopened_note = if reopened { ", which it reopened" } else { "" };
+                    crate::coordinators::record_coordinator_digest(
+                        &db,
+                        &coord,
+                        &format!(
+                            "User asked for changes on Live page \"{page_title}\" (sent straight to thread \"{worker_title}\"{reopened_note})"
+                        ),
+                    );
+                }
+            })
+            .await;
+        }
+    } else if target.is_thread_direct && !target.is_lead {
+        if let Some(coord) = target.coordinator.clone() {
+            let state_clone = state.clone();
+            let page_title = page_title.to_string();
+            let worker_title = target.title.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = crate::storage::open_gxserver_database(&state_clone.paths) {
+                    crate::coordinators::record_coordinator_digest(
+                        &db,
+                        &coord,
+                        &format!(
+                            "User asked for changes on Live page \"{page_title}\" (sent straight to thread \"{worker_title}\")"
+                        ),
+                    );
+                }
+            })
+            .await;
+        }
+    }
+
+    Ok(())
+}
+
+/// Auto-clears stuck `Updating` (`changeRequest`) state on pages whose target session finished a
+/// turn after `requestedAtMs` without publishing a replacement (mirrors `coming_pages.rs`
+/// `"stopped"` handling so `In progress` never stays stuck forever).
+pub(crate) fn clear_stale_change_requests_for_session(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    latest_assistant_ms: Option<i64>,
+) {
+    let Some(assistant_ms) = latest_assistant_ms else {
+        return;
+    };
+    let target_ref = format!("{}:{project_id}:{session_id}", state.metadata.server_id);
+    let now = now_ms();
+    let dir = &state.paths.root_dir;
+    let pages_dir = visual_pages_dir(dir);
+    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
+        return;
+    };
+    let mut cleared_chats: Vec<(String, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_page_id(stem) {
+            continue;
+        }
+        let Some(record) = read_record_shared(dir, stem) else {
+            continue;
+        };
+        let Some(cr) = record.get("changeRequest").and_then(Value::as_object) else {
+            continue;
+        };
+        if cr.get("targetRef").and_then(Value::as_str) != Some(target_ref.as_str()) {
+            continue;
+        }
+        if cr.get("targetState").and_then(Value::as_str) == Some("waiting_computer") {
+            continue;
+        }
+        let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
+        if req_ms <= 0 || assistant_ms <= req_ms || now < req_ms + 5_000 {
+            continue;
+        }
+        let cleared = update_record(dir, stem, |rec| {
+            let current_req = rec
+                .pointer("/changeRequest/requestedAtMs")
+                .and_then(Value::as_i64);
+            if current_req != Some(req_ms) {
+                return None;
+            }
+            rec.as_object_mut()?.remove("changeRequest");
+            Some(rec.clone())
+        });
+        if let Some(rec) = cleared {
+            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+                for chat in chats_for_page(&db, stem, &rec) {
+                    if !cleared_chats.contains(&chat) {
+                        cleared_chats.push(chat);
+                    }
+                }
+            }
+        }
+    }
+    if !cleared_chats.is_empty() {
+        bump_and_emit_chats(state, &cleared_chats);
+    }
+}
+
+/// Strips `<ghostex-page-change>...</ghostex-page-change>` and
+/// `<ghostex-page-withdrawn>...</ghostex-page-withdrawn>` envelopes from `text` so coordinator
+/// request tracking does not record them as raw user requests (`R<n>`).
+pub(crate) fn strip_page_action_envelopes(text: &str) -> String {
+    let mut out = strip_tag_block(text, "<ghostex-page-change", "</ghostex-page-change>");
+    out = strip_tag_block(&out, "<ghostex-page-withdrawn", "</ghostex-page-withdrawn>");
+    out
+}
+
+fn strip_tag_block(text: &str, open: &str, close: &str) -> String {
+    if !text.contains(open) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(open) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        match after.find(close) {
+            Some(end) => rest = &after[end + close.len()..],
+            None => {
+                out.push_str(after);
+                return out;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}

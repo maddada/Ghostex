@@ -963,8 +963,43 @@ pub fn settle_change(
         .panels
         .board_change_requests
         .remove(&request_id)?;
-    if answer.is_ok() {
+    if let Ok(result) = answer {
         match pending {
+            crate::state::PendingBoardChange::WithdrawPage { id_lower, .. } => {
+                if let Some(entry) = state
+                    .extras
+                    .panels
+                    .pending_page_withdrawals
+                    .get_mut(&id_lower)
+                {
+                    if let Some(until) = result.get("undoUntilMs").and_then(Value::as_i64) {
+                        entry.undo_until_ms = until;
+                    }
+                    if let Some(tok) = result.get("undoToken").and_then(Value::as_str) {
+                        entry.undo_token = Some(tok.to_string());
+                    }
+                }
+                state.core.request_publish();
+            }
+            crate::state::PendingBoardChange::RequestPageChanges { id_lower, .. } => {
+                if let Some(entry) = state.extras.panels.pending_page_updates.get_mut(&id_lower) {
+                    if let Some(t) = result.get("targetTitle").and_then(Value::as_str) {
+                        entry.target_title = t.to_string();
+                    }
+                    if let Some(s) = result.get("targetState").and_then(Value::as_str) {
+                        entry.target_state = s.to_string();
+                    }
+                    entry.computer_name = result
+                        .get("computerName")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    if let Some(ms) = result.get("requestedAtMs").and_then(Value::as_i64) {
+                        entry.requested_at_ms = ms;
+                    }
+                }
+                state.core.request_publish();
+            }
             crate::state::PendingBoardChange::SnoozeWorkAsk { key, .. }
             | crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, .. } => {
                 let updated_owner =
@@ -1188,6 +1223,53 @@ pub fn settle_change(
             state.extras.panels.being_built.dropped.remove(&id);
             state.core.request_publish();
             "Not dropped"
+        }
+        crate::state::PendingBoardChange::WithdrawPage { id_lower, previous } => {
+            match previous {
+                Some(prev) => {
+                    state
+                        .extras
+                        .panels
+                        .pending_page_withdrawals
+                        .insert(id_lower, prev);
+                }
+                None => {
+                    state
+                        .extras
+                        .panels
+                        .pending_page_withdrawals
+                        .remove(&id_lower);
+                }
+            }
+            state.core.request_publish();
+            "Page not withdrawn"
+        }
+        crate::state::PendingBoardChange::UndoWithdrawPage { id_lower, previous } => {
+            if let Some(prev) = previous {
+                state
+                    .extras
+                    .panels
+                    .pending_page_withdrawals
+                    .insert(id_lower, prev);
+            }
+            state.core.request_publish();
+            "Could not undo withdrawal"
+        }
+        crate::state::PendingBoardChange::RequestPageChanges { id_lower, previous } => {
+            match previous {
+                Some(prev) => {
+                    state
+                        .extras
+                        .panels
+                        .pending_page_updates
+                        .insert(id_lower, prev);
+                }
+                None => {
+                    state.extras.panels.pending_page_updates.remove(&id_lower);
+                }
+            }
+            state.core.request_publish();
+            "Change request not sent"
         }
     };
     effects.push(crate::effect::Effect::Toast {

@@ -247,6 +247,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "1062d84958c4d615",
         changes: "- **Inbox-only chat policy (stop narrating in chat):** the user reads their Inbox, not chat. On every internal wake (thread reports, thread notes, pipeline checks, peer messages, reminders), never narrate merges, releases, reboots, or progress in chat: put any user-facing update into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (now folded in Quiet View with zero unread dot).\n- **1-line start confirmations, catches go to Pings:** after starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare `W<n>`). If there is a catch, offline computer, or approval needed, put it in Inbox > **Pings** (`item ask` / `needs-you add`) instead of extra chat lines.\n- **Direct answers & zero `Needs you:` footers:** quick factual questions the user typed directly may get a 1-2 line chat reply; any answer with steps, instructions, or research goes to Inbox with `ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>]` (or a Live page). Stop writing `Needs you:`, `Blocked:`, `Done:`, `In progress:`, or `Since last time:` sections in chat altogether, even if earlier turns or compaction summaries had them.",
     },
+    CoordinatorRelease {
+        version: "2.36",
+        instructions: "6ab295552df809d4",
+        changes: "- **User Live page requests (`<ghostex-page-change>` and `<ghostex-page-withdrawn>`):** when the user asks for changes on a Live page, Ghostex sends `<ghostex-page-change>` with their note, picks so far, and the exact `ghostex show <file.html> --replaces <old-id>` command; revise the page, keep any picks where the same question still applies, and publish with `--replaces <old-id>` (their draft carries over automatically). When the user withdraws a page, Ghostex delivers `<ghostex-page-withdrawn>` passively so you stop waiting for its answers without re-asking unless still needed.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
