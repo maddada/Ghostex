@@ -29,6 +29,11 @@ on:
         required: false
         default: ''
         type: string
+      urgent:
+        description: Mark the update urgent so phones surface the Sessions header Update pill immediately instead of applying silently on a break or cold start
+        required: false
+        default: false
+        type: boolean
       dry_run:
         description: Export, check and sign everything but upload nothing
         required: false
@@ -83,10 +88,14 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           WHATS_NEW: ${{ inputs.whats_new }}
+          URGENT: ${{ inputs.urgent }}
         run: |
+          extra_args=()
+          if [ -n "$WHATS_NEW" ]; then extra_args+=(--whats-new "$WHATS_NEW"); fi
+          if [ "$URGENT" = true ]; then extra_args+=(--urgent); fi
           node tooling/release-mobile/ota-release.mjs check \
             --platform "$PLATFORMS" --expected-sha "$EXPECTED_SHA" --plan-out build/ota-plan.json \
-            ${WHATS_NEW:+--whats-new "$WHATS_NEW"}
+            "${extra_args[@]}"
       # The same page and cache key as the Android release job (release-gpui-android.yml).
       - name: Restore the chat core page
         id: chat_core_page_cache
@@ -116,9 +125,11 @@ jobs:
         env:
           VERSION: ${{ steps.check.outputs.version }}
           PLATFORMS: ${{ inputs.platforms }}
+          URGENT: ${{ inputs.urgent }}
         run: |
           GHOSTEX_OTA_WHATS_NEW="$(node -p 'JSON.stringify(require("./build/ota-plan.json").whatsNew ?? [])')"
           export GHOSTEX_OTA_WHATS_NEW
+          if [ "$URGENT" = true ]; then export GHOSTEX_OTA_URGENT=1; else export GHOSTEX_OTA_URGENT=0; fi
           tooling/release-mobile/ota-export.sh "$VERSION" build/ota
           # ota-export.sh always exports both; publish only the platforms asked for.
           for platform in android ios; do

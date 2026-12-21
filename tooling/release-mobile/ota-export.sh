@@ -43,6 +43,7 @@ export GHOSTEX_ANDROID_SELF_UPDATE=1
 GIT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 MOBILE_SHA="$(git -C "$MOBILE_ROOT" rev-parse HEAD)"
 WHATS_NEW="${GHOSTEX_OTA_WHATS_NEW:-[]}"
+URGENT="${GHOSTEX_OTA_URGENT:-0}"
 
 cd "$REPO_ROOT"
 node apps/mobile/app/scripts/generate-chat-agents.mjs
@@ -87,11 +88,12 @@ for platform in android ios; do
 	bunx expo export --platform "$platform" --output-dir "$dir/export"
 	bunx expo config --type public --json >"$dir/expo-config.json"
 	runtime="$(node scripts/ota-runtime-version.js "$platform")"
-	PLATFORM="$platform" RUNTIME="$runtime" GIT_SHA="$GIT_SHA" MOBILE_SHA="$MOBILE_SHA" WHATS_NEW="$WHATS_NEW" \
+	PLATFORM="$platform" RUNTIME="$runtime" GIT_SHA="$GIT_SHA" MOBILE_SHA="$MOBILE_SHA" WHATS_NEW="$WHATS_NEW" URGENT="$URGENT" \
 		LIB="$SCRIPT_DIR/ota-release-lib.mjs" node --input-type=module -e '
-		const { PLATFORM, RUNTIME, GHOSTEX_RELEASE_VERSION, GIT_SHA, MOBILE_SHA, WHATS_NEW, LIB } = process.env;
+		const { PLATFORM, RUNTIME, GHOSTEX_RELEASE_VERSION, GIT_SHA, MOBILE_SHA, WHATS_NEW, URGENT, LIB } = process.env;
 		const { parseWhatsNew } = await import(LIB);
-		const info = { platform: PLATFORM, runtimeVersion: RUNTIME, version: GHOSTEX_RELEASE_VERSION, gitSha: GIT_SHA, mobileSha: MOBILE_SHA, whatsNew: parseWhatsNew(WHATS_NEW) };
+		const urgency = URGENT === "1" || URGENT === "true" ? "urgent" : undefined;
+		const info = { platform: PLATFORM, runtimeVersion: RUNTIME, version: GHOSTEX_RELEASE_VERSION, gitSha: GIT_SHA, mobileSha: MOBILE_SHA, whatsNew: parseWhatsNew(WHATS_NEW), ...(urgency ? { urgency } : {}) };
 		process.stdout.write(JSON.stringify(info, null, 2) + "\n");
 	' >"$dir/ota.json"
 	echo "Exported the $platform update for Ghostex $VERSION, runtime $runtime"
