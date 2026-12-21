@@ -1,6 +1,6 @@
 //! `/api/readConnectorsMap`: Settings > Connectors' answer, per workspace: which services each
 //! agent account reaches and how (through the hub, as its Claude login's own claude.ai connector,
-//! or from its own MCP settings), and what the agents' own settings hold, with Move to hub where a
+//! or from its own MCP settings), and what the agents' own settings hold, with Share with all agents where a
 //! hub source can take it. Computed here so the desktop, the web build and the phone show the same
 //! map; read-only, and never waits on Composio.
 //!
@@ -152,8 +152,9 @@ struct HubService {
     sources: BTreeSet<String>,
     /// Reached by every agent's environment (gh, gws), not only the agents with the hub's tools.
     every_agent: bool,
-    /// The Composio app that holds it, for Settings' Disconnect.
-    composio_app: Option<String>,
+    /// The Composio apps that hold it (Jira and Confluence are both Atlassian), for Settings'
+    /// Disconnect.
+    composio_apps: Vec<String>,
     /// The remote MCP server connections that reach it (their ids), for Sign in again and Remove.
     connection_ids: Vec<String>,
 }
@@ -182,7 +183,9 @@ fn hub_services(
 ) -> BTreeMap<String, HubService> {
     let mut hub: BTreeMap<String, HubService> = BTreeMap::new();
     for slug in super::super::api::composio_connected_apps(&state.paths, workspace) {
-        add_to_hub(&mut hub, &slug, "", "Composio", false).composio_app = Some(slug.clone());
+        add_to_hub(&mut hub, &slug, "", "Composio", false)
+            .composio_apps
+            .push(slug.clone());
     }
     if executor.get("usable").and_then(Value::as_bool) == Some(true) {
         for app in executor
@@ -288,7 +291,7 @@ fn workspace_map(
             "name": service_label,
             "sources": hub_service.map(|hub| hub.sources.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
             "inHub": hub_service.is_some(),
-            "composioApp": hub_service.and_then(|hub| hub.composio_app.clone()),
+            "composioApps": hub_service.map(|hub| hub.composio_apps.clone()).unwrap_or_default(),
             "connectionIds": hub_service.map(|hub| hub.connection_ids.clone()).unwrap_or_default(),
             "cells": cells,
             "claudeMissing": claude_missing,
@@ -323,7 +326,7 @@ fn workspace_map(
                 "path": settings.path.to_string_lossy(),
                 "secretsInline": server.secrets_inline,
                 "inHub": in_hub,
-                // Move to hub: connect the service on the hub (its own server where it has one
+                // Share with all agents (`moveToHub`): connect the service on the hub (its own server where it has one
                 // the hub can sign in to, else Composio). The agent keeps its own copy (Q2122);
                 // `removeHint` is the command that would remove it (Ghostex never edits an
                 // agent's files).

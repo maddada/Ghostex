@@ -15,7 +15,10 @@ use super::look::{
 };
 use super::view::View;
 use super::widgets::{detail, note_row};
-use gpui::{AnyElement, Context, Div, SharedString, Window};
+use gpui::{
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window,
+};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -125,6 +128,14 @@ impl ConnectorsTab {
             ) {
                 sections.push(("map".to_string(), section));
             }
+            // Approvals and Sign-ins come from the connectors read, which works without the map.
+            let connectors = self.connectors.clone();
+            for workspace in super::data::workspaces(connectors.as_ref()) {
+                let id = text(&workspace, "workspaceId");
+                if let Some(section) = self.approvals_section(p, &workspace, cx) {
+                    sections.push((format!("{id}-approvals"), section));
+                }
+            }
             return sections;
         };
         let workspaces = super::data::workspaces(Some(&map));
@@ -198,27 +209,49 @@ impl ConnectorsTab {
             {
                 let connection_id = text(&connection, "id");
                 let busy = self.is_busy(&id, &format!("server-sign-in-{connection_id}"));
+                let removing = self.is_busy(&id, &format!("server-remove-{connection_id}"));
                 let (target, reference) = (id.clone(), connection_id.clone());
+                let sign_in = settings_button(
+                    p,
+                    SharedString::from(format!("connectors-attention-{id}-server-{connection_id}")),
+                    if busy { "Opening…" } else { "Sign in again" },
+                    None,
+                    ButtonVariant::Primary,
+                    offline || busy,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.server_sign_in(&target, &reference, cx)
+                    },
+                    cx,
+                );
+                // A connection that never finished signing in has no app page (it reaches no
+                // agent yet), so it is removed from here.
+                let (target, reference) = (id.clone(), connection_id.clone());
+                let remove = settings_button(
+                    p,
+                    SharedString::from(format!(
+                        "connectors-attention-{id}-server-remove-{connection_id}"
+                    )),
+                    if removing { "Removing…" } else { "Remove" },
+                    None,
+                    ButtonVariant::Outline,
+                    offline || removing,
+                    None,
+                    move |page: &mut Self, _window, cx| page.server_remove(&target, &reference, cx),
+                    cx,
+                );
                 rows.push(settings_list_item_wrapped_with_status(
                     p,
                     ListItemStatus::Warning,
                     prefix(format!("{} needs a new sign-in", text(&connection, "name"))),
                     detail("Agents can't use it until you sign in again."),
-                    Some(settings_button(
-                        p,
-                        SharedString::from(format!(
-                            "connectors-attention-{id}-server-{connection_id}"
-                        )),
-                        if busy { "Opening…" } else { "Sign in again" },
-                        None,
-                        ButtonVariant::Primary,
-                        offline || busy,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.server_sign_in(&target, &reference, cx)
-                        },
-                        cx,
-                    )),
+                    Some(
+                        gpui_component::h_flex()
+                            .gap(gpui::px(8.0))
+                            .child(remove)
+                            .child(sign_in)
+                            .into_any_element(),
+                    ),
                 ));
             }
             if workspace

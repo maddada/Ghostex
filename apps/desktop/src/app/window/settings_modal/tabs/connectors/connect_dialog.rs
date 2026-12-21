@@ -194,13 +194,17 @@ impl ConnectorsTab {
             .map(|service| {
                 let id = text(service, "id");
                 let pick = id.clone();
-                let control = if shared.contains(&id) {
+                let added = shared.contains(&id);
+                // A service's own server can hold a second account ("Linear · clients"), so a
+                // shared one still offers Add another; the other ways hold one per workspace.
+                let another = added && text(service, "path") == "server";
+                let control = if added && !another {
                     super::look::trailing(p, "Added")
                 } else {
                     settings_button(
                         p,
                         SharedString::from(format!("connectors-connect-pick-{id}")),
-                        "Connect",
+                        if another { "Add another" } else { "Connect" },
                         None,
                         ButtonVariant::Outline,
                         false,

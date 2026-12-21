@@ -263,12 +263,16 @@ fn own_reach(
             .filter_map(Value::as_str)
             .collect();
         let label = text(agent, "/label");
+        // Both load only when the hub shares it as well (Q2122).
+        let both = if ways.contains(&"hub") {
+            " too (both load)"
+        } else {
+            ""
+        };
         if ways.contains(&"claudeAi") {
-            reach.push(format!(
-                "{label}: its own claude.ai connector too (both load)"
-            ));
+            reach.push(format!("{label}: its own claude.ai connector{both}"));
         } else if ways.contains(&"own") {
-            reach.push(format!("{label}: its own MCP settings"));
+            reach.push(format!("{label}: its own MCP settings{both}"));
         }
     }
     reach
@@ -573,7 +577,7 @@ pub(super) fn setup(
             Ok(())
         }
         "custom" => Err(CliError::Other(format!(
-            "A server by its address is added by the user. Open it for them with `ghostex connectors open services` (Connect a service… > Custom MCP server) and tell them the address, {}.",
+            "A server by its address is added by the user. Open it for them with `ghostex connectors open services` (Connect app > Custom MCP server) and tell them the address, {}.",
             service.id
         ))),
         _ => setup_composio(&service, &workspace, params, flags, open, open_in_browser, &check),

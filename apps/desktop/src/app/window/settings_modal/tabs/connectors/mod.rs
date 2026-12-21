@@ -327,7 +327,7 @@ impl Render for ConnectorsTab {
             blocks.push(PageBlock::plain(static_note(
                 &p,
                 format!(
-                    "For Executor, select {} in the computer picker above.",
+                    "For Executor, select {} in the computer picker at the top of Sign-ins.",
                     data::text(main, "name")
                 ),
                 false,

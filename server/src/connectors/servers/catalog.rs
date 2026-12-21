@@ -158,6 +158,14 @@ pub(crate) const KNOWN_SERVICES: &[KnownService] = &[
         why: "Connect Google Drive through Composio to share it with this workspace.",
     },
     KnownService {
+        id: "outlook",
+        name: "Outlook",
+        path: Path::Composio,
+        url: None,
+        composio_app: Some("outlook"),
+        why: "Connect Outlook through Composio to share it with this workspace.",
+    },
+    KnownService {
         id: "discord",
         name: "Discord",
         path: Path::Composio,

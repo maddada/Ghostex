@@ -154,14 +154,36 @@ impl ConnectorsTab {
         let offline = !self.rpc_available(cx);
         let read = self.connectors_workspace(workspace_id);
         let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(slug) = row.get("composioApp").and_then(Value::as_str) {
+        let composio_apps: Vec<String> = list(row, "composioApps")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        let several = composio_apps.len() > 1;
+        for slug in &composio_apps {
+            let slug = slug.as_str();
             let busy = self.is_busy(workspace_id, &format!("composio-disconnect-{slug}"));
             let (target, app) = (workspace_id.to_string(), slug.to_string());
             rows.push(settings_list_item(
                 p,
                 Some(ListItemStatus::Success),
                 None,
-                "Composio",
+                if several {
+                    // Jira and Confluence both share as Atlassian: name which one each is.
+                    let name = read
+                        .as_ref()
+                        .and_then(|read| read.get("composio"))
+                        .map(|composio| list(composio, "apps"))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|app| text(app, "slug") == slug)
+                        .map(|app| text(&app, "name"))
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| slug.to_string());
+                    format!("Composio · {name}")
+                } else {
+                    "Composio".to_string()
+                },
                 Some(detail("Signed in once on Composio for every agent here.")),
                 Some(settings_button(
                     p,
