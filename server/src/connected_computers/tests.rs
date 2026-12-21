@@ -6,6 +6,7 @@ use super::*;
 /// The registry is one per process, so the tests that write to it run one at a time.
 pub(crate) fn reset() {
     registry::reset_for_tests();
+    pairs::reset_for_tests();
 }
 
 pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {

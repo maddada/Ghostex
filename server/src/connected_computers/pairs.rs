@@ -1,0 +1,2118 @@
+//! CDXC:RemotePairing 2026-12-20 DECISION:
+//! Q2061, direct with the main computer as backup. Each computer's owner
+//! authorizes the same pair. The main computer copies encrypted bytes only.
+//! A pair never turns into an SSH login, an owner token or a chain of relays.
+use super::{registry, relay};
+use crate::{
+    paths::GxserverPaths,
+    security::{Principal, SecurityState},
+};
+use anyhow::{bail, ensure, Context, Result};
+use ghostex_pair_route::{Connections, End, Handler, Identity, Pair, Permit, RevokeKind};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    net::{IpAddr, TcpListener},
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+pub(crate) const ENDPOINT: &str = "/api/approvedComputerPair";
+pub(crate) const OWNER_SESSION_HEADER: &str = "x-ghostex-owner-session";
+const UPDATE: &str =
+    "Update Ghostex on all three computers to use direct connections with a backup.";
+type Id = [u8; 32];
+type Reply = (u16, Option<String>, Vec<u8>);
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    pair: Pair,
+    hub_id: String,
+    hub_name: String,
+    // CDXC:RemotePairing 2026-12-20 DECISION: New pairs are opt-in. Keep the
+    // pair and its veto even if a saved switch is missing or malformed.
+    #[serde(default, deserialize_with = "explicit_access")]
+    enabled: bool,
+    #[serde(default)]
+    local: Option<Identity>,
+    #[serde(default)]
+    backup_removed: bool,
+    #[serde(default)]
+    saved_hub: Option<String>,
+    #[serde(default)]
+    saved_other: Option<String>,
+    #[serde(default)]
+    settings_recovery: Option<String>,
+    #[serde(default)]
+    saved_ends: [Option<String>; 2],
+    #[serde(default)]
+    hub_owner_device_id: Option<String>,
+    #[serde(default)]
+    hub_paired_device_id: Option<String>,
+}
+fn explicit_access<'de, D: serde::Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(input)?.as_bool() == Some(true))
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalNode {
+    server_id: String,
+    name: String,
+    address: std::net::SocketAddr,
+}
+impl<'de> Deserialize<'de> for LocalNode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Direct {
+                #[serde(rename = "serverId")]
+                server_id: String,
+                name: String,
+                address: std::net::SocketAddr,
+            },
+            Legacy {
+                public: LegacyPublic,
+            },
+        }
+        #[derive(Deserialize)]
+        struct LegacyPublic {
+            #[serde(rename = "serverId")]
+            server_id: String,
+            name: String,
+            address: std::net::SocketAddr,
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Direct {
+                server_id,
+                name,
+                address,
+            } => Ok(Self {
+                server_id,
+                name,
+                address,
+            }),
+            Wire::Legacy { public } => Ok(Self {
+                server_id: public.server_id,
+                name: public.name,
+                address: public.address,
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PendingRemoval {
+    id: Id,
+    servers: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Store {
+    me: LocalNode,
+    entries: Vec<Entry>,
+    #[serde(skip)]
+    pending: Option<(Identity, Id, Instant)>,
+    #[serde(default)]
+    retired: std::collections::BTreeSet<Id>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_removals: Vec<PendingRemoval>,
+    #[serde(default)]
+    known_machines: BTreeMap<String, String>,
+}
+struct State {
+    path: PathBuf,
+    paths: GxserverPaths,
+    data: Store,
+    connections: Arc<Connections>,
+}
+static NODE: Mutex<Option<State>> = Mutex::new(None);
+static INIT: Mutex<()> = Mutex::new(());
+static RESTORE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn node() -> std::sync::MutexGuard<'static, Option<State>> {
+    NODE.lock().unwrap_or_else(|e| e.into_inner())
+}
+#[cfg(test)]
+pub(crate) fn reset_for_tests() {
+    let old = node().take();
+    if let Some(state) = old {
+        state.connections.close_all();
+    }
+    RESTORE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
+    tickets().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+// Other settings readers may already have replaced damaged bytes with an
+// older backup or defaults. Require a fresh switch-on after that repair.
+fn settings_recovery(paths: &GxserverPaths) -> Option<String> {
+    let path = crate::shared_settings_file::shared_settings_path(paths);
+    ghostex_paths::settings_file::newest_corrupt_copy(&path)
+        .and_then(|p| p.file_name()?.to_str().map(str::to_owned))
+}
+
+/// Persistent Agent-access veto check that survives desktop close, 180s lease expiry and restarts.
+/// Fails closed if `server-links.json`, `native-sidebar-settings.json`, or server-id mapping files
+/// exist but cannot be read or parsed.
+fn access_permitted(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    recovery: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> bool {
+    access_check(paths, server_id, saved_other, recovery, known_machines).is_ok()
+}
+
+// Keep error details in the owner's switch-on response. Peer calls get
+// only the boolean decision, never a list of saved computer names.
+fn access_check(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    recovery: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> Result<(), Option<String>> {
+    saved_access_check(paths, server_id, saved_other, recovery, known_machines)?;
+    let links = crate::remote_access::server_links::read_checked(paths).map_err(|_| None)?;
+    if !registry::switch_permits(server_id) || links.access_off.contains(server_id) {
+        return Err(None);
+    }
+    Ok(())
+}
+
+fn saved_access_check(
+    paths: &GxserverPaths,
+    server_id: &str,
+    saved_other: Option<&str>,
+    recovery: Option<&str>,
+    known_machines: &BTreeMap<String, String>,
+) -> Result<(), Option<String>> {
+    let path = crate::shared_settings_file::shared_settings_path(paths);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(None),
+    };
+    if settings_recovery(paths).as_deref() != recovery {
+        return Err(None);
+    }
+    let Some(bytes) = bytes else {
+        return (saved_other.is_none() && !known_machines.contains_key(server_id))
+            .then_some(())
+            .ok_or(None);
+    };
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let Ok(Value::Object(settings)) = serde_json::from_slice(bytes) else {
+        return Err(None);
+    };
+    let Some(machines) = settings.get("remoteMachines") else {
+        return (saved_other.is_none() && !known_machines.contains_key(server_id))
+            .then_some(())
+            .ok_or(None);
+    };
+    let Some(rows) = machines.as_array() else {
+        return Err(None);
+    };
+    let mut identities = registry::registered_machine_ids();
+    if let Some(mid) = saved_other {
+        identities.push((mid.to_owned(), server_id.to_owned()));
+    }
+    identities.extend(
+        known_machines
+            .iter()
+            .map(|(sid, mid)| (mid.clone(), sid.clone())),
+    );
+    let first_ids_path = paths.app_state_dir.join("computer-first-server-ids.json");
+    match std::fs::read(first_ids_path) {
+        Ok(bytes) => {
+            let Ok(map) = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes) else {
+                return Err(None);
+            };
+            for (mid, val) in map {
+                let Some(sid) = val["serverId"].as_str() else {
+                    return Err(None);
+                };
+                identities.push((mid, sid.to_owned()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(None),
+    }
+    match std::fs::read(paths.app_state_dir.join("owner-session-pins.json")) {
+        Ok(bytes) => {
+            let Ok(pins) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) else {
+                return Err(None);
+            };
+            identities.extend(pins);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(None),
+    }
+    for row in rows {
+        let mid = row["id"].as_str().filter(|mid| !mid.is_empty());
+        let mut candidates = row["serverId"]
+            .as_str()
+            .into_iter()
+            .chain(identities.iter().filter_map(|(machine, sid)| {
+                (Some(machine.as_str()) == mid).then_some(sid.as_str())
+            }))
+            .peekable();
+        let unmapped = candidates.peek().is_none();
+        let mut includes_peer = false;
+        let mut other = false;
+        let mut invalid = false;
+        for sid in candidates {
+            includes_peer |= sid == server_id;
+            other |= sid != server_id;
+            invalid |= !registry::is_server_id(sid);
+        }
+        // Disagreement between two unrelated ids is irrelevant. An explicit
+        // off switch with no usable id still might belong to this peer.
+        if !includes_peer && !invalid && !unmapped {
+            continue;
+        }
+        let restricted = row.get("agentAccess").is_some_and(|v| v != true)
+            || row.get("disabled").is_some_and(|v| v != false);
+        let never_connected = unmapped
+            && mid.is_some()
+            && row.get("serverId").is_none()
+            && row.get("agentAccess").is_none();
+        if restricted || invalid || (includes_peer && other) || (unmapped && !never_connected) {
+            let name = row["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .or(mid)
+                .map(|n| n.chars().filter(|c| !c.is_control()).take(100).collect());
+            return Err(name);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str) -> bool {
+    crate::shared_settings_file::read_shared_settings_checked(paths)
+        .ok()
+        .flatten()
+        .and_then(|s| {
+            s["remoteMachines"]
+                .as_array()
+                .map(|rows| rows.iter().any(|r| r["id"].as_str() == Some(machine_id)))
+        })
+        .unwrap_or(false)
+}
+fn file(paths: &GxserverPaths) -> PathBuf {
+    paths.root_dir.join("pairing").join("approved-pairs.json")
+}
+
+fn tailnet(ip: IpAddr) -> bool {
+    matches!(ip,IpAddr::V4(v) if v.octets()[0]==100 && (64..128).contains(&v.octets()[1]))
+}
+
+fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
+    if !allow_same_ip {
+        let [a, b] = &pair.ends;
+        ensure!(
+            a.address.ip() != b.address.ip()
+                && a.address.ip() != pair.hub.ip()
+                && b.address.ip() != pair.hub.ip(),
+            "Choose three different computers on Tailscale."
+        );
+    }
+    Ok(())
+}
+
+/// Checks that `server_id` is already saved on the main computer with the identity it knows:
+/// either an active outbound `remoteMachines` entry whose live registration and saved server-id
+/// records (`computer-first-server-ids.json`, `owner-session-pins.json`) agree on `server_id`,
+/// or a linked server link in `server-links.json`. Returns the `remoteMachines[].id` when saved
+/// there.
+fn saved_computer_on_main(paths: &GxserverPaths, server_id: &str) -> Result<Option<String>> {
+    if let Some(computer) =
+        registry::find(server_id).filter(|c| c.direction == registry::Direction::Outbound)
+    {
+        if let Some(mid) = computer.machine_id.as_deref().filter(|m| !m.is_empty()) {
+            let settings = crate::shared_settings_file::read_shared_settings_checked(paths)
+                .ok()
+                .flatten();
+            let machines = settings
+                .as_ref()
+                .and_then(|s| s["remoteMachines"].as_array());
+            let saved = machines.is_some_and(|rows| {
+                rows.iter()
+                    .any(|r| r["id"].as_str() == Some(mid) && r["disabled"] != true)
+            });
+            if saved {
+                let first_ids_path = paths.app_state_dir.join("computer-first-server-ids.json");
+                match std::fs::read(&first_ids_path) {
+                    Ok(bytes) => {
+                        let map: BTreeMap<String, Value> = serde_json::from_slice(&bytes)
+                            .context("Could not verify saved computer identities.")?;
+                        if let Some(recorded) = map.get(mid).and_then(|v| v["serverId"].as_str()) {
+                            ensure!(
+                                recorded == server_id,
+                                "A saved computer's identity does not match. Check Devices again."
+                            );
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => bail!("Could not verify saved computer identities."),
+                }
+                let pins_path = paths.app_state_dir.join("owner-session-pins.json");
+                match std::fs::read(&pins_path) {
+                    Ok(bytes) => {
+                        let pins: BTreeMap<String, String> = serde_json::from_slice(&bytes)
+                            .context("Could not verify saved computer identities.")?;
+                        if let Some(pinned) = pins.get(mid) {
+                            ensure!(
+                                pinned == server_id,
+                                "A saved computer's identity does not match. Check Devices again."
+                            );
+                        }
+                        if let Some(rows) = machines {
+                            let conflict = rows.iter().any(|r| {
+                                r["id"].as_str().is_some_and(|other| {
+                                    other != mid
+                                        && r["disabled"] != true
+                                        && pins.get(other).is_some_and(|s| s == server_id)
+                                })
+                            });
+                            ensure!(
+                                !conflict,
+                                "A saved computer's identity does not match. Check Devices again."
+                            );
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => bail!("Could not verify saved computer identities."),
+                }
+                return Ok(Some(mid.to_owned()));
+            }
+        }
+    }
+    if let Ok(links) = crate::remote_access::server_links::read_checked(paths) {
+        if links
+            .outgoing_for_server(server_id)
+            .is_some_and(|l| l.state == crate::remote_access::server_links::LinkState::Linked)
+        {
+            return Ok(None);
+        }
+    }
+    bail!("Save and connect both computers on the main computer first.");
+}
+
+fn save(path: &std::path::Path, data: &Store) -> Result<()> {
+    let bytes = serde_json::to_vec(data).map_err(|_| anyhow::anyhow!("Couldn't save the pair."))?;
+    crate::remote_access::server_links::write_private(path, &bytes);
+    let written = std::fs::read(path).map_err(|_| anyhow::anyhow!("Couldn't save the pair."))?;
+    ensure!(written == bytes, "Couldn't save the pair.");
+    Ok(())
+}
+
+pub(crate) fn restore(paths: &GxserverPaths, server: &str) {
+    if file(paths).is_file() && start(paths, server).is_err() {
+        RESTORE_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!(
+            "[gxserver] approved-pairs.json could not be loaded; blocking computer agent access until it is fixed or removed"
+        );
+    }
+}
+fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
+    let _guard = INIT.lock().unwrap_or_else(|e| e.into_inner());
+    let path = file(paths);
+    if let Some(state) = node().as_ref() {
+        ensure!(state.path == path, "Different computer profile.");
+        return Ok(());
+    }
+    let (data, listener) = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let data: Store = serde_json::from_slice(&bytes)
+                .map_err(|_| anyhow::anyhow!("Could not read saved computer pairs."))?;
+            ensure!(
+                data.me.server_id == server && tailnet(data.me.address.ip()),
+                "This link belongs to a different computer."
+            );
+            for row in &data.entries {
+                row.pair
+                    .validate()
+                    .map_err(|_| anyhow::anyhow!("Invalid computer pair."))?;
+                validate_distinct_hosts(&row.pair, cfg!(test))?;
+                ensure!(
+                    !data.retired.contains(&row.pair.id)
+                        && row.pair.ends.iter().all(|e| tailnet(e.address.ip()))
+                        && tailnet(row.pair.hub.ip()),
+                    "Invalid pair"
+                );
+                ensure!(
+                    row.other(&data.me).is_some()
+                        || (row.local.is_none()
+                            && row.hub_id == server
+                            && row.pair.hub == data.me.address),
+                    "Wrong endpoint"
+                );
+            }
+            // Always load the deny rules, including during startup before
+            // Tailscale has brought up its interface.
+            let listener = TcpListener::bind(data.me.address).ok();
+            (data, listener)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let ip = crate::remote_access::read_tailscale_status()
+                .ip
+                .and_then(|s| s.parse::<IpAddr>().ok())
+                .filter(|ip| tailnet(*ip))
+                .context("Connect all three computers to Tailscale first.")?;
+            let listener = TcpListener::bind((ip, 0))
+                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+            let address = listener
+                .local_addr()
+                .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+            let me = LocalNode {
+                server_id: server.to_owned(),
+                name: super::this_computer_name(),
+                address,
+            };
+            let data = Store {
+                me,
+                entries: vec![],
+                pending: None,
+                retired: Default::default(),
+                pending_removals: vec![],
+                known_machines: Default::default(),
+            };
+            save(&path, &data)?;
+            (data, Some(listener))
+        }
+        Err(_) => bail!("Could not read saved computer pairs."),
+    };
+    let address = data.me.address;
+    let connections = Arc::new(Connections::default());
+    *node() = Some(State {
+        path,
+        data,
+        paths: paths.clone(),
+        connections: connections.clone(),
+    });
+    RESTORE_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
+    std::thread::Builder::new()
+        .name("gx-pair-listen".into())
+        .spawn(move || {
+            let mut first = listener;
+            loop {
+                if let Some(socket) = first.take().or_else(|| TcpListener::bind(address).ok()) {
+                    let _ = ghostex_pair_route::listen_with_connections(
+                        socket,
+                        Arc::new(Incoming),
+                        connections.clone(),
+                    );
+                }
+                std::thread::sleep(Duration::from_secs(20));
+            }
+        })
+        .map_err(|_| anyhow::anyhow!("Could not start the computer pair listener."))?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HubEndsState {
+    Active,
+    Disabled,
+    Removed,
+}
+
+impl Entry {
+    // A saved connection and the main computer's pairing can be removed
+    // independently. A missing or disabled saved hub or a removed paired
+    // computer cannot forward traffic.
+    fn backup_allowed(&self, paths: &GxserverPaths) -> bool {
+        if self.backup_removed {
+            return false;
+        }
+        if let Some(machine) = &self.saved_hub {
+            let ok = crate::shared_settings_file::read_shared_settings_checked(paths)
+                .ok()
+                .flatten()
+                .and_then(|s| {
+                    s["remoteMachines"].as_array().map(|rows| {
+                        rows.iter()
+                            .any(|r| r["id"] == *machine && r["disabled"] != true)
+                    })
+                })
+                .unwrap_or(false);
+            if !ok {
+                return false;
+            }
+        }
+        if let Some(device_id) = &self.hub_paired_device_id {
+            let paired = super::checks::open_read_only(&paths.state_db_file)
+                .ok()
+                .and_then(|db| {
+                    crate::remote_access::RemotePairingRepository::new(&db)
+                        .find_device(device_id)
+                        .ok()
+                        .flatten()
+                })
+                .is_some_and(|d| {
+                    d.status == crate::remote_access::PairedDeviceStatus::Paired
+                        && d.api_token_hash.is_none()
+                });
+            if !paired {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn hub_ends_state(&self, paths: &GxserverPaths) -> HubEndsState {
+        if !self.saved_ends.iter().any(Option::is_some) {
+            return HubEndsState::Active;
+        }
+        let Ok(Some(settings)) = crate::shared_settings_file::read_shared_settings_checked(paths)
+        else {
+            return HubEndsState::Disabled;
+        };
+        let Some(rows) = settings["remoteMachines"].as_array() else {
+            return HubEndsState::Removed;
+        };
+        let mut paused = false;
+        for mid in self.saved_ends.iter().flatten() {
+            match rows.iter().find(|r| r["id"].as_str() == Some(mid.as_str())) {
+                None => return HubEndsState::Removed,
+                Some(r) if r["disabled"] == true => paused = true,
+                Some(_) => {}
+            }
+        }
+        if paused {
+            HubEndsState::Disabled
+        } else {
+            HubEndsState::Active
+        }
+    }
+
+    fn other(&self, me: &LocalNode) -> Option<&End> {
+        let local = self.local.as_ref()?;
+        if local.public.server_id != me.server_id || local.public.address != me.address {
+            return None;
+        }
+        Some(&self.pair.ends[1 - self.pair.side(local).ok()?])
+    }
+}
+impl Store {
+    // The relay has no endpoint credentials. Keep only the old approval id and
+    // unfinished destinations for delivery over owner-authenticated connections.
+    fn remove_pair(&mut self, id: Id) {
+        self.retired.insert(id);
+        if let Some(index) = self.entries.iter().position(|e| e.pair.id == id) {
+            let entry = self.entries.remove(index);
+            if entry.local.is_none() {
+                self.pending_removals.push(PendingRemoval {
+                    id,
+                    servers: entry
+                        .pair
+                        .ends
+                        .into_iter()
+                        .map(|end| end.server_id)
+                        .collect(),
+                });
+            }
+        }
+    }
+
+    fn edit(&mut self, params: &Value) -> Result<Value> {
+        let action = params["action"].as_str().unwrap_or_default();
+        if action == "prepare" {
+            // One fresh identity per approval. Removal destroys the credential the other
+            // endpoint pinned, including when that endpoint is offline during removal.
+            let fresh = Identity::new(
+                self.me.server_id.clone(),
+                self.me.name.clone(),
+                self.me.address,
+            )
+            .map_err(|_| anyhow::anyhow!("Could not prepare computer pair credentials."))?;
+            let nonce = rand::random::<Id>();
+            let result = json!({"version":1,"end":fresh.public,"nonce":nonce});
+            self.pending = Some((fresh, nonce, Instant::now() + Duration::from_secs(120)));
+            return Ok(result);
+        }
+        let id: Id = serde_json::from_value(params["id"].clone())
+            .map_err(|_| anyhow::anyhow!("Check the pair and try again."))?;
+        let index = self.entries.iter().position(|e| e.pair.id == id);
+        match action {
+            "allow" => {
+                let mut entry: Entry = serde_json::from_value(params["entry"].clone())
+                    .map_err(|_| anyhow::anyhow!("Check the pair details and try again."))?;
+                let (identity, nonce, until) =
+                    self.pending.take().context("Review this pair again.")?;
+                ensure!(
+                    until > Instant::now() && !self.retired.contains(&id),
+                    "This approval expired or was removed."
+                );
+                entry.local = None;
+                let p = &entry.pair;
+                p.validate()
+                    .map_err(|_| anyhow::anyhow!("Invalid computer pair."))?;
+                validate_distinct_hosts(p, cfg!(test))?;
+                ensure!(
+                    p.id == id && index.is_none() && self.entries.len() < 64,
+                    "Check the existing pair before adding it again."
+                );
+                ensure!(
+                    registry::is_server_id(&entry.hub_id)
+                        && tailnet(p.hub.ip())
+                        && p.hub.port() > 1024,
+                    "Invalid main computer."
+                );
+                for end in &p.ends {
+                    ensure!(
+                        registry::is_server_id(&end.server_id)
+                            && end.server_id != entry.hub_id
+                            && tailnet(end.address.ip())
+                            && end.address.port() > 1024,
+                        "Invalid computer."
+                    );
+                }
+                if self.me.server_id == entry.hub_id {
+                    ensure!(
+                        p.hub == self.me.address && id == nonce,
+                        "The main computer changed. Review this pair again."
+                    );
+                    let pair_ends = (&p.ends[0].server_id, &p.ends[1].server_id);
+                    ensure!(
+                        !self.entries.iter().any(|e| {
+                            e.local.is_none()
+                                && ((&e.pair.ends[0].server_id == pair_ends.0
+                                    && &e.pair.ends[1].server_id == pair_ends.1)
+                                    || (&e.pair.ends[0].server_id == pair_ends.1
+                                        && &e.pair.ends[1].server_id == pair_ends.0))
+                        }),
+                        "This pair already exists. Manage it in Devices."
+                    );
+                } else {
+                    entry.local = Some(identity);
+                    let other = entry
+                        .other(&self.me)
+                        .context("This approval is for a different computer.")?;
+                    ensure!(
+                        !self.entries.iter().any(|e| e
+                            .other(&self.me)
+                            .is_some_and(|old| old.server_id == other.server_id)),
+                        "This pair already exists. Manage it in Devices."
+                    );
+                }
+                entry.enabled = false;
+                self.entries.push(entry);
+                return Ok(json!({"version":1,"enabled":false}));
+            }
+            "removeBackup" => {
+                let i = index.context("Pair removed.")?;
+                if self.entries[i].other(&self.me).is_some() {
+                    self.entries[i].backup_removed = true;
+                } else {
+                    // On the hub, stopping backup removes and retires its relay entry
+                    // without requiring endpoints to be online.
+                    self.entries.remove(i);
+                    self.retired.insert(id);
+                }
+            }
+            "access" => {
+                let row = &mut self.entries[index.context("Pair removed.")?];
+                ensure!(
+                    row.other(&self.me).is_some(),
+                    "Change Agent access on the two endpoints."
+                );
+                row.enabled = params["enabled"].as_bool().context("Choose on or off.")?;
+            }
+            "remove" => {
+                // Retrying an old removal must not cancel a fresh approval.
+                if !self.retired.contains(&id) && params.get("removingHub").is_none() {
+                    self.pending = None;
+                }
+                self.remove_pair(id);
+            }
+            "confirmRemoval" => {
+                let server = params["server"].as_str().context("Choose a computer.")?;
+                self.pending_removals.retain_mut(|item| {
+                    if item.id == id {
+                        item.servers.retain(|sid| sid != server);
+                    }
+                    !item.servers.is_empty()
+                });
+            }
+            _ => bail!(UPDATE),
+        }
+        Ok(json!({"version":1}))
+    }
+}
+
+fn lookup_paired_hub_device(
+    paths: &GxserverPaths,
+    security: Option<&SecurityState>,
+    owner_device_id: &str,
+    hub_name: &str,
+) -> Option<String> {
+    if let Some(dev_id) =
+        security.and_then(|sec| sec.trusted_manager_device_for_owner(owner_device_id))
+    {
+        return Some(dev_id);
+    }
+    let db = super::checks::open_read_only(&paths.state_db_file).ok()?;
+    let devices = crate::remote_access::RemotePairingRepository::new(&db)
+        .list_devices()
+        .ok()?;
+    let mut matches = devices.into_iter().filter(|d| {
+        d.status == crate::remote_access::PairedDeviceStatus::Paired
+            && d.api_token_hash.is_none()
+            && !hub_name.is_empty()
+            && d.name == hub_name
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first.id)
+}
+
+fn notify_remote_revocation(
+    pair: &Pair,
+    local: &Identity,
+    kind: RevokeKind,
+    backup_allowed: bool,
+) -> (bool, bool) {
+    // Notify the peer first (direct or via backup while hub still forwards), then tell the hub.
+    let peer_ok = ghostex_pair_route::revoke(pair, local, kind, backup_allowed).is_ok();
+    let hub_ok = ghostex_pair_route::revoke_hub(pair, local, kind).is_ok();
+    (peer_ok, hub_ok)
+}
+
+fn prune_removed_hub_entries(state: &mut State) {
+    let removed_ids: Vec<_> = state
+        .data
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.local.is_none() && entry.hub_ends_state(&state.paths) == HubEndsState::Removed
+        })
+        .map(|entry| entry.pair.id)
+        .collect();
+    if removed_ids.is_empty() {
+        return;
+    }
+    for id in removed_ids {
+        state.data.remove_pair(id);
+        state.connections.close_pair(&id);
+    }
+    if save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save pending computer pair removals");
+    }
+}
+
+pub(crate) fn manage(
+    paths: &GxserverPaths,
+    server: &str,
+    caller: &Principal,
+    params: &Value,
+) -> Result<Value> {
+    manage_with_security(paths, None, server, caller, params)
+}
+
+pub(crate) fn manage_with_security(
+    paths: &GxserverPaths,
+    security: Option<&SecurityState>,
+    server: &str,
+    caller: &Principal,
+    params: &Value,
+) -> Result<Value> {
+    let Principal::Owner {
+        device_id: owner_device_id,
+    } = caller
+    else {
+        bail!("Only a signed-in owner can approve or change a computer pair.");
+    };
+    ensure!(params["version"] == 1, UPDATE);
+    if params["action"] == "list" {
+        if file(paths).is_file() {
+            start(paths, server)?;
+        }
+        let pairs = summary();
+        let guard = node();
+        let pending = guard
+            .as_ref()
+            .map(|state| state.data.pending_removals.as_slice())
+            .unwrap_or_default();
+        // One confirmed retirement breaks both directions. Do not show an
+        // unfinished removal for a deleted computer that may never reconnect.
+        let (pending, cleanup): (Vec<_>, Vec<_>) =
+            pending.iter().partition(|item| item.servers.len() == 2);
+        return Ok(json!({"version":1,"serverId":server,"pairs":pairs,
+            "pendingRemovals":pending,"cleanupRemovals":cleanup}));
+    }
+    start(paths, server)?;
+    ensure!(
+        params["expected"] == server,
+        "The computer changed. Check Devices again."
+    );
+    if let Some(hub) = params.get("removingHub") {
+        ensure!(
+            params["action"] == "remove" && hub.is_string(),
+            "Check the main computer."
+        );
+        let id: Id = serde_json::from_value(params["id"].clone())
+            .map_err(|_| anyhow::anyhow!("Check the pair and try again."))?;
+        let guard = node();
+        let state = guard.as_ref().context("Pair state unavailable.")?;
+        if let Some(row) = state.data.entries.iter().find(|e| e.pair.id == id) {
+            ensure!(
+                row.local.is_some() && hub == &row.hub_id,
+                "Check the main computer."
+            );
+        }
+    }
+    // Before mutating local state on remove/removeBackup, capture endpoint identity to send
+    // signed revocations to the peer and hub off-lock.
+    let remote_revoke_target =
+        if matches!(params["action"].as_str(), Some("remove" | "removeBackup")) {
+            let kind = if params["action"] == "removeBackup" {
+                RevokeKind::Backup
+            } else {
+                RevokeKind::Pair
+            };
+            serde_json::from_value::<Id>(params["id"].clone())
+                .ok()
+                .and_then(|id| {
+                    let guard = node();
+                    let state = guard.as_ref()?;
+                    let row = state.data.entries.iter().find(|e| e.pair.id == id)?;
+                    let local = row.local.clone()?;
+                    Some((
+                        row.pair.clone(),
+                        local,
+                        kind,
+                        row.backup_allowed(&state.paths),
+                        row.backup_removed,
+                    ))
+                })
+        } else {
+            None
+        };
+    let remote_notified =
+        remote_revoke_target
+            .as_ref()
+            .map(|(pair, local, kind, backup, removed)| {
+                if *removed || params.get("removingHub").is_some() {
+                    // The hub already stopped forwarding. The other endpoint may
+                    // still be reachable directly even if its owner tunnel is gone.
+                    (
+                        ghostex_pair_route::revoke(pair, local, *kind, false).is_ok(),
+                        true,
+                    )
+                } else {
+                    notify_remote_revocation(pair, local, *kind, *backup)
+                }
+            });
+
+    let mut saved_ends = [None, None];
+    let mut saved_other = None;
+    let mut hub_owner_device_id = None;
+    let mut hub_paired_device_id = None;
+    let saved_hub = if params["action"] == "allow" {
+        let hub_id = params["entry"]["hub_id"].as_str().unwrap_or_default();
+        if hub_id == server {
+            let end0 = params["entry"]["pair"]["ends"][0]["serverId"]
+                .as_str()
+                .context("Invalid computer.")?;
+            let end1 = params["entry"]["pair"]["ends"][1]["serverId"]
+                .as_str()
+                .context("Invalid computer.")?;
+            let m0 = saved_computer_on_main(paths, end0)?;
+            let m1 = saved_computer_on_main(paths, end1)?;
+            if m0.is_some() && m0 == m1 {
+                bail!("Choose two different saved computers.");
+            }
+            saved_ends = [m0, m1];
+            None
+        } else {
+            let end0 = params["entry"]["pair"]["ends"][0]["serverId"]
+                .as_str()
+                .unwrap_or_default();
+            let end1 = params["entry"]["pair"]["ends"][1]["serverId"]
+                .as_str()
+                .unwrap_or_default();
+            let other_id = if end0 == server { end1 } else { end0 };
+            saved_other = registry::find(other_id).and_then(|c| c.machine_id);
+            hub_owner_device_id = Some(owner_device_id.clone());
+            let hub_name = params["entry"]["hub_name"].as_str().unwrap_or_default();
+            hub_paired_device_id =
+                lookup_paired_hub_device(paths, security, owner_device_id, hub_name);
+            registry::find(hub_id).and_then(|c| c.machine_id)
+        }
+    } else {
+        None
+    };
+    let mut guard = node();
+    let state = guard.as_mut().context("Pair state unavailable.")?;
+    ensure!(
+        params["expected"] == state.data.me.server_id,
+        "The computer changed. Check Devices again."
+    );
+    let mut next = state.data.clone();
+    let mut result = next.edit(params)?;
+    if params["action"] == "access" && params["enabled"] == true {
+        let id: Id = serde_json::from_value(params["id"].clone())?;
+        let row = next
+            .entries
+            .iter_mut()
+            .find(|e| e.pair.id == id)
+            .context("Pair removed.")?;
+        row.settings_recovery = settings_recovery(paths);
+        let other = row.other(&next.me).context("Pair removed.")?;
+        if let Err(blocker) = access_check(
+            paths,
+            &other.server_id,
+            row.saved_other.as_deref(),
+            row.settings_recovery.as_deref(),
+            &next.known_machines,
+        ) {
+            let name = blocker.as_deref().unwrap_or(&other.name);
+            bail!("Check the identity and Agent access for {name} in Saved computers.");
+        }
+    }
+    if params["action"] == "allow" {
+        let added = next.entries.last_mut().context("Pair missing")?;
+        added.saved_hub = saved_hub;
+        added.saved_other = saved_other;
+        added.saved_ends = saved_ends;
+        added.hub_owner_device_id = hub_owner_device_id;
+        added.hub_paired_device_id = hub_paired_device_id;
+    }
+    if let Some((peer_ok, hub_ok)) = remote_notified {
+        result["peerNotified"] = json!(peer_ok);
+        result["hubNotified"] = json!(hub_ok);
+    }
+    let close_id = match params["action"].as_str() {
+        Some("removeBackup") if remote_revoke_target.is_some() => None,
+        Some("remove" | "removeBackup") => serde_json::from_value::<Id>(params["id"].clone()).ok(),
+        Some("access") if params["enabled"] == false => {
+            serde_json::from_value::<Id>(params["id"].clone()).ok()
+        }
+        _ => None,
+    };
+    let audit_event = if params["action"] != "prepare" && params["action"] != "confirmRemoval" {
+        let action_str = params["action"].as_str().unwrap_or_default();
+        let entry_ref = if action_str == "allow" {
+            next.entries.last()
+        } else if let Ok(id) = serde_json::from_value::<Id>(params["id"].clone()) {
+            state.data.entries.iter().find(|e| e.pair.id == id)
+        } else {
+            None
+        };
+        let (target_label, names_label) = match entry_ref {
+            Some(row) => {
+                if let Some(other) = row.other(&state.data.me) {
+                    (
+                        format!("{} ({})", other.name, other.server_id),
+                        other.name.clone(),
+                    )
+                } else {
+                    let n0 = &row.pair.ends[0].name;
+                    let n1 = &row.pair.ends[1].name;
+                    let s0 = &row.pair.ends[0].server_id;
+                    let s1 = &row.pair.ends[1].server_id;
+                    (format!("{s0}↔{s1}"), format!("{n0} and {n1}"))
+                }
+            }
+            None => (action_str.to_string(), "computer pair".to_string()),
+        };
+        let (kind, summary_text) = match action_str {
+            "allow" => (
+                "computers.pairCreate",
+                format!("Approved direct computer pair for {names_label}"),
+            ),
+            "access" if params["enabled"] == true => (
+                "computers.pairOpen",
+                format!("Turned on Agent access for computer pair with {names_label}"),
+            ),
+            "access" => (
+                "computers.pairClose",
+                format!("Turned off Agent access for computer pair with {names_label}"),
+            ),
+            "removeBackup" => (
+                "computers.pairRemove",
+                format!("Removed backup path for computer pair with {names_label}"),
+            ),
+            _ => (
+                "computers.pairRemove",
+                format!("Removed approved computer pair for {names_label}"),
+            ),
+        };
+        Some((kind, summary_text, target_label))
+    } else {
+        None
+    };
+    let connections = state.connections.clone();
+    if params["action"] == "prepare" {
+        state.data.pending = next.pending;
+    } else {
+        save(&state.path, &next)?;
+        state.data = next;
+    }
+    drop(guard);
+    if let Some(id) = close_id {
+        connections.close_pair(&id);
+    }
+    if let Some((kind, summary_text, target_label)) = audit_event {
+        crate::audit::record(
+            crate::audit::Action::new(kind, summary_text).target(target_label),
+            crate::audit::Actor::from(caller),
+            crate::audit::Outcome::Done,
+            None,
+        );
+    }
+    Ok(result)
+}
+
+pub(crate) fn summary() -> Vec<Value> {
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else {
+        return vec![];
+    };
+    prune_removed_hub_entries(state);
+    let me = &state.data.me;
+    state
+        .data
+        .entries
+        .iter()
+        .map(|e| {
+            let backup_removed = if e.local.is_none() {
+                e.hub_ends_state(&state.paths) != HubEndsState::Active
+            } else {
+                !e.backup_allowed(&state.paths)
+            };
+            let enabled = e.other(me).is_some_and(|o| {
+                e.enabled
+                    && access_permitted(
+                        &state.paths,
+                        &o.server_id,
+                        e.saved_other.as_deref(),
+                        e.settings_recovery.as_deref(),
+                        &state.data.known_machines,
+                    )
+            });
+            json!({
+                "id":e.pair.id,"names":e.pair.ends.each_ref().map(|p|&p.name),
+                "servers":e.pair.ends.each_ref().map(|p|&p.server_id),
+                "backupRemoved":backup_removed,"hub":e.hub_name,"hubId":e.hub_id,"enabled":enabled,
+                "other":e.other(me).map(|o|&o.server_id)
+            })
+        })
+        .collect()
+}
+
+pub(super) fn off(server: &str) -> bool {
+    if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) && node().is_none() {
+        return true;
+    }
+    let guard = node();
+    let Some(state) = guard.as_ref() else {
+        return false;
+    };
+    let me = &state.data.me;
+    let Some(entry) = state
+        .data
+        .entries
+        .iter()
+        .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+    else {
+        return false;
+    };
+    !entry.enabled
+        || !access_permitted(
+            &state.paths,
+            server,
+            entry.saved_other.as_deref(),
+            entry.settings_recovery.as_deref(),
+            &state.data.known_machines,
+        )
+}
+
+// An explicit switch-off must outlive the desktop registration's three-minute lease.
+pub(crate) fn disable(server: &str) {
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else { return };
+    let data = &mut state.data;
+    let mut closed = Vec::new();
+    for row in &mut data.entries {
+        if row.enabled && row.other(&data.me).is_some_and(|p| p.server_id == server) {
+            row.enabled = false;
+            closed.push(row.pair.id);
+        }
+    }
+    if !closed.is_empty() {
+        if save(&state.path, &state.data).is_err() {
+            eprintln!("[gxserver] could not save Agent access off for computer pair");
+        }
+        let connections = state.connections.clone();
+        drop(guard);
+        for id in closed {
+            connections.close_pair(&id);
+        }
+    }
+}
+// A server link may disappear while the other computers are offline. Never
+// restore the backup just because the main computer was added again later.
+pub(super) fn remember_saved_hub(server: &str, machine: &str) {
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else { return };
+    let mut changed = false;
+    if state.data.known_machines.get(server).map(String::as_str) != Some(machine) {
+        state
+            .data
+            .known_machines
+            .insert(server.to_owned(), machine.to_owned());
+        changed = true;
+    }
+    for entry in &mut state.data.entries {
+        if entry.hub_id == server && entry.local.is_some() && entry.saved_hub.is_none() {
+            entry.saved_hub = Some(machine.to_owned());
+            changed = true;
+        }
+        if entry
+            .other(&state.data.me)
+            .is_some_and(|p| p.server_id == server)
+            && entry.saved_other.is_none()
+        {
+            entry.saved_other = Some(machine.to_owned());
+            changed = true;
+        }
+    }
+    if changed && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair backup reference");
+    }
+}
+
+/// Called when a computer (`server`) is removed via Saved computers, Server links or Pairing & access:
+/// - On the hub: removes and retires every relay entry naming `server` and closes open sockets.
+/// - On an endpoint where `server` is the paired peer: revokes on peer + hub, removes/retires locally, drops key, closes sockets.
+/// - On an endpoint where `server` is the backup hub: revokes backup on peer + hub, disables backup locally, closes sockets.
+pub(crate) fn forget_computer(paths: &GxserverPaths, server: &str) {
+    if server.is_empty() {
+        return;
+    }
+    let to_notify: Vec<(Pair, Identity, RevokeKind, bool)> = {
+        let guard = node();
+        let Some(state) = guard.as_ref() else { return };
+        if state.path != file(paths) {
+            return;
+        }
+        let me = &state.data.me;
+        state
+            .data
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let local = entry.local.clone()?;
+                if entry.other(me).is_some_and(|p| p.server_id == server) {
+                    Some((
+                        entry.pair.clone(),
+                        local,
+                        RevokeKind::Pair,
+                        entry.backup_allowed(&state.paths),
+                    ))
+                } else if entry.hub_id == server && !entry.backup_removed {
+                    Some((
+                        entry.pair.clone(),
+                        local,
+                        RevokeKind::Backup,
+                        entry.backup_allowed(&state.paths),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    for (pair, local, kind, backup) in to_notify {
+        let _ = notify_remote_revocation(&pair, &local, kind, backup);
+    }
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else { return };
+    if state.path != file(paths) {
+        return;
+    }
+    let me = state.data.me.clone();
+    let mut changed = false;
+    let mut close_ids = Vec::new();
+    for entry in &mut state.data.entries {
+        if (entry.local.is_none() && entry.pair.ends.iter().any(|e| e.server_id == server))
+            || entry.other(&me).is_some_and(|p| p.server_id == server)
+        {
+            close_ids.push(entry.pair.id);
+            changed = true;
+        } else if entry.hub_id == server && entry.local.is_some() && !entry.backup_removed {
+            entry.backup_removed = true;
+            changed = true;
+        }
+    }
+    for id in &close_ids {
+        state.data.remove_pair(*id);
+    }
+    let connections = state.connections.clone();
+    if changed && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair removal");
+    }
+    drop(guard);
+    for id in close_ids {
+        connections.close_pair(&id);
+    }
+}
+
+/// Called when a paired computer (Connect a Computer) is removed in Pairing & access
+/// (`/api/removePairedDevice`), even when no server link pin existed.
+pub(crate) fn on_paired_computer_removed(
+    paths: &GxserverPaths,
+    device_id: &str,
+    device_name: &str,
+    retired_owner_device_ids: &[String],
+) {
+    let matches_entry = |entry: &Entry| -> bool {
+        if entry.local.is_none() || entry.backup_removed {
+            return false;
+        }
+        if entry.hub_paired_device_id.as_deref() == Some(device_id) {
+            return true;
+        }
+        if entry
+            .hub_owner_device_id
+            .as_deref()
+            .is_some_and(|owner| retired_owner_device_ids.iter().any(|r| r == owner))
+        {
+            return true;
+        }
+        entry.saved_hub.is_none()
+            && entry.hub_paired_device_id.is_none()
+            && !device_name.is_empty()
+            && entry.hub_name == device_name
+    };
+    let to_notify: Vec<(Pair, Identity, bool)> = {
+        let guard = node();
+        let Some(state) = guard.as_ref() else { return };
+        if state.path != file(paths) {
+            return;
+        }
+        state
+            .data
+            .entries
+            .iter()
+            .filter(|e| matches_entry(e))
+            .filter_map(|e| {
+                Some((
+                    e.pair.clone(),
+                    e.local.clone()?,
+                    e.backup_allowed(&state.paths),
+                ))
+            })
+            .collect()
+    };
+    for (pair, local, backup) in to_notify {
+        let _ = notify_remote_revocation(&pair, &local, RevokeKind::Backup, backup);
+    }
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else { return };
+    if state.path != file(paths) {
+        return;
+    }
+    let mut changed = false;
+    for entry in &mut state.data.entries {
+        if matches_entry(entry) {
+            entry.backup_removed = true;
+            changed = true;
+        }
+    }
+    if changed && save(&state.path, &state.data).is_err() {
+        eprintln!("[gxserver] could not save computer pair backup removal");
+    }
+}
+
+pub(super) fn list() -> Vec<registry::ConnectedComputer> {
+    let guard = node();
+    let Some(state) = guard.as_ref() else {
+        return vec![];
+    };
+    state
+        .data
+        .entries
+        .iter()
+        .filter_map(|e| {
+            let other = e.other(&state.data.me)?;
+            let enabled = e.enabled
+                && access_permitted(
+                    &state.paths,
+                    &other.server_id,
+                    e.saved_other.as_deref(),
+                    e.settings_recovery.as_deref(),
+                    &state.data.known_machines,
+                );
+            Some(registry::ConnectedComputer::pair(
+                &other.server_id,
+                &other.name,
+                enabled,
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn allowed(path: &str) -> bool {
+    relay::relay_forwards(path)
+        && matches!(
+            path,
+            "/api/listProjects"
+                | "/api/listRecentProjects"
+                | "/api/listSessions"
+                | "/api/findSessions"
+                | "/api/readSessionChat"
+                | "/api/readSessionChatQueue"
+                | "/api/createAgentSession"
+                | "/api/createSession"
+                | "/api/sendSessionChatMessage"
+                | "/api/queueSessionChatPrompt"
+                | "/api/health/server"
+                | "/api/checkAgentSessionWrite"
+                | "/api/startSessionProvider"
+                | "/api/watchAgentMessageDelivery"
+                | "/api/readSidebarHud"
+                | "/api/listAgentTypes"
+        )
+}
+
+#[derive(Serialize, Deserialize)]
+struct Call {
+    id: Id,
+    path: String,
+    body: Vec<u8>,
+}
+
+pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
+    ensure!(
+        allowed(path),
+        "This action isn't available over a computer pair."
+    );
+    let (row, me, backup, permitted) = {
+        let guard = node();
+        let state = guard.as_ref().context("Pair state unavailable.")?;
+        let me = &state.data.me;
+        let row = state
+            .data
+            .entries
+            .iter()
+            .find(|e| e.other(me).is_some_and(|p| p.server_id == server))
+            .context("This computer pair was removed.")?;
+        let local = row
+            .local
+            .clone()
+            .context("This computer pair was removed.")?;
+        let backup = row.backup_allowed(&state.paths);
+        let permitted = access_permitted(
+            &state.paths,
+            server,
+            row.saved_other.as_deref(),
+            row.settings_recovery.as_deref(),
+            &state.data.known_machines,
+        );
+        (row.clone(), local, backup, permitted)
+    };
+    if !row.enabled || !permitted {
+        let error = crate::protocol::rpc_error(
+            "agentAccessOff",
+            "Agent access is off for this computer in Devices.",
+            None,
+        );
+        return Ok((
+            403,
+            Some("application/json".into()),
+            serde_json::to_vec(&error)?,
+        ));
+    }
+    let request = serde_json::to_vec(&Call {
+        id: row.pair.id,
+        path: path.to_owned(),
+        body: body.to_vec(),
+    })?;
+    let pair = row.pair;
+    #[cfg(test)]
+    let pair = if BLOCK_DIRECT.load(std::sync::atomic::Ordering::SeqCst) {
+        let mut blocked = pair;
+        let peer = 1 - blocked.side(&me)?;
+        blocked.ends[peer].address.set_port(0);
+        blocked
+    } else {
+        pair
+    };
+    let (route,reply)=match ghostex_pair_route::exchange(&pair,&me,&request,backup){
+        Ok(result)=>result,
+        Err(e) if e.is::<ghostex_pair_route::AccessOff>()=>{
+            let error=crate::protocol::rpc_error("agentAccessOff","Agent access is off on the other computer. Open Devices there to change it.",None);
+            return Ok((403,Some("application/json".into()),serde_json::to_vec(&error)?))
+        }
+        Err(e)=>return Err(e.context("The pair did not answer. Check Approved pairs on both computers and the backup computer.")),
+    };
+    #[cfg(test)]
+    println!("TRANSPORT {route:?}");
+    let _ = route;
+    Ok(serde_json::from_slice(&reply)?)
+}
+
+// A short-lived local credential for the peer-only listener. Never goes over
+// the network. Do not reuse, rotate or elevate any existing computer's grant.
+struct Ticket {
+    id: Id,
+    server: String,
+    until: Instant,
+}
+fn tickets() -> &'static Mutex<BTreeMap<String, Ticket>> {
+    static T: OnceLock<Mutex<BTreeMap<String, Ticket>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
+    if !token.starts_with("gxpeer_pair_") {
+        return None;
+    }
+    let map = tickets().lock().unwrap();
+    let ticket = map.get(token)?;
+    let guard = node();
+    let state = guard.as_ref()?;
+    let row = state.data.entries.iter().find(|e| {
+        e.other(&state.data.me)
+            .is_some_and(|p| p.server_id == ticket.server)
+    })?;
+    let other = row.other(&state.data.me)?;
+    if ticket.until < Instant::now()
+        || row.pair.id != ticket.id
+        || !row.enabled
+        || !access_permitted(
+            &state.paths,
+            &ticket.server,
+            row.saved_other.as_deref(),
+            row.settings_recovery.as_deref(),
+            &state.data.known_machines,
+        )
+    {
+        return None;
+    }
+    Some(registry::PeerAuthorization::Allowed {
+        server_id: ticket.server.clone(),
+        name: other.name.clone(),
+    })
+}
+
+struct Incoming;
+impl Handler for Incoming {
+    fn accepts_source(&self, source: IpAddr) -> bool {
+        let guard = node();
+        let Some(state) = guard.as_ref() else {
+            return false;
+        };
+        state.data.entries.iter().any(|row| {
+            row.pair.hub.ip() == source || row.pair.ends.iter().any(|e| e.address.ip() == source)
+        })
+    }
+    fn lookup(&self, id: &Id) -> Option<(Pair, Permit)> {
+        let mut guard = node();
+        let state = guard.as_mut()?;
+        prune_removed_hub_entries(state);
+        let row = state.data.entries.iter().find(|e| &e.pair.id == id)?;
+        let permit = if let Some(other) = row.other(&state.data.me) {
+            let permitted = access_permitted(
+                &state.paths,
+                &other.server_id,
+                row.saved_other.as_deref(),
+                row.settings_recovery.as_deref(),
+                &state.data.known_machines,
+            );
+            Permit::Endpoint {
+                me: row.local.clone()?,
+                enabled: row.enabled && permitted,
+                backup: row.backup_allowed(&state.paths),
+            }
+        } else if row.hub_id == state.data.me.server_id
+            && row.pair.hub == state.data.me.address
+            && row.local.is_none()
+            && row.hub_ends_state(&state.paths) == HubEndsState::Active
+        {
+            Permit::Hub
+        } else {
+            return None;
+        };
+        Some((row.pair.clone(), permit))
+    }
+    fn revoke(&self, id: &Id, sender: &str, kind: RevokeKind) -> Result<()> {
+        let mut guard = node();
+        let state = guard.as_mut().context("Pair state unavailable.")?;
+        let Some(index) = state.data.entries.iter().position(|e| &e.pair.id == id) else {
+            return Ok(());
+        };
+        let mut next = state.data.clone();
+        let row = &next.entries[index];
+        let close = row.local.is_none() || kind == RevokeKind::Pair;
+        if row.local.is_none() {
+            ensure!(
+                row.pair.ends.iter().any(|e| e.server_id == sender),
+                "Unknown pair endpoint."
+            );
+            next.entries.remove(index);
+            next.retired.insert(*id);
+        } else {
+            ensure!(
+                row.other(&next.me).is_some_and(|o| o.server_id == sender),
+                "Unknown pair endpoint."
+            );
+            match kind {
+                RevokeKind::Pair => {
+                    next.entries.remove(index);
+                    next.retired.insert(*id);
+                }
+                RevokeKind::Backup => {
+                    next.entries[index].backup_removed = true;
+                }
+            }
+        }
+        save(&state.path, &next)?;
+        state.data = next;
+        let connections = state.connections.clone();
+        drop(guard);
+        if close {
+            connections.close_pair(id);
+        }
+        Ok(())
+    }
+    fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
+        let call: Call = serde_json::from_slice(&request)?;
+        let permitted = {
+            let guard = node();
+            let state = guard.as_ref().context("Pair state unavailable.")?;
+            let row = state
+                .data
+                .entries
+                .iter()
+                .find(|e| {
+                    &e.pair.id == id
+                        && e.other(&state.data.me)
+                            .is_some_and(|o| o.server_id == sender)
+                })
+                .context("Pair removed.")?;
+            row.enabled
+                && access_permitted(
+                    &state.paths,
+                    sender,
+                    row.saved_other.as_deref(),
+                    row.settings_recovery.as_deref(),
+                    &state.data.known_machines,
+                )
+        };
+        ensure!(
+            &call.id == id && allowed(&call.path) && permitted,
+            "Request refused."
+        );
+        let port = super::peer_listener::peer_listener_port().context("No peer listener")?;
+        let token = format!("gxpeer_pair_{}", hex::encode(rand::random::<[u8; 32]>()));
+        tickets().lock().unwrap().insert(
+            token.clone(),
+            Ticket {
+                id: *id,
+                server: sender.to_owned(),
+                until: Instant::now() + Duration::from_secs(10),
+            },
+        );
+        let method = if call.path == "/api/health/server" {
+            axum::http::Method::GET
+        } else {
+            axum::http::Method::POST
+        };
+        let result = relay::forward(
+            &method,
+            &format!("http://127.0.0.1:{port}{}", &call.path),
+            &token,
+            Some("1"),
+            None,
+            &hex::encode(rand::random::<[u8; 16]>()),
+            None,
+            call.body,
+        );
+        tickets().lock().unwrap().remove(&token);
+        Ok(serde_json::to_vec(&result?)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (Store, Value) {
+        let me = LocalNode {
+            server_id: "S1".into(),
+            name: "First".into(),
+            address: "100.70.0.1:55001".parse().unwrap(),
+        };
+        let other = Identity::new(
+            "S2".into(),
+            "Second".into(),
+            "100.70.0.2:55002".parse().unwrap(),
+        )
+        .unwrap();
+        let mut store = Store {
+            me,
+            entries: vec![],
+            retired: Default::default(),
+            pending: None,
+            pending_removals: vec![],
+            known_machines: Default::default(),
+        };
+        let prepared = store.edit(&json!({"action":"prepare"})).unwrap();
+        let req = json!({"action":"allow","id":vec![0u8;32],"entry":{"pair":{"id":vec![0u8;32],"ends":[prepared["end"],other.public],"hub":"100.70.0.3:55003"},"hub_id":"S3","hub_name":"Main","enabled":true}});
+        (store, req)
+    }
+    #[test]
+    fn n1_hub_removal_survives_restart_and_delayed_delivery_cannot_undo_reapproval() {
+        let (mut end, mut req) = fixture();
+        let mut hub = end.clone();
+        hub.me = LocalNode {
+            server_id: "S3".into(),
+            name: "Main".into(),
+            address: "100.70.0.3:55003".parse().unwrap(),
+        };
+        let id = hub.edit(&json!({"action":"prepare"})).unwrap()["nonce"].clone();
+        req["id"] = id.clone();
+        req["entry"]["pair"]["id"] = id.clone();
+        for store in [&mut hub, &mut end] {
+            store.edit(&req).unwrap();
+        }
+        hub.edit(&json!({"action":"remove","id":id})).unwrap();
+        let mut hub: Store = serde_json::from_slice(&serde_json::to_vec(&hub).unwrap()).unwrap();
+        assert!(hub.entries.is_empty());
+        assert_eq!(hub.pending_removals[0].servers, ["S1", "S2"]);
+        let retry = json!({"action":"remove","removingHub":"S3","id":id});
+        end.edit(&retry).unwrap();
+        hub.edit(&json!({"action":"confirmRemoval","server":"S1","id":id}))
+            .unwrap();
+        assert_eq!(hub.pending_removals[0].servers, ["S2"]);
+        let fresh = end.edit(&json!({"action":"prepare"})).unwrap();
+        end.edit(&retry).unwrap();
+        req["entry"]["pair"]["ends"][0] = fresh["end"].clone();
+        req["id"] = fresh["nonce"].clone();
+        req["entry"]["pair"]["id"] = fresh["nonce"].clone();
+        end.edit(&req).unwrap();
+        end.edit(&retry).unwrap();
+        assert_eq!(end.entries.len(), 1);
+        assert!(!end.entries[0].enabled);
+        hub.edit(&json!({"action":"confirmRemoval","server":"S2","id":id}))
+            .unwrap();
+        assert!(hub.pending_removals.is_empty());
+    }
+
+    #[test]
+    fn p2_only_possible_peer_rows_veto_access_and_name_the_blocker() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
+        let file = crate::shared_settings_file::shared_settings_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&paths.app_state_dir).unwrap();
+        let pins = paths.app_state_dir.join("owner-session-pins.json");
+        let check = |row| {
+            std::fs::write(&file, json!({"remoteMachines":[row]}).to_string()).unwrap();
+            saved_access_check(&paths, "S2", None, None, &BTreeMap::new())
+        };
+        assert!(check(json!({"id":"new","name":"Other"})).is_ok());
+        std::fs::write(&pins, r#"{"m":"S3"}"#).unwrap();
+        assert!(check(json!({"id":"m","serverId":"S4","agentAccess":false})).is_ok());
+        assert_eq!(
+            check(json!({"id":"m","serverId":"S2","name":"Desk"})),
+            Err(Some("Desk".into()))
+        );
+        assert_eq!(
+            check(json!({"id":"new","name":"Laptop","agentAccess":false})),
+            Err(Some("Laptop".into()))
+        );
+        std::fs::write(&pins, r#"{"m":"S2"}"#).unwrap();
+        assert_eq!(
+            check(json!({"id":"m","name":"Main","disabled":true})),
+            Err(Some("Main".into()))
+        );
+    }
+
+    #[test]
+    fn n3_damage_repair_and_unmapped_saved_computers_veto_access() {
+        let _serial = crate::connected_computers::tests::serial();
+        crate::connected_computers::tests::reset();
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
+        let file = crate::shared_settings_file::shared_settings_path(&paths);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let permits = |recovery: Option<&str>| {
+            access_permitted(&paths, "S2", None, recovery, &BTreeMap::new())
+        };
+        let good = br#"{"remoteMachines":[{"id":"m","serverId":"S2","agentAccess":true}]}"#;
+        std::fs::write(&file, good).unwrap();
+        assert!(permits(None));
+        // A live registration supplies the missing id without recursively
+        // consulting the pair veto while the node mutex is held.
+        std::fs::write(&file, br#"{"remoteMachines":[{"id":"m"}]}"#).unwrap();
+        let registration = registry::Registration::from_params(
+            &json!({
+                "serverId":"S2","machineId":"m","baseUrl":"http://127.0.0.1:12345","token":"test"
+            }),
+            "S1",
+        )
+        .unwrap();
+        registry::register(registration);
+        {
+            let _node = node();
+            assert!(permits(None));
+        }
+        registry::unregister("S2");
+        for bad in [
+            r#"{"remoteMachines":[{"id":"m","agentAccess":false}]}"#,
+            r#"{"remoteMachines":[{"id":"m","agentAccess":true}]}"#,
+            r#"{"remoteMachines":false}"#,
+            "[]",
+            "{broken",
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(!permits(None));
+        }
+        // A different reader repairs to a stale backup. The old switch still cannot open it.
+        std::fs::write(file.with_extension("json.bak"), good).unwrap();
+        ghostex_paths::settings_file::read(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), good);
+        assert!(!permits(None));
+        assert!(permits(settings_recovery(&paths).as_deref()));
+    }
+
+    #[test]
+    fn never_approved_computer_cannot_claim_a_route() {
+        let (mut s, mut req) = fixture();
+        req["entry"]["pair"]["ends"][0]["serverId"] = json!("S4");
+        assert!(s.edit(&req).is_err());
+        assert!(s.entries.is_empty());
+        assert!(!allowed("/api/computers/S4/relay/api/listSessions"));
+        assert!(!allowed(ENDPOINT));
+        for caller in [
+            Principal::Anonymous,
+            Principal::LocalAgent,
+            Principal::Peer {
+                server_id: "S1".into(),
+                name: "Owner".into(),
+            },
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+            assert!(manage(
+                &paths,
+                "S1",
+                &caller,
+                &json!({"version":1,"action":"prepare"})
+            )
+            .is_err());
+            assert!(!file(&paths).exists());
+        }
+    }
+    #[test]
+    fn removed_computer_cannot_replay_approval() {
+        let (mut s, req) = fixture();
+        s.edit(&req).unwrap();
+        s.edit(&json!({"action":"remove","id":req["id"]})).unwrap();
+        let mut restored: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(restored.entries.is_empty());
+        restored.edit(&json!({"action":"prepare"})).unwrap();
+        assert!(restored.edit(&req).is_err());
+        assert!(!serde_json::to_string(&restored)
+            .unwrap()
+            .contains("pending"));
+    }
+    #[test]
+    fn older_version_and_peer_control_are_refused_before_setup() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let owner = Principal::Owner {
+            device_id: "owner".into(),
+        };
+        let error = manage(&paths, "S1", &owner, &json!({"action":"prepare"})).unwrap_err();
+        assert!(error.to_string().contains("Update Ghostex"));
+        assert!(!file(&paths).exists());
+        assert!(!super::super::is_peer_allowed(ENDPOINT));
+        for verb in [
+            "/api/listSessions",
+            "/api/readSessionChat",
+            "/api/sendSessionChatMessage",
+            "/api/checkAgentSessionWrite",
+            "/api/createAgentSession",
+            "/api/startSessionProvider",
+        ] {
+            assert!(allowed(verb), "{verb}");
+        }
+    }
+    #[test]
+    fn removing_saved_backup_disables_only_backup() {
+        let (mut s, req) = fixture();
+        s.edit(&req).unwrap();
+        let row = &mut s.entries[0];
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let settings = crate::shared_settings_file::shared_settings_path(&paths);
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        row.saved_hub = Some("saved-hub".into());
+        std::fs::write(&settings, br#"{"remoteMachines":[{"id":"saved-hub"}]}"#).unwrap();
+        assert!(row.backup_allowed(&paths));
+        std::fs::write(&settings, br#"{"remoteMachines":[]}"#).unwrap();
+        assert!(!row.backup_allowed(&paths));
+        assert!(row.other(&s.me).is_some());
+    }
+    #[test]
+    fn agent_access_requires_a_separate_explicit_choice() {
+        let (mut store, mut approval) = fixture();
+        approval["entry"].as_object_mut().unwrap().remove("enabled");
+        let reply = store.edit(&approval).unwrap();
+        assert_eq!(reply["enabled"], false);
+        assert!(!store.entries[0].enabled);
+        for invalid in [
+            json!({"action":"access","id":approval["id"]}),
+            json!({"action":"access","id":approval["id"],"enabled":"true"}),
+        ] {
+            assert!(store.edit(&invalid).is_err());
+            assert!(!store.entries[0].enabled);
+        }
+        store
+            .edit(&json!({"action":"access","id":approval["id"],"enabled":true}))
+            .unwrap();
+        assert!(store.entries[0].enabled);
+        let mut saved = serde_json::to_value(&store).unwrap();
+        saved["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("enabled");
+        let restored: Store = serde_json::from_value(saved.clone()).unwrap();
+        assert!(!restored.entries[0].enabled);
+        assert!(restored.entries[0].other(&restored.me).is_some());
+        for invalid in [Value::Null, json!("true"), json!(1), json!({})] {
+            saved["entries"][0]["enabled"] = invalid;
+            let restored: Store = serde_json::from_value(saved.clone()).unwrap();
+            assert!(!restored.entries[0].enabled);
+        }
+    }
+    #[test]
+    fn h1_distinct_hosts_rejects_same_ip_endpoints_or_hub() {
+        let a =
+            Identity::new("S1".into(), "A".into(), "100.70.0.1:55001".parse().unwrap()).unwrap();
+        let b_same =
+            Identity::new("S2".into(), "B".into(), "100.70.0.1:55002".parse().unwrap()).unwrap();
+        let b_diff =
+            Identity::new("S2".into(), "B".into(), "100.70.0.2:55002".parse().unwrap()).unwrap();
+        let same_ends = Pair {
+            id: [1u8; 32],
+            ends: [a.public.clone(), b_same.public],
+            hub: "100.70.0.3:55003".parse().unwrap(),
+        };
+        assert!(validate_distinct_hosts(&same_ends, false).is_err());
+        let same_hub = Pair {
+            id: [2u8; 32],
+            ends: [a.public.clone(), b_diff.public.clone()],
+            hub: "100.70.0.1:55003".parse().unwrap(),
+        };
+        assert!(validate_distinct_hosts(&same_hub, false).is_err());
+        let distinct = Pair {
+            id: [3u8; 32],
+            ends: [a.public, b_diff.public],
+            hub: "100.70.0.3:55003".parse().unwrap(),
+        };
+        assert!(validate_distinct_hosts(&distinct, false).is_ok());
+    }
+    #[test]
+    fn switched_off_pair_stays_off_after_restart() {
+        let (mut s, req) = fixture();
+        s.edit(&req).unwrap();
+        assert!(!s.entries[0].enabled);
+        for on in [true, false] {
+            s.edit(&json!({"action":"access","enabled":on,"id":req["id"]}))
+                .unwrap();
+            let restored: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert_eq!(restored.entries[0].enabled, on);
+        }
+    }
+    #[test]
+    fn m1_aborted_allow_rollback_retires_id_and_clears_pending() {
+        let (mut s, req) = fixture();
+        // Simulate rollback calling remove(id) on an endpoint whose allow never completed.
+        s.edit(&json!({"action":"remove","id":req["id"]})).unwrap();
+        assert!(
+            s.pending.is_none(),
+            "aborted rollback remove must clear armed pending identity"
+        );
+        assert!(
+            s.retired.contains(&[0u8; 32]),
+            "aborted rollback remove must retire the rolled-back pair id"
+        );
+        assert!(
+            s.edit(&req).is_err(),
+            "replaying allow immediately after rollback must fail"
+        );
+        // Even after a fresh prepare, the rolled-back pair id must remain retired.
+        let fresh = s.edit(&json!({"action":"prepare"})).unwrap();
+        let mut replay = req.clone();
+        replay["entry"]["pair"]["ends"][0] = fresh["end"].clone();
+        assert!(
+            s.edit(&replay).is_err(),
+            "replaying rolled-back pair id after fresh prepare must still fail"
+        );
+    }
+    #[test]
+    fn m4a_hub_enforces_prepare_nonce_and_rejects_duplicate_pairs() {
+        let hub = LocalNode {
+            server_id: "S3".into(),
+            name: "Main".into(),
+            address: "100.70.0.3:55003".parse().unwrap(),
+        };
+        let end_a = Identity::new(
+            "S1".into(),
+            "EndA".into(),
+            "100.70.0.1:55001".parse().unwrap(),
+        )
+        .unwrap();
+        let end_b = Identity::new(
+            "S2".into(),
+            "EndB".into(),
+            "100.70.0.2:55002".parse().unwrap(),
+        )
+        .unwrap();
+        let mut store = Store {
+            me: hub,
+            entries: vec![],
+            retired: Default::default(),
+            pending: None,
+            pending_removals: vec![],
+            known_machines: Default::default(),
+        };
+        let prepared = store.edit(&json!({"action":"prepare"})).unwrap();
+        let nonce: Id = serde_json::from_value(prepared["nonce"].clone()).unwrap();
+        let mut forged_id = nonce;
+        forged_id[0] ^= 0xff;
+        let forged_req = json!({
+            "action": "allow",
+            "id": forged_id,
+            "entry": {
+                "pair": {
+                    "id": forged_id,
+                    "ends": [end_a.public, end_b.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        assert!(
+            store.edit(&forged_req).is_err(),
+            "hub allow must reject a pair id that does not match its prepare nonce"
+        );
+
+        // Legitimate first pair succeeds with hub's prepare nonce.
+        let prepared1 = store.edit(&json!({"action":"prepare"})).unwrap();
+        let id1 = prepared1["nonce"].clone();
+        let req1 = json!({
+            "action": "allow",
+            "id": id1,
+            "entry": {
+                "pair": {
+                    "id": id1,
+                    "ends": [end_a.public, end_b.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        store.edit(&req1).unwrap();
+        assert_eq!(store.entries.len(), 1);
+
+        // Duplicate pair for the same two endpoints (even reversed order) must be rejected on Hub.
+        let prepared2 = store.edit(&json!({"action":"prepare"})).unwrap();
+        let id2 = prepared2["nonce"].clone();
+        let req2 = json!({
+            "action": "allow",
+            "id": id2,
+            "entry": {
+                "pair": {
+                    "id": id2,
+                    "ends": [end_b.public, end_a.public],
+                    "hub": "100.70.0.3:55003"
+                },
+                "hub_id": "S3",
+                "hub_name": "Main",
+                "enabled": false
+            }
+        });
+        assert!(
+            store.edit(&req2).is_err(),
+            "hub must reject duplicate relay entries for the same two endpoints"
+        );
+        assert_eq!(store.entries.len(), 1);
+    }
+    #[test]
+    fn l3_store_persists_no_unused_private_key_after_removal() {
+        let (mut s, req) = fixture();
+        let fresh_json = serde_json::to_string(&s).unwrap();
+        assert!(
+            !fresh_json.contains("\"key\""),
+            "fresh store must not persist unused private key"
+        );
+        assert!(
+            !fresh_json.contains("\"certificate\""),
+            "fresh store must not persist unused certificate"
+        );
+        s.edit(&req).unwrap();
+        s.edit(&json!({"action":"remove","id":req["id"]})).unwrap();
+        let after_remove = serde_json::to_string(&s).unwrap();
+        assert!(
+            !after_remove.contains("\"key\""),
+            "store after removal must not retain any private key"
+        );
+        assert!(
+            !after_remove.contains("\"certificate\""),
+            "store after removal must not retain any certificate"
+        );
+
+        // Legacy Identity-shaped `me` still deserializes and strips unused key/cert on re-save.
+        let legacy_me = Identity::new(
+            "S9".into(),
+            "Legacy".into(),
+            "100.70.0.9:55009".parse().unwrap(),
+        )
+        .unwrap();
+        let legacy_json = json!({
+            "me": legacy_me,
+            "entries": [],
+            "retired": [],
+        });
+        let loaded: Store = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(loaded.me.server_id, "S9");
+        assert_eq!(loaded.me.name, "Legacy");
+        assert_eq!(loaded.me.address, "100.70.0.9:55009".parse().unwrap());
+        let resaved = serde_json::to_string(&loaded).unwrap();
+        assert!(!resaved.contains("\"key\""));
+        assert!(!resaved.contains("\"certificate\""));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn block_test_direct(block: bool) {
+    BLOCK_DIRECT.store(block, std::sync::atomic::Ordering::SeqCst);
+}
+#[cfg(test)]
+static BLOCK_DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn legacy_blocked(server: &str) -> bool {
+    [
+        registry::find(server),
+        registry::find_by_server_or_machine("", Some("private-test")),
+    ]
+    .into_iter()
+    .all(|c| c.is_some_and(|v| !v.agent_access && v.token().is_empty() && v.base_url.is_empty()))
+}

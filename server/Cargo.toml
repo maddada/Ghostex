@@ -18,6 +18,7 @@ futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 ghostex-paths = { path = "../packages/paths" }
+ghostex-pair-route = { path = "../packages/pair-route" }
 ghostex-spaceo-heal = { path = "../packages/spaceo-heal" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
 # The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).

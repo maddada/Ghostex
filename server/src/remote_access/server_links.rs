@@ -608,6 +608,7 @@ pub fn on_device_removed(paths: &GxserverPaths, device_id: &str, pin: Option<Doo
         }
     }
     for server_id in &server_ids {
+        crate::connected_computers::pairs::forget_computer(paths, server_id);
         crate::connected_computers::revoke_grant(server_id, false, Duration::from_secs(10));
         crate::connected_computers::unregister(server_id);
     }

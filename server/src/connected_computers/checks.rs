@@ -526,6 +526,6 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
     }
     remember_contact(&state.metadata.server_id, snapshot_at, &mut devices);
     Ok(
-        json!({"schemaVersion":1,"origin":state.metadata.server_id,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
+        json!({"pairVersion":1,"schemaVersion":1,"origin":state.metadata.server_id,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
     )
 }
