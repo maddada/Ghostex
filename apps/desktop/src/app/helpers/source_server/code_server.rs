@@ -228,7 +228,12 @@ pub(crate) fn source_code_server_component_store(
         let path = resources.join("Web/released-linux-code-server.json");
         if path.is_file() {
             let manifest = component_store::OnDemandManifest::load(&path)?;
-            return component_store::ComponentStore::from_manifest(manifest).map(Some);
+            // The pin can lag the installed release. Keep its version cleanup
+            // away from both the release editor and the gxserver archive cache.
+            let root = component_store::component_store_root()?.join("local-mac-linux-editor");
+            return Ok(Some(component_store::ComponentStore::with_root(
+                manifest, root,
+            )));
         }
     }
     #[cfg(not(target_os = "macos"))]
