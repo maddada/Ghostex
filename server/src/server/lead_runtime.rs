@@ -35,6 +35,7 @@ use crate::coordinators::{
     ThreadState,
 };
 use crate::presentation::effective_lifecycle_state;
+use crate::session_chat::SessionChatTurnLifecycleState;
 
 use super::coordinator_compaction::is_holding_reports;
 use super::coordinator_remote_runtime::{
@@ -67,6 +68,8 @@ struct TurnCache {
     /// The file's length and modification time, and the `owedSince` the rows were read for.
     read_for: Option<((u64, Option<std::time::SystemTime>), i64)>,
     rows: Vec<TurnRow>,
+    /// From the same tail page as the newest words, never from an older page.
+    lifecycle: Option<SessionChatTurnLifecycleState>,
 }
 
 /// BLOCKING (transcript reads, only when the file changed). The transcript's rows back to the
@@ -105,6 +108,7 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
         };
         let SessionChatTailPage::Page {
             messages: page,
+            lifecycle,
             has_more,
             before_offset,
             ..
@@ -112,6 +116,9 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
         else {
             break;
         };
+        if before.is_none() {
+            cache.lifecycle = lifecycle.as_ref().map(|turn| turn.state);
+        }
         let reached = page
             .iter()
             .find_map(|message| message.timestamp)
@@ -431,6 +438,39 @@ fn became_coordinator_side(db: &rusqlite::Connection, key: &SessionKey) -> bool 
             .is_some()
 }
 
+fn settle_report(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    link: &LeadLink,
+    finished: Option<Option<i64>>,
+    reason: &'static str,
+) {
+    let settled = settle_finished(db, &link.key(), finished).is_ok();
+    let _ = state.logger.log_routine(
+        crate::logging::DiagnosticLogScenario::ServerLifecycle,
+        GxserverLogInput {
+            level: if settled {
+                LogLevel::Info
+            } else {
+                LogLevel::Warn
+            },
+            event: "leadReportSettlement".to_string(),
+            server_id: Some(state.metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: None,
+            details: Some(json!({
+                "leadSessionId": link.lead_session_id,
+                "linkedSessionId": link.session_id,
+                "replyAt": finished.flatten(),
+                "reason": reason,
+                "settled": settled,
+            })),
+        },
+    );
+}
+
 /// BLOCKING (database, and a transcript tail read for an owed link that went idle).
 fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -743,18 +783,44 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     let reply = kept.or_else(|| {
                         let moved = super::coordinator_remote_runtime::activity_marker_ms(&session)
                             .is_none_or(|at| at + ACTIVITY_SLACK_MS >= owed_ms);
-                        let turn = moved.then(|| lead_turn_now(&mut memory)).flatten()?;
+                        if !moved {
+                            return None;
+                        }
+                        let cache = memory.transcripts.entry(key.clone()).or_default();
+                        let rows = lead_turn_rows(cache, &session, owed_ms);
+                        // CDXC:LeadLinks 2026-12-21 WHY: #1980. Idle can outlast the stability
+                        // window while the rollout still ends in commentary. Wait for Codex's
+                        // terminal event in that same read before caching or filtering any reply.
+                        // A Stop hook alone can arrive before the final words reach disk.
+                        let turn = lead_turn(&rows, &lead_ref, &own_linked_refs, owed_ms)?;
+                        if link.report_marker.is_some()
+                            && crate::acp::session_acp_family(&session).as_deref() == Some("codex")
+                        {
+                            if !matches!(
+                                cache.lifecycle,
+                                Some(
+                                    SessionChatTurnLifecycleState::Completed
+                                        | SessionChatTurnLifecycleState::Interrupted
+                                )
+                            ) {
+                                return None;
+                            }
+                            // Until a fast follow-up reaches disk the previous, already reported
+                            // turn can still match the lead message clock slack.
+                            if turn
+                                .reply_at
+                                .zip(link.reported_reply_at)
+                                .is_some_and(|(at, last)| at <= last)
+                            {
+                                return None;
+                            }
+                        }
                         let message = turn.reply?;
                         // Lead turns that ended before this one without a report of their own
                         // (GitHub #1693): only replies newer than the last one reported.
                         let since = link
                             .reported_reply_at
                             .or_else(|| link.reported_at.as_deref().and_then(iso_ms));
-                        let rows = lead_turn_rows(
-                            memory.transcripts.entry(key.clone()).or_default(),
-                            &session,
-                            owed_ms,
-                        );
                         let earlier = earlier_lead_turn_replies(
                             &rows,
                             &lead_ref,
@@ -809,7 +875,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 }
             }
             if !starts_with_marker(message, marker) {
-                let _ = settle_finished(&db, &key, Some(*reply_at));
+                settle_report(state, &db, &link, Some(*reply_at), "markerMismatch");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
                 continue;
@@ -841,7 +907,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 }
                 bucket.push(HeldThreadReport::new(message, now));
                 persist_held_reports(&state.paths, &mut memory);
-                let _ = settle_finished(&db, &key, Some(*reply_at));
+                settle_report(state, &db, &link, Some(*reply_at), "progressHeld");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
                 continue;
@@ -1088,17 +1154,21 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 );
                 return;
             }
-            let _ = match &report {
+            match &report {
                 LeadReport::Finished { reply_at, .. } => {
-                    settle_finished(&db, &key, Some(*reply_at))
+                    settle_report(&settle_state, &db, &link, Some(*reply_at), "delivered");
                 }
-                LeadReport::HeldFlush { .. } => Ok(()),
+                LeadReport::HeldFlush { .. } => {}
                 LeadReport::Closed { .. } | LeadReport::Ended { .. } => {
-                    settle_finished(&db, &key, None)
+                    settle_report(&settle_state, &db, &link, None, "closed");
                 }
-                LeadReport::Waiting { key: prompt, .. } => settle_waiting(&db, &key, prompt),
-                LeadReport::Quiet { since, .. } => settle_quiet(&db, &key, *since),
-            };
+                LeadReport::Waiting { key: prompt, .. } => {
+                    let _ = settle_waiting(&db, &key, prompt);
+                }
+                LeadReport::Quiet { since, .. } => {
+                    let _ = settle_quiet(&db, &key, *since);
+                }
+            }
         })
         .await;
     }

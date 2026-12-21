@@ -3,7 +3,8 @@
 use rusqlite::Connection;
 
 use crate::agents::lead_links::{
-    link_checked, read_lead_link, set_link_observed_working, settle_quiet, settle_waiting,
+    grant_lead_consent, link_checked, read_lead_link, set_link_observed_working, settle_quiet,
+    settle_waiting,
 };
 use crate::coordinators::SessionKey;
 
@@ -34,6 +35,11 @@ fn key(session_id: &str) -> SessionKey {
 fn a_session_cannot_take_a_session_linked_to_another_lead_and_a_move_starts_afresh() {
     let db = db();
     let (worker, lead_a, lead_b) = (key("G1"), key("GA"), key("GB"));
+    // Both agents may lead, so B's refusal exercises ownership of the worker.
+    db.execute_batch("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);").unwrap();
+    for lead in [&lead_a, &lead_b] {
+        grant_lead_consent(&db, lead, false, None).unwrap();
+    }
     // Lead A starts it with a task, then hears it waiting and going quiet.
     link_checked(&db, true, &worker, &lead_a, true).unwrap();
     set_link_observed_working(&db, &worker, true).unwrap();
