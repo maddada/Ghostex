@@ -245,6 +245,8 @@ impl GhostexGpuiApp {
         if jobs.is_empty() {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        self.retry_pair_removals_on_registration(cx);
         let pass_already_done = crate::app::owner_security::registration_pass_done();
         let batch_remaining = (!pass_already_done).then(|| Arc::new(AtomicUsize::new(jobs.len())));
         let batch_targets: Option<Arc<Vec<(String, GpuiRemoteGxserverRequestTarget)>>> =
@@ -434,7 +436,11 @@ impl GhostexGpuiApp {
         let Some(server_id) = release_connection(&mut state(), remote_machine_id, holder_id) else {
             return;
         };
-        spawn_unregister_connected_computer(server_id);
+        let removed = !gpui_settings_object_has_remote_machine_id(
+            shared_settings::shared_sidebar_settings_snapshot().object(),
+            remote_machine_id,
+        );
+        spawn_unregister_connected_computer(server_id, removed);
     }
 
     /// Drops a replaced connection's `holder_id` after its replacement has already been registered
@@ -459,25 +465,25 @@ impl GhostexGpuiApp {
                 .and_then(|machine| machine.server_id)
         };
         if let Some(server_id) = server_id {
-            spawn_unregister_connected_computer(server_id);
+            spawn_unregister_connected_computer(server_id, false);
         }
     }
 }
 
-fn spawn_unregister_connected_computer(server_id: String) {
+fn spawn_unregister_connected_computer(server_id: String, removed: bool) {
     let _ = std::thread::Builder::new()
         .name("ghostex-unregister-computer".into())
         .spawn(move || {
-            for path in [
+            let _ = gxserver_post_typed_operation(
                 "/api/unregisterConnectedComputer",
+                &json!({ "serverId": server_id, "removed": removed }),
+                RPC_TIMEOUT,
+            );
+            let _ = gxserver_post_typed_operation(
                 "/api/revokeComputerGrant",
-            ] {
-                let _ = gxserver_post_typed_operation(
-                    path,
-                    &json!({ "serverId": server_id }),
-                    RPC_TIMEOUT,
-                );
-            }
+                &json!({ "serverId": server_id }),
+                RPC_TIMEOUT,
+            );
         });
 }
 

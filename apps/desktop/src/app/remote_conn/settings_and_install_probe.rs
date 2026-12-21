@@ -213,6 +213,12 @@ impl GhostexGpuiApp {
             write_result.snapshot.object(),
             cx,
         );
+        #[cfg(not(ghostex_web))]
+        self.sync_gpui_removed_remote_machine_pairs_after_settings_save(
+            &previous_settings_object,
+            write_result.snapshot.object(),
+            cx,
+        );
         self.sync_gpui_disabled_remote_machine_connections_after_settings_save(
             write_result.snapshot.object(),
             cx,

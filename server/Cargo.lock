@@ -1464,6 +1464,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-pair-route"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ghostex-paths"
 version = "0.1.0"
 dependencies = [
@@ -1552,6 +1565,7 @@ dependencies = [
  "ghostex-gx-visual",
  "ghostex-i18n",
  "ghostex-owner-keys",
+ "ghostex-pair-route",
  "ghostex-paths",
  "ghostex-settings-catalog",
  "ghostex-spaceo-heal",

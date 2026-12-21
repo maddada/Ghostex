@@ -292,9 +292,18 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
-                security.retire_trusted_manager_keys_for_device(&device.id);
+                let retired_owner_devices =
+                    security.retire_trusted_manager_keys_for_device_ids(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
                 super::server_links::on_device_removed(&paths, &device.id, link_pin, true);
+                if device.api_token_hash.is_none() {
+                    crate::connected_computers::pairs::on_paired_computer_removed(
+                        &paths,
+                        &device.id,
+                        &device.name,
+                        &retired_owner_devices,
+                    );
+                }
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
                 crate::audit::record(
                     crate::audit::Action::new("pairing.remove", "Removed a paired phone")

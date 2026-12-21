@@ -58,6 +58,8 @@ const OPENING_ACTIONS: &[&str] = &[
     // Connected computers (`computers.grant` only when a signed approval let it in, below)
     "computerRegister",
     "computerChangeAccess",
+    "computers.pairCreate",
+    "computers.pairOpen",
     // Keys
     "ownerKey.add",
     "approverKey.add",

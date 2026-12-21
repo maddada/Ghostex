@@ -46,7 +46,7 @@ pub use chain::{AuditLog, ChainCheck, ChainProblem, StoredEntry};
 pub(crate) use http::{handle_security_log_http, SECURITY_LOG_ENDPOINT};
 pub(crate) use notify::install_notifier;
 #[cfg(test)]
-pub(crate) use notify::is_quiet_agent_action;
+pub(crate) use notify::{is_quiet_agent_action, notifies};
 pub(crate) use notify::{DEVICE_PAIRING_SUMMARIES, SERVER_LINK_SUMMARY};
 pub use types::{Action, Actor, ApprovalRef, Outcome};
 
