@@ -18,6 +18,7 @@ Usage:
   ghostex docs [--json] [--fresh]
   ghostex docs search <words...> [--limit n] [--json]
   ghostex docs read <page>[#section] [--json]
+  ghostex docs export [--json] [--fresh]   Print the complete Markdown guide.
   ghostex docs open [<page>[#section]]
 
   docs           Lists every page by section, with its address.
@@ -59,6 +60,19 @@ pub fn docs_command(args: &[String]) -> CliResult<()> {
             }
             Ok(())
         }
+        Some((&"export", [])) => {
+            let result = call_gxserver_rpc(
+                ENDPOINT,
+                &json!({"op":"export","fresh":fresh}),
+                &parsed.flags,
+            )?;
+            if json_out {
+                print_json(&result);
+            } else {
+                print!("{}", text(&result, "markdown"));
+            }
+            Ok(())
+        }
         Some((&"search", query)) => {
             let query = query.join(" ");
             if query.trim().is_empty() {
@@ -79,6 +93,7 @@ pub fn docs_command(args: &[String]) -> CliResult<()> {
             if json_out {
                 print_json(&found);
             } else {
+                eprintln!("{}", text(&found, "versionNotice"));
                 print_results(&found);
             }
             Ok(())
@@ -99,6 +114,7 @@ pub fn docs_command(args: &[String]) -> CliResult<()> {
             if json_out {
                 print_json(&read);
             } else {
+                eprintln!("{}", text(&read, "versionNotice"));
                 print_page(&read);
             }
             Ok(())
