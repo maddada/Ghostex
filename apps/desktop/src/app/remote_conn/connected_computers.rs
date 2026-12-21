@@ -245,6 +245,8 @@ impl GhostexGpuiApp {
         if jobs.is_empty() {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        self.retry_pair_removals_on_registration(cx);
         let pass_already_done = crate::app::owner_security::registration_pass_done();
         let batch_remaining = (!pass_already_done).then(|| Arc::new(AtomicUsize::new(jobs.len())));
         let batch_targets: Option<Arc<Vec<(String, GpuiRemoteGxserverRequestTarget)>>> =

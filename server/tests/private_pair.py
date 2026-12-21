@@ -114,6 +114,25 @@ def exercise(a, b, hub):
     pair_id = approve()
     enable(pair_id)
     check("Fresh approval", "Direct")
+    # Leave both owner tunnels unavailable at removal, then restore just A's.
+    # The signed direct acknowledgement covers B even after its tunnel is deleted.
+    for delete_saved in (False, True):
+        if delete_saved:
+            hub.call("save_endpoints", servers=[a.server])
+        else:
+            hub.call("remove", id=pair_id)
+        pending = hub.call("list")["pendingRemovals"]
+        assert pending == [{"id": pair_id, "servers": [a.server, b.server]}]
+        check("Pending removal, backup stopped", blocked=True, statuses=(502,))
+        reply = a.call("remove", id=pair_id, removingHub=hub.server)
+        assert reply["peerNotified"] is True
+        for server in pending[0]["servers"]:
+            hub.call("confirmRemoval", id=pair_id, server=server)
+        assert not hub.call("list")["pendingRemovals"]
+        check("Delayed removal reached both", statuses=(404, 502))
+        pair_id = approve()
+        check("Reapproved with access off")
+        enable(pair_id)
     b.call("removeBackup", id=pair_id)
     check("Backup removed", blocked=True, statuses=(502,))
     check("Direct still allowed", "Direct")

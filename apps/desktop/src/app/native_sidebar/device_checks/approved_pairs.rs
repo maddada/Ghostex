@@ -10,6 +10,7 @@ pub(super) struct Panel {
     busy: bool,
     refreshing: bool,
     rows: Vec<Value>,
+    pending_removals: bool,
     local_server_id: Option<String>,
     endpoint_states: std::collections::BTreeMap<Vec<u8>, Vec<(String, Option<bool>)>>,
     notice: String,
@@ -138,6 +139,80 @@ async fn call(target: Target, mut params: Value) -> Result<Value, String> {
     Ok(reply)
 }
 
+// The desktop holds the owner sessions. gxserver retains the work until
+// each exact approval has been removed, including across restarts.
+async fn list_and_retry(
+    targets: &[(String, GpuiRemoteGxserverRequestTarget)],
+    background: bool,
+) -> Result<Value, String> {
+    let list = json!({"action":"list","background":background});
+    let listed = call(None, list.clone()).await?;
+    let changed = retry_pending(&listed, background, async |sid, params| {
+        let target = match sid {
+            Some(server) => Some(
+                targets
+                    .iter()
+                    .find(|(id, _)| id == &server)
+                    .ok_or_else(|| "Computer offline.".to_owned())?
+                    .1
+                    .clone(),
+            ),
+            None => None,
+        };
+        call(target, params).await
+    })
+    .await?;
+    if changed {
+        call(None, list).await
+    } else {
+        Ok(listed)
+    }
+}
+
+async fn retry_pending(
+    listed: &Value,
+    background: bool,
+    mut send: impl AsyncFnMut(Option<String>, Value) -> Result<Value, String>,
+) -> Result<bool, String> {
+    let mut changed = false;
+    for item in listed["pendingRemovals"].as_array().into_iter().flatten() {
+        let Some(servers) = item["servers"].as_array() else {
+            continue;
+        };
+        for sid in servers {
+            let Some(server) = sid.as_str() else { continue };
+            let params = json!({"action":"remove","expected":sid,"id":item["id"],
+                "removingHub":listed["serverId"],"background":background});
+            let Ok(reply) = send(Some(server.to_owned()), params).await else {
+                continue;
+            };
+            changed = true;
+            // A signed peer acknowledgement also covers a deleted computer
+            // whose owner tunnel has already been torn down.
+            for confirmed in servers {
+                if confirmed == sid || reply["peerNotified"] == true {
+                    send(
+                        None,
+                        json!({"action":"confirmRemoval","expected":listed["serverId"],
+                        "id":item["id"],"server":confirmed,"background":background}),
+                    )
+                    .await?;
+                }
+            }
+            if reply["peerNotified"] == true {
+                break;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn has_pending_removals(list: &Value) -> bool {
+    list["pendingRemovals"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+}
+
 #[derive(Clone)]
 struct Participant {
     server: String,
@@ -192,16 +267,19 @@ async fn run(op: Operation) -> Result<String, String> {
             Ok("Backup removed on all computers. Only the direct link remains.".into())
         }
         Operation::Change(ends, id, access) => {
-            if access.is_none() && ends.len() == 1 {
-                let reply = ends[0]
-                    .request(json!({"action":"remove","id":id,"enabled":Value::Null}))
-                    .await
-                    .map_err(|error| format!("{error} Check Approved pairs on both computers."))?;
+            if access.is_none() {
+                // Save the removal on the main computer before trying either
+                // endpoint. A peer notification can retire the relay first.
+                let local = ends
+                    .iter()
+                    .find(|end| end.target.is_none())
+                    .ok_or_else(|| "Check this computer in Devices.".to_owned())?;
+                let reply = local.request(json!({"action":"remove","id":id})).await?;
                 if reply.get("peerNotified").is_none() {
-                    return Ok("Pair removed on this backup computer. Also remove the pair on any offline endpoint.".into());
+                    return Ok("Backup stopped on this computer.".into());
                 }
                 if reply["peerNotified"] == false || reply["hubNotified"] == false {
-                    return Ok("Pair removed here. An offline computer couldn't be reached; remove the pair there too if needed.".into());
+                    return Ok("Pair removed here. Check Approved pairs on the offline computer when it reconnects.".into());
                 }
                 return Ok("Pair removed on both endpoints and the backup computer.".into());
             }
@@ -220,6 +298,13 @@ async fn run(op: Operation) -> Result<String, String> {
             .into())
         }
         Operation::Allow(ends) => {
+            let targets = ends
+                .iter()
+                .filter_map(|end| Some((end.server.clone(), end.target.clone()?)))
+                .collect::<Vec<_>>();
+            // Deliver any earlier removal before prepare issues fresh keys.
+            // Other pairs with a shared endpoint do not block this approval.
+            list_and_retry(&targets, false).await?;
             let mut prepared = vec![];
             for end in &ends {
                 let reply = end.request(json!({"action":"prepare"})).await?;
@@ -246,7 +331,14 @@ async fn run(op: Operation) -> Result<String, String> {
             }
             .await;
             if let Err(error) = allow {
-                if change(&ends, id, None).await.is_err() {
+                if change(
+                    &[ends[2].clone(), ends[0].clone(), ends[1].clone()],
+                    id,
+                    None,
+                )
+                .await
+                .is_err()
+                {
                     return Err(format!(
                         "{error} Open Approved pairs on each computer to check for an unfinished link."
                     ));
@@ -278,18 +370,7 @@ impl GhostexGpuiApp {
                     .or_else(|| crate::app::owner_security::re_added::first_server_id(mid))
             })
             .collect();
-        if removed_servers.is_empty() {
-            return;
-        }
-        let targets: Vec<(String, GpuiRemoteGxserverRequestTarget)> = self
-            .remote_gxserver_connections
-            .iter()
-            .filter_map(|(mid, conn)| {
-                let sid = crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(mid)
-                    .or_else(|| crate::app::owner_security::re_added::first_server_id(mid))?;
-                Some((sid, conn.request_target()))
-            })
-            .collect();
+        let targets = self.collect_pair_remote_targets();
         let local_server = crate::app::helpers::gpui_local_gxserver_server_id().unwrap_or_default();
         cx.spawn(async move |_this, _cx| {
             let Ok(listed) = call(None, json!({"action":"list"})).await else {
@@ -321,31 +402,25 @@ impl GhostexGpuiApp {
                     }
                 } else {
                     let servers = row["servers"].as_array().cloned().unwrap_or_default();
-                    if !servers
-                        .iter()
-                        .any(|s| s.as_str().is_some_and(|sid| removed_servers.iter().any(|r| r == sid)))
-                    {
+                    if !servers.iter().any(|s| {
+                        s.as_str()
+                            .is_some_and(|sid| removed_servers.iter().any(|r| r == sid))
+                    }) {
                         continue;
                     }
-                    for s in &servers {
-                        if let Some(sid) = s.as_str() {
-                            if let Some((_, target)) = targets.iter().find(|(t_sid, _)| t_sid == sid) {
-                                let _ = call(
-                                    Some(target.clone()),
-                                    json!({"action":"remove","id":id,"expected":sid}),
-                                )
-                                .await;
-                            }
-                        }
-                    }
                     let hub_id = row["hubId"].as_str().unwrap_or(local_server.as_str());
-                    let _ = call(
-                        None,
-                        json!({"action":"remove","id":id,"expected":hub_id}),
-                    )
-                    .await;
+                    let _ = call(None, json!({"action":"remove","id":id,"expected":hub_id})).await;
                 }
             }
+            let _ = list_and_retry(&targets, true).await;
+        })
+        .detach();
+    }
+
+    pub(crate) fn retry_pair_removals_on_registration(&self, cx: &mut Context<Self>) {
+        let targets = self.collect_pair_remote_targets();
+        cx.spawn(async move |_, _| {
+            let _ = list_and_retry(&targets, true).await;
         })
         .detach();
     }
@@ -387,7 +462,7 @@ impl GhostexGpuiApp {
         panel.refreshing = true;
         let targets = self.collect_pair_remote_targets();
         cx.spawn(async move |this, cx| {
-            let listed = call(None, json!({"action":"list"})).await;
+            let listed = list_and_retry(&targets, true).await;
             let parsed_rows = listed
                 .as_ref()
                 .ok()
@@ -408,6 +483,7 @@ impl GhostexGpuiApp {
                 let panel = &mut app.native_sidebar.checks.pairs;
                 panel.refreshing = false;
                 if listed.is_ok() {
+                    panel.pending_removals = listed.as_ref().is_ok_and(has_pending_removals);
                     panel.loaded = true;
                     panel.rows = parsed_rows;
                     if local_sid.is_some() {
@@ -431,7 +507,7 @@ impl GhostexGpuiApp {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = run(op).await;
-            let rows = call(None, json!({"action":"list"})).await;
+            let rows = list_and_retry(&targets, false).await;
             let parsed_rows = rows
                 .as_ref()
                 .ok()
@@ -452,6 +528,7 @@ impl GhostexGpuiApp {
                 let panel = &mut app.native_sidebar.checks.pairs;
                 panel.busy = false;
                 panel.refreshing = false;
+                panel.pending_removals = rows.as_ref().is_ok_and(has_pending_removals);
                 panel.loaded = rows.is_ok();
                 panel.rows = parsed_rows;
                 if local_sid.is_some() {
@@ -506,6 +583,9 @@ impl GhostexGpuiApp {
         )));
         if !panel.notice.is_empty() {
             body = body.child(muted(panel.notice.clone()))
+        }
+        if panel.pending_removals {
+            body = body.child(muted("Pair removal pending. A direct link may still work until a computer reconnects. Ghostex will retry automatically."));
         }
         if !panel.loaded && panel.refreshing {
             body = body.child(muted("Loading approved pairs…"));
@@ -614,7 +694,7 @@ impl GhostexGpuiApp {
                 Operation::Change(ends.clone(), id.clone(), None),
             ));
             if !row["other"].is_string() && ends.len() < 3 {
-                body = body.child(muted("One or both endpoints are offline. Removing here stops backup relaying immediately; also remove the pair on any offline computer."));
+                body = body.child(muted("Backup stops immediately. Ghostex retries direct link removal when a computer reconnects."));
             }
             body = body.child(actions);
         }
@@ -689,6 +769,45 @@ impl GhostexGpuiApp {
 #[cfg(test)]
 mod tests {
     use super::hub_access_status_label;
+
+    #[test]
+    fn n1_retries_only_confirmed_removals_when_one_owner_connection_returns() {
+        use serde_json::json;
+        let id = [7u8; 32];
+        let listed = json!({"serverId":"Sh","pendingRemovals":[{"id":id,"servers":["Sa","Sb"]}]});
+        for (online, peer_notified, expected) in [
+            (false, false, vec![]),
+            (true, false, vec!["Sb"]),
+            (true, true, vec!["Sa", "Sb"]),
+        ] {
+            let mut confirmed = Vec::new();
+            let changed = futures::executor::block_on(super::retry_pending(
+                &listed,
+                true,
+                async |sid, params| {
+                    assert_eq!(params["id"], json!(id));
+                    assert_eq!(params["background"], true);
+                    if let Some(server) = sid {
+                        assert_eq!(params["action"], "remove");
+                        assert_eq!(params["expected"], server);
+                        assert_eq!(params["removingHub"], "Sh");
+                        if !online || server == "Sa" {
+                            return Err("offline".into());
+                        }
+                        Ok(json!({"peerNotified":peer_notified}))
+                    } else {
+                        assert_eq!(params["action"], "confirmRemoval");
+                        assert_eq!(params["expected"], "Sh");
+                        confirmed.push(params["server"].as_str().unwrap().to_owned());
+                        Ok(json!({}))
+                    }
+                },
+            ))
+            .unwrap();
+            assert_eq!(changed, online);
+            assert_eq!(confirmed, expected);
+        }
+    }
 
     #[test]
     fn hub_access_status_reports_on_off_half_on_and_offline() {

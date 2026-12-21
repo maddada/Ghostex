@@ -61,15 +61,18 @@ pub struct Identity {
 
 impl Identity {
     pub fn new(server_id: String, name: String, address: SocketAddr) -> Result<Self> {
-        let cert = rcgen::generate_simple_self_signed(vec![DNS.to_owned()])?;
+        // Signed revocations require P-256 even when rcgen defaults to P-384.
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let cert =
+            rcgen::CertificateParams::new(vec![DNS.to_owned()])?.self_signed(&signing_key)?;
         Ok(Self {
             public: End {
                 server_id,
                 name,
                 address,
-                certificate: cert.cert.der().to_vec(),
+                certificate: cert.der().to_vec(),
             },
-            key: cert.signing_key.serialize_der(),
+            key: signing_key.serialize_der(),
         })
     }
     fn certs(&self) -> Vec<CertificateDer<'static>> {
@@ -280,22 +283,37 @@ fn read_frame(input: &mut impl Read) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn read_exact_deadline(socket: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Result<()> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        let remaining = deadline
+// complete_io can perform many reads and writes before returning. Recalculate
+// the remaining budget for each syscall so a trickle cannot renew the timeout.
+struct Handshake<'a> {
+    socket: &'a mut TcpStream,
+    deadline: Instant,
+}
+
+impl Handshake<'_> {
+    fn remaining(&self) -> std::io::Result<Duration> {
+        self.deadline
             .checked_duration_since(Instant::now())
-            .context("Timed out waiting for pair handshake.")?;
-        ensure!(!remaining.is_zero(), "Timed out waiting for pair handshake.");
-        socket.set_read_timeout(Some(remaining))?;
-        match socket.read(&mut buf[filled..]) {
-            Ok(0) => bail!("Connection closed during pair handshake."),
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e.into()),
-        }
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| ErrorKind::TimedOut.into())
     }
-    Ok(())
+}
+
+impl Read for Handshake<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.socket.set_read_timeout(Some(self.remaining()?))?;
+        self.socket.read(buf)
+    }
+}
+
+impl Write for Handshake<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.socket.set_write_timeout(Some(self.remaining()?))?;
+        self.socket.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.socket.flush()
+    }
 }
 
 fn connect(addr: SocketAddr, pair: &Pair, from: usize, hop: u8) -> Result<TcpStream> {
@@ -334,9 +352,15 @@ fn open_tls(
         ClientConnection::new(Arc::new(cfg), DNS.try_into()?)?,
         socket,
     );
+    let deadline = Instant::now() + Duration::from_secs(5);
     while tls.conn.is_handshaking() {
-        tls.conn.complete_io(&mut tls.sock)?;
+        tls.conn.complete_io(&mut Handshake {
+            socket: &mut tls.sock,
+            deadline,
+        })?;
     }
+    tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+    tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
     pin(tls.conn.peer_certificates(), peer)?;
     Ok((route, tls))
 }
@@ -432,7 +456,11 @@ struct PreauthState {
 }
 
 impl Limiter {
-    fn acquire_preauth(self: &Arc<Self>, source: IpAddr, stream: &TcpStream) -> Option<PreauthGuard> {
+    fn acquire_preauth(
+        self: &Arc<Self>,
+        source: IpAddr,
+        stream: &TcpStream,
+    ) -> Option<PreauthGuard> {
         let cloned = stream.try_clone().ok()?;
         let mut evicted = Vec::new();
         let token = {
@@ -470,7 +498,11 @@ impl Limiter {
             }
             state.next_id += 1;
             let token = state.next_id;
-            state.by_ip.entry(source).or_default().push_back((token, cloned));
+            state
+                .by_ip
+                .entry(source)
+                .or_default()
+                .push_back((token, cloned));
             state.total += 1;
             token
         };
@@ -502,7 +534,10 @@ impl Limiter {
     }
 
     fn acquire_active(self: &Arc<Self>, id: [u8; 32]) -> Option<ActiveGuard> {
-        let mut per_pair = self.active_per_pair.lock().unwrap_or_else(|e| e.into_inner());
+        let mut per_pair = self
+            .active_per_pair
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let pair_count = per_pair.get(&id).copied().unwrap_or(0);
         if pair_count >= MAX_ACTIVE_PER_PAIR {
             return None;
@@ -655,7 +690,11 @@ fn serve(
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let deadline = Instant::now() + PREAUTH_DEADLINE;
     let mut header = [0; 40];
-    read_exact_deadline(&mut socket, &mut header, deadline)?;
+    Handshake {
+        socket: &mut socket,
+        deadline,
+    }
+    .read_exact(&mut header)?;
     ensure!(
         &header[..6] == HELLO,
         "Update Ghostex on all three computers."
@@ -690,14 +729,25 @@ fn serve(
     // Handle signed Hub revocation right away (bounded 2s deadline, no forwarding).
     if matches!(permit, Permit::Hub) && hop == HOP_HUB_REVOKE {
         let mut meta = [0u8; 3];
-        read_exact_deadline(&mut socket, &mut meta, deadline)?;
+        Handshake {
+            socket: &mut socket,
+            deadline,
+        }
+        .read_exact(&mut meta)?;
         let kind = RevokeKind::from_byte(meta[0]).context("Invalid revocation kind")?;
         let sig_len = u16::from_be_bytes([meta[1], meta[2]]) as usize;
-        ensure!(sig_len > 0 && sig_len <= 128, "Invalid revocation signature");
+        ensure!(
+            sig_len > 0 && sig_len <= 128,
+            "Invalid revocation signature"
+        );
         let mut sig = vec![0u8; sig_len];
-        read_exact_deadline(&mut socket, &mut sig, deadline)?;
-        preauth.release();
+        Handshake {
+            socket: &mut socket,
+            deadline,
+        }
+        .read_exact(&mut sig)?;
         verify_hub_revoke(&peer.certificate, &id, from, kind, &sig)?;
+        preauth.release();
         handler.revoke(&id, &peer.server_id, kind)?;
         connections.close_pair(&id);
         socket.write_all(&[1])?;
@@ -705,15 +755,19 @@ fn serve(
         return Ok(());
     }
 
-    preauth.release();
-    let _active = limiter
-        .acquire_active(id)
-        .context("Too many concurrent pair connections.")?;
-    let _sock_guard = connections.register(id, &socket);
-    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-
+    let promote = |mut preauth: PreauthGuard| -> Result<ActiveGuard> {
+        let active = limiter
+            .acquire_active(id)
+            .context("Too many concurrent pair connections.")?;
+        preauth.release();
+        Ok(active)
+    };
     match permit {
         Permit::Hub => {
+            // The relay cannot see the end-to-end TLS handshake. Bound its
+            // forwarding work separately from each endpoint's authenticated calls.
+            let _active = promote(preauth)?;
+            let _sock_guard = connections.register(id, &socket);
             let mut target = connect(pair.ends[1 - from].address, &pair, from, HOP_FROM_HUB)?;
             let _target_guard = connections.register(id, &target);
             if !hub_is_live(handler, &id, &pair) {
@@ -733,7 +787,15 @@ fn serve(
                 scope.spawn(move || {
                     hub_pump(&mut rx, &mut tx, handler, &id, pair_ref, max, aborted_ref);
                 });
-                hub_pump(&mut target, &mut socket, handler, &id, pair_ref, max, aborted_ref);
+                hub_pump(
+                    &mut target,
+                    &mut socket,
+                    handler,
+                    &id,
+                    pair_ref,
+                    max,
+                    aborted_ref,
+                );
                 let _ = socket.shutdown(Shutdown::Both);
             });
         }
@@ -751,9 +813,16 @@ fn serve(
                 .with_single_cert(me.certs(), me.key())?;
             let mut tls = StreamOwned::new(ServerConnection::new(Arc::new(config))?, socket);
             while tls.conn.is_handshaking() {
-                tls.conn.complete_io(&mut tls.sock)?;
+                tls.conn.complete_io(&mut Handshake {
+                    socket: &mut tls.sock,
+                    deadline,
+                })?;
             }
             pin(tls.conn.peer_certificates(), peer)?;
+            ensure!(Instant::now() < deadline, "Pair handshake timed out.");
+            let _active = promote(preauth)?;
+            tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+            tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
             let mut mode = [0u8; 1];
             tls.read_exact(&mut mode)?;
             match mode[0] {
@@ -773,6 +842,17 @@ fn serve(
                 MODE_CALL => {}
                 _ => bail!("Unknown pair command."),
             }
+            // Only calls belong to the shutdown set. A revoke commits and
+            // closes all calls in the handler before this socket sends its ack.
+            let _sock_guard = connections
+                .register(id, &tls.sock)
+                .context("Could not track pair call.")?;
+            let enabled = enabled
+                && matches!(
+                    handler.lookup(&id),
+                    Some((ref current, Permit::Endpoint { enabled: true, backup, .. }))
+                        if current == &pair && (direct || backup)
+                );
             tls.write_all(&[enabled as u8])?;
             tls.flush()?;
             if !enabled {
@@ -925,11 +1005,7 @@ mod tests {
             },
             Duration::from_millis(500),
         ));
-        let hub_handler = Arc::new(TestHandler::new(
-            pair.clone(),
-            Permit::Hub,
-            Duration::ZERO,
-        ));
+        let hub_handler = Arc::new(TestHandler::new(pair.clone(), Permit::Hub, Duration::ZERO));
         let hub_conns = Arc::new(Connections::default());
         let ep_h = ep_handler.clone();
         std::thread::spawn(move || {
@@ -1011,6 +1087,44 @@ mod tests {
     }
 
     #[test]
+    fn n4_valid_headers_cannot_take_authenticated_slots_or_extend_handshake() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let a = Identity::new("Sa".into(), "A".into(), "127.0.0.1:1".parse().unwrap()).unwrap();
+        let b = Identity::new("Sb".into(), "B".into(), addr).unwrap();
+        let pair = Pair {
+            id: [17; 32],
+            ends: [a.public.clone(), b.public.clone()],
+            hub: "127.0.0.1:2".parse().unwrap(),
+        };
+        let handler = Arc::new(TestHandler::new(
+            pair.clone(),
+            Permit::Endpoint {
+                me: b,
+                enabled: true,
+                backup: true,
+            },
+            Duration::ZERO,
+        ));
+        std::thread::spawn(move || {
+            let _ = listen(listener, handler);
+        });
+        let held: Vec<_> = (0..MAX_ACTIVE_PER_PAIR)
+            .map(|_| connect(addr, &pair, 0, HOP_DIRECT).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(exchange(&pair, &a, b"ok", false).unwrap().1, b"ok");
+        drop(held);
+
+        let mut slow = connect(addr, &pair, 0, HOP_DIRECT).unwrap();
+        std::thread::sleep(PREAUTH_DEADLINE / 2);
+        slow.write_all(&[0x16]).unwrap();
+        slow.set_read_timeout(Some(PREAUTH_DEADLINE * 3 / 4))
+            .unwrap();
+        assert_eq!(slow.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
     fn signed_revocation_works_even_with_access_off_and_rejects_forged_hub_revoke() {
         let ep_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let ep_addr = ep_listener.local_addr().unwrap();
@@ -1036,11 +1150,7 @@ mod tests {
             },
             Duration::ZERO,
         ));
-        let hub_handler = Arc::new(TestHandler::new(
-            pair.clone(),
-            Permit::Hub,
-            Duration::ZERO,
-        ));
+        let hub_handler = Arc::new(TestHandler::new(pair.clone(), Permit::Hub, Duration::ZERO));
         let ep_h = ep_handler.clone();
         std::thread::spawn(move || {
             let _ = listen(ep_listener, ep_h);

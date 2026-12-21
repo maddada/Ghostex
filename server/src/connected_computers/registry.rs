@@ -346,12 +346,12 @@ pub(crate) fn register(registration: Registration) -> bool {
             super::pairs::remember_saved_hub(&registration.server_id, machine);
         }
     }
-    let mut registry = registry();
-    let now = Instant::now();
-    prune(&mut registry, now);
     if !registration.agent_access && registration.waiting.is_none() {
         super::pairs::disable(&registration.server_id);
     }
+    let mut registry = registry();
+    let now = Instant::now();
+    prune(&mut registry, now);
     let denied_here = !registration.owner && registry.denied.contains_key(&registration.server_id);
     let agent_access = registration.agent_access && !denied_here;
     let waiting = registration.waiting.filter(|_| !denied_here);
@@ -534,9 +534,11 @@ pub(crate) fn has_grant(server_id: &str) -> bool {
 /// Drops the token `server_id` was given, so its agents are refused from now on. `deny` (this
 /// computer's own app turning the switch off) also keeps it from being minted again for `ttl`.
 pub(crate) fn revoke_grant(server_id: &str, deny: bool, ttl: Duration) -> bool {
-    let mut registry = registry();
     if deny {
         super::pairs::disable(server_id);
+    }
+    let mut registry = registry();
+    if deny {
         registry.denied.insert(
             server_id.to_string(),
             Instant::now() + ttl.clamp(Duration::from_secs(10), MAX_REGISTRATION_TTL),
@@ -622,6 +624,17 @@ pub(crate) enum PeerAuthorization {
     AccessOff { name: String },
 }
 
+// Called with the pair lock held. Effective registrations themselves consult
+// the pair veto, so only read the identity mapping here.
+pub(super) fn registered_machine_ids() -> Vec<(String, String)> {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    r.computers
+        .iter()
+        .filter_map(|(sid, c)| Some((c.machine_id.clone()?, sid.clone())))
+        .collect()
+}
+
 pub(super) fn switch_permits(server: &str) -> bool {
     let mut r = registry();
     prune(&mut r, Instant::now());
@@ -637,21 +650,16 @@ pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> 
 
     let mut registry = registry();
     prune(&mut registry, Instant::now());
-    registry.grants.iter().find_map(|(server_id, grant)| {
+    let (server_id, name, enabled) = registry.grants.iter().find_map(|(server_id, grant)| {
         (grant.token.len() == provided.len()
             && bool::from(grant.token.as_bytes().ct_eq(provided.as_bytes())))
-        .then(|| {
-            if grant.agent_access && !super::pairs::off(server_id) {
-                PeerAuthorization::Allowed {
-                    server_id: server_id.clone(),
-                    name: grant.name.clone(),
-                }
-            } else {
-                PeerAuthorization::AccessOff {
-                    name: grant.name.clone(),
-                }
-            }
-        })
+        .then(|| (server_id.clone(), grant.name.clone(), grant.agent_access))
+    })?;
+    drop(registry);
+    Some(if enabled && !super::pairs::off(&server_id) {
+        PeerAuthorization::Allowed { server_id, name }
+    } else {
+        PeerAuthorization::AccessOff { name }
     })
 }
 

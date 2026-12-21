@@ -285,6 +285,12 @@ fn door_token_for(
     if !is_door_call(path, params) {
         return None;
     }
+    if path == "/api/approvedComputerPair" && params["background"] == true {
+        // Reconnect retries must never open an enrollment or PIN prompt.
+        return Some(quiet_owner_session(transport).ok_or_else(|| {
+            "Sign in as an owner in Devices to finish removing the pair.".to_owned()
+        }));
+    }
     // Part of LEGACY-SHARED-KEY-SESSION: the old key's door session, for its one Approve there.
     if let Some(token) = SharedKeyDoorToken::for_transport(transport) {
         return Some(Ok(token));

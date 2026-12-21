@@ -1555,6 +1555,8 @@ async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
         listed["result"]["pairs"].as_array().unwrap().is_empty(),
         "removing endpoint A on Main must remove Hub relay entry: {listed}"
     );
+    assert_eq!(listed["result"]["pendingRemovals"],
+        json!([{"id":id,"servers":["Sh2a","Sh2b"]}]));
 }
 
 #[tokio::test]
@@ -1671,6 +1673,7 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     let ts_ip = end_a_pub.address.ip();
 
     struct MockNode {
+        connections: Arc<ghostex_pair_route::Connections>,
         pair: Mutex<Option<(ghostex_pair_route::Pair, ghostex_pair_route::Permit)>>,
     }
     impl ghostex_pair_route::Handler for MockNode {
@@ -1695,6 +1698,7 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
                         (ghostex_pair_route::RevokeKind::Pair, _)
                         | (ghostex_pair_route::RevokeKind::Backup, ghostex_pair_route::Permit::Hub) => {
                             *guard = None;
+                            self.connections.close_pair(id);
                         }
                         (
                             ghostex_pair_route::RevokeKind::Backup,
@@ -1721,6 +1725,7 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         hub: h_addr,
     };
     let b_node = Arc::new(MockNode {
+        connections: Arc::default(),
         pair: Mutex::new(Some((
             pair.clone(),
             ghostex_pair_route::Permit::Endpoint {
@@ -1731,15 +1736,20 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         ))),
     });
     let h_node = Arc::new(MockNode {
+        connections: Arc::default(),
         pair: Mutex::new(Some((pair.clone(), ghostex_pair_route::Permit::Hub))),
     });
     let b_clone = b_node.clone();
     std::thread::spawn(move || {
-        let _ = ghostex_pair_route::listen(b_listener, b_clone);
+        let _ = ghostex_pair_route::listen_with_connections(
+            b_listener, b_clone.clone(), b_clone.connections.clone(),
+        );
     });
     let h_clone = h_node.clone();
     std::thread::spawn(move || {
-        let _ = ghostex_pair_route::listen(h_listener, h_clone);
+        let _ = ghostex_pair_route::listen_with_connections(
+            h_listener, h_clone.clone(), h_clone.connections.clone(),
+        );
     });
 
     let entry = json!({
@@ -1773,6 +1783,8 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["peerNotified"], true, "{body}");
+    assert_eq!(body["result"]["hubNotified"], true, "{body}");
     assert!(
         matches!(
             b_node.lookup(&pid),
@@ -1796,6 +1808,8 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["peerNotified"], true, "{body}");
+    assert_eq!(body["result"]["hubNotified"], true, "{body}");
     assert!(b_node.lookup(&pid).is_none(), "remove on A must revoke pair on B");
     assert!(h_node.lookup(&pid).is_none(), "remove on A must revoke pair on Hub");
     assert!(
