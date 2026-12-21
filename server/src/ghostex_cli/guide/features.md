@@ -3421,7 +3421,7 @@ a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which d
 the same without opening it, and **Mark everything as read** in the Inbox
 header's ⋯ marks every such page seen at once; either way the agent hears it with
 your next message and the page stays in the chat box's Resources pill. Mark
-everything as read shows a small toast at the bottom of the window with **Undo**
+everything as read shows a small toast just above the Inbox with **Undo**
 for 8 seconds; a row
 marked Seen moves to Recent, where **Mark as unread** brings it back. When
 an agent shows a newer version of the same file, the older cards say Replaced
@@ -6208,7 +6208,7 @@ version of the Projects features in Cursor and Claude Code.
   be seen as seen, every such to-do as not needed and every ping read at once:
   questions stay, nothing is deleted, and seen pages stay in the chat box's
   Resources pill. After Mark everything as read or a section's Mark all as read,
-  a small toast at the bottom of the window says what was marked ("Marked 3
+  a small toast just above the Inbox says what was marked ("Marked 3
   pings read") with **Undo** for 8 seconds (it waits while the pointer is on
   it), which brings back exactly those rows, unread again on every device, and
   takes back what the agent would have been told; a single row's Seen or Not

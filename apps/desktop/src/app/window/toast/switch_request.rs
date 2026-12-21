@@ -62,10 +62,10 @@ impl GpuiAppToastWindow {
         } else {
             div()
                 .flex_shrink_0()
-                .mt(px(5.0))
-                .size(px(8.0))
-                .rounded(px(4.0))
-                .bg(toast.level.indicator_color())
+                .mt(px(5.5))
+                .size(px(7.0))
+                .rounded_full()
+                .bg(toast.level.dot_color(light))
                 .into_any_element()
         };
 

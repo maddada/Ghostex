@@ -18,7 +18,6 @@ use gpui::AppContext as _;
 use gpui::Entity;
 use gpui::ScrollHandle;
 use gpui::Window;
-use gpui::px;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
@@ -513,12 +512,10 @@ impl GhostexGpuiApp {
                 cef_component_install_generation: 0,
                 main_window_bounds,
                 main_window_display_id,
-                app_toast_window: None,
                 app_toast_view: None,
-                undo_toast_view: None,
-                app_toast_window_height: px(0.0),
+                row_toast_view: None,
+                app_toast_rows: HashMap::new(),
                 hovered_app_toast_id: None,
-                app_toast_anchor: None,
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,
                 app_toast_id_counter: 0,

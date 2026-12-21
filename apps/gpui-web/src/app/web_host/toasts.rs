@@ -1,8 +1,5 @@
-//! The shared Undo overlay below the header and ordinary notices at the bottom of the page.
-use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
-    div, px,
-};
+//! The page's toasts, placed as the desktop places them (window/toast/placement.rs).
+use gpui::{AnyElement, AppContext as _, Context, Entity, Styled as _, px};
 
 use crate::GhostexGpuiApp;
 use crate::app::window::notice_modal::{
@@ -10,11 +7,10 @@ use crate::app::window::notice_modal::{
     NoticeModalItem,
 };
 use crate::app::window::toast::{
-    GPUI_APP_TOAST_BOTTOM_MARGIN, GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
-    GPUI_APP_TOAST_WINDOW_WIDTH, GPUI_SWITCH_REQUEST_TOAST_DURATION_MS,
-    GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
-    GpuiAppToastWindow, GpuiSwitchRequestToast, gpui_app_toast_from_bridge_message,
-    gpui_app_toast_stack_height, gpui_app_toast_without_repeats,
+    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
+    GPUI_SWITCH_REQUEST_TOAST_DURATION_MS, GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast,
+    GpuiAppToastAction, GpuiAppToastLevel, GpuiAppToastWindow, GpuiSwitchRequestToast,
+    ToastPlacement, gpui_app_toast_from_bridge_message, gpui_app_toast_without_repeats,
     gpui_normalized_app_toast_description, gpui_switch_request_now_ms, switch_request_hotkey_chord,
 };
 
@@ -22,7 +18,6 @@ use crate::app::window::toast::{
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
     view: Option<Entity<GpuiAppToastWindow>>,
-    undo_view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
 }
@@ -262,38 +257,27 @@ impl GhostexGpuiApp {
             }
         }
         let state = &mut self.web_host.toasts;
-        let remaining = GpuiAppToastWindow::sync_undo(&mut state.undo_view, &state.toasts, cx);
-        GpuiAppToastWindow::sync_view(&mut state.view, remaining, cx);
+        GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
     }
 
-    pub(crate) fn render_web_toasts(&self) -> impl Iterator<Item = AnyElement> {
-        self.web_host
-            .toasts
-            .undo_view
-            .iter()
-            .map(GpuiAppToastWindow::undo_overlay)
-            .chain(self.render_bottom_toasts())
-    }
-
-    fn render_bottom_toasts(&self) -> Option<AnyElement> {
-        let toasts = &self.web_host.toasts;
-        let view = toasts.view.clone()?;
-        Some(
-            div()
-                .absolute()
-                .bottom(px(GPUI_APP_TOAST_BOTTOM_MARGIN))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(GPUI_APP_TOAST_WINDOW_WIDTH))
-                        .h(px(gpui_app_toast_stack_height(&toasts.toasts)))
-                        .child(view),
-                )
-                .into_any_element(),
-        )
+    /// The page's toasts above the controls of the chat they came from or the open chat, or at
+    /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
+    pub(crate) fn render_web_toasts(&self, cx: &gpui::App) -> Option<AnyElement> {
+        let view = self.web_host.toasts.view.clone()?;
+        let mut chats: Vec<_> = view.read(cx).source_chats().collect();
+        if let Some(open) = self.web_visible_session()
+            && let Some((_, chat)) = self.native_chats.get(open)
+        {
+            chats.push(chat.clone());
+        }
+        chats.extend(self.native_chats.values().map(|(_, chat)| chat.clone()));
+        ToastPlacement {
+            main: Some(view),
+            beside: None,
+            chats,
+            drawn_only: true,
+        }
+        .into_overlay()
     }
 
     /// The notice modal as an overlay window centred on the page (the desktop's

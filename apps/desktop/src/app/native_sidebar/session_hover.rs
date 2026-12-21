@@ -48,8 +48,11 @@ impl SessionHoverProbes {
     ) -> Self {
         let probes = rows
             .map(|(index, bounds)| {
+                let session_id = sessions[index].session_id.clone();
+                // Where a toast about this row sits beside it (window/toast/placement.rs).
+                crate::app::window::toast::note_sidebar_row(window, &session_id, bounds);
                 (
-                    sessions[index].session_id.clone(),
+                    session_id,
                     window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 )
             })

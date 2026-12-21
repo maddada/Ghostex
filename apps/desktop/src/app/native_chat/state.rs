@@ -201,6 +201,10 @@ pub(crate) struct NativeChatView {
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
     pub(super) frosted_overlays: super::frosted_overlay_window::FrostedOverlayWindows,
     pub(super) composer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The frame of everything under the transcript (error banners, the Inbox bar, waiting cards,
+    /// the chat box), where the window's toasts sit above (window/toast/placement.rs); `None`
+    /// while the chat box fills the chat.
+    pub(super) controls_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// A sidebar session row is held over the chat box, which rings it (composer_drop.rs).
     pub(super) composer_drop_hover: bool,
     pub(super) suggestion_selection: Option<(String, usize)>,
@@ -957,6 +961,7 @@ impl NativeChatView {
             suggestions: Default::default(),
             frosted_overlays: Default::default(),
             composer_bounds: Default::default(),
+            controls_bounds: Default::default(),
             composer_drop_hover: false,
             suggestion_selection: None,
             pending_suggestion_pick: false,

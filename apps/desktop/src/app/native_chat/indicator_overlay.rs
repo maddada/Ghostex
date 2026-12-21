@@ -131,6 +131,8 @@ pub(crate) fn hosted_chat(chat_view: EntityId, chat: AnyElement) -> AnyElement {
         .relative()
         .child(chat)
         .children(overlay_el)
+        // Toasts sit above a chat only while it is drawn (window/toast/placement.rs).
+        .child(crate::app::window::toast::drawn_chat_marker(chat_view))
         .into_any_element()
 }
 

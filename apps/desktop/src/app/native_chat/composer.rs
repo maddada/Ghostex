@@ -1239,6 +1239,23 @@ impl NativeChatView {
         if self.status_line_shown() && !self.collab_guest() {
             footer = footer.child(self.render_context_status(p, cx));
         }
+        // Where the window's toasts sit above this chat (window/toast/placement.rs).
+        let controls_bounds = self.controls_bounds.clone();
+        if maximized {
+            controls_bounds.set(None);
+        } else {
+            footer = footer.child(
+                gpui::canvas(
+                    move |bounds, _, _| controls_bounds.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0(),
+            );
+        }
         // A dock or card disclosure started during this composer render (e.g., expanding the
         // Inbox dock locally while an error banner is shown) needs the next animation frame.
         if self.disclosure_motion.borrow().running() {
@@ -1253,6 +1270,11 @@ impl NativeChatView {
     /// The row the chat box is centred in.
     fn composer_row(&self) -> gpui::Div {
         div().flex().w_full().justify_center().flex_shrink_0()
+    }
+
+    /// The frame the window's toasts sit above: the chat's controls as last laid out.
+    pub(crate) fn toast_anchor_bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.controls_bounds.get()
     }
 }
 
