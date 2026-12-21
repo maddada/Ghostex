@@ -3436,7 +3436,11 @@ in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar, which floats near the bottom (it
 reads "N suggested" until you change something, and turns green once you have
-answered every question). In the
+answered every question), along with **Ask for changes** beside Skip all and Submit.
+You can also pick **Ask for changes…** (to send a note with your picks so far so the
+agent publishes a replacement in its place) or **Withdraw page** (to take the page
+back immediately with a 10-second Undo before telling the agent) from the Inbox row's
+⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
 a link in it that opens in the app's browser, or opening another page puts the
 page aside instead of closing it. A hidden page keeps running: its pill in
@@ -5368,7 +5372,9 @@ For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar (not on Experience >
 Regular, which offers only Switch to Native); choosing it asks
 first and explains that switching is not instant and interrupts any active turn
-before reopening the conversation in Terminal-based mode. On a Terminal-based chat for those
+before reopening the conversation in Terminal-based mode. The chat stays on screen after the
+switch; the chat box's terminal button (or Terminal View in its `•••` menu) shows the agent's
+terminal. On a Terminal-based chat for those
 agents, chat-first users also see a dismissible **Switch to Native** chip in the
 chat pill strip (and a **Switch to Native** item in the chat box's `•••` menu);
 confirming optionally sets Native as the default for new chats with that agent,
@@ -5708,7 +5714,10 @@ session's Copy menu starts with Copy Reference (named Copy ID up to 12.1.1), whi
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
 onto a chat box types the same mention where the cursor is (one per session
-when several selected rows are dragged together). The Copy menu copies the
+when several selected rows are dragged together). Right under it, "<Agent>
+Session ID" (Claude Session ID, Codex Session ID, ...) copies the agent's own
+id for the conversation, the one `claude --resume <id>` or `codex resume <id>`
+takes; it shows once the agent has one. The Copy menu copies the
 session's branch, its Linear issue ID and link, and its pull request or GitHub
 issue link when it has them.
 A session's Copy menu also has Copy Link, which copies an https link to that
@@ -12024,7 +12033,7 @@ Window transparency, Chat colours (with Chat theme) and Terminal colours (Termin
 the palettes, Terminal background and its colour, Terminal background opacity, and the
 background image); **Text & Fonts** (`--tab textFonts`): Fonts, Terminal text (the terminal's
 font weight, bold text, line height and letter spacing) and Text; **Size & Zoom** (`--tab
-sizeZoom`): Size (Scale and More size options); **Window & Layout** (`--tab windowLayout`, listed only with Experience on Advanced or one of its rows changed, since all its rows are Power User Flags): Window frame
+sizeZoom`): Size (Scale and More size options); **Window & Layout** (`--tab windowLayout`, listed only with Experience on Advanced or one of its rows changed, since all its rows are Power User Flags, or while a search finds Close buttons): Window frame
 (Close buttons, Scrollbars), Panes (the active pane
 outline) and Panels (Animations, Commands pane side). Each page keeps its rarely needed rows
 in Power User Flags at its bottom, shown on Experience > Advanced: Menu blur, Fine-tune colours and the
@@ -12091,7 +12100,7 @@ restores them (a theme does set them).
 The work area is always drawn as a card inside the window: a thin margin all around it and a
 hairline border, framed with the sidebar hidden and in full screen, with web pages in it following
 the card's rounded corners. There is no other layout to pick. The sidebar is at least 196pt wide.
-Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). On Windows and Linux the X stays at the top right.
+Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). It is a Power User Flag: search Settings for "close buttons" to find it at any Experience level, or pick Advanced in Settings > Experience to list its page, Window & Layout. On Windows and Linux the X stays at the top right.
 Scrollbars: System / Always / While scrolling (Window & Layout > Window frame, System by default) says when the scrollbars of the chat, Settings, the sidebar's session list, Quick Access, the Beads view and terminals show. System follows the computer: they stay on screen when Windows' "Always show scrollbars" is on, macOS's "Show scroll bars" is set to Always, or GNOME's overlay scrolling is off, and otherwise show only while you scroll or point at them. Always keeps them on screen everywhere; While scrolling shows them while a list moves or the pointer is on them. A change in the computer's setting applies without a restart. Each bar is a thin line that widens when the pointer comes near, so it is easy to grab (`scrollbars`). A terminal's own Scrollbar setting (Terminal > Behavior: System or Never) still hides its bar with Never; System follows this row (`terminalScrollbar`).
 The chosen theme colors the
 sidebar and window chrome, the sidebar's dropdown menus, and the chat view

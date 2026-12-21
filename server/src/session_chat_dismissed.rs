@@ -122,6 +122,155 @@ pub(crate) fn forget(
     write(db, project_id, session_id, &names);
 }
 
+/// The withdrawals the user finalized via "Withdraw page" (after the 10-second Undo window) that
+/// the agent has not been told of yet, by session, in gxserver's `metadata`: a JSON list of
+/// `{pageId, title}` objects. Delivered passively inside `<ghostex-system>` on the agent's next
+/// message so withdrawing a page never wakes an idle or sleeping agent.
+const WITHDRAWN_PAGES_KEY: &str = "sessionChatWithdrawnPagesUntold";
+
+fn withdrawn_pages_key(project_id: &str, session_id: &str) -> String {
+    format!("{WITHDRAWN_PAGES_KEY}:{project_id}:{session_id}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UntoldWithdrawnPage {
+    pub(crate) page_id: String,
+    pub(crate) title: String,
+}
+
+fn read_withdrawn_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<UntoldWithdrawnPage> {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [withdrawn_pages_key(project_id, session_id)],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str(&text).ok())
+    .unwrap_or_default()
+}
+
+fn write_withdrawn_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    pages: &[UntoldWithdrawnPage],
+) {
+    let key = withdrawn_pages_key(project_id, session_id);
+    let _ = if pages.is_empty() {
+        db.execute("DELETE FROM metadata WHERE key = ?1", [key])
+    } else {
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![
+                key,
+                serde_json::to_string(pages).unwrap_or_else(|_| "[]".to_string()),
+                chrono::Utc::now().to_rfc3339()
+            ],
+        )
+    };
+}
+
+/// Keeps a finalized user page withdrawal for the session's next passive system note. Blocking.
+pub(crate) fn record_withdrawn_page(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+    title: &str,
+) {
+    let page_id = page_id.trim();
+    if page_id.is_empty() {
+        return;
+    }
+    let clean_title: String = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NAME_LIMIT)
+        .collect();
+    let title = if clean_title.is_empty() {
+        "Live page".to_string()
+    } else {
+        clean_title
+    };
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pages = read_withdrawn_pages(db, project_id, session_id);
+    if pages
+        .iter()
+        .any(|p| p.page_id.eq_ignore_ascii_case(page_id))
+    {
+        return;
+    }
+    pages.push(UntoldWithdrawnPage {
+        page_id: page_id.to_string(),
+        title,
+    });
+    if pages.len() > UNTOLD_LIMIT {
+        pages.drain(..pages.len() - UNTOLD_LIMIT);
+    }
+    write_withdrawn_pages(db, project_id, session_id, &pages);
+}
+
+/// Withdrawn pages the agent has not been told of yet, oldest first. Blocking.
+pub(crate) fn untold_withdrawn_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<UntoldWithdrawnPage> {
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    read_withdrawn_pages(db, project_id, session_id)
+}
+
+/// Forgets `told` page IDs once the `<ghostex-page-withdrawn>` note naming them was delivered.
+pub(crate) fn forget_withdrawn_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    told_ids: &[String],
+) {
+    if told_ids.is_empty() {
+        return;
+    }
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pages = read_withdrawn_pages(db, project_id, session_id);
+    pages.retain(|p| {
+        !told_ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&p.page_id))
+    });
+    write_withdrawn_pages(db, project_id, session_id, &pages);
+}
+
+/// Formats `<ghostex-page-withdrawn>` blocks for one or more withdrawn pages.
+pub(crate) fn format_withdrawn_pages_note(pages: &[UntoldWithdrawnPage]) -> Option<String> {
+    if pages.is_empty() {
+        return None;
+    }
+    let blocks: Vec<String> = pages
+        .iter()
+        .map(|p| {
+            let safe_title = p
+                .title
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!(
+                "<ghostex-page-withdrawn page=\"{}\" title=\"{}\">\nThe user withdrew this page. Stop waiting for its answers. If you still need them, ask again in a new page.\n</ghostex-page-withdrawn>",
+                p.page_id, safe_title
+            )
+        })
+        .collect();
+    Some(blocks.join("\n"))
+}
+
 /// CDXC:Coordinators 2026-12-09 DECISION: User (Q1034 "Make Dismiss undoable"): Mark as unread on
 /// a dismissed ask in Recent brings it back and tells the agent it is open again. A dismissal the
 /// agent was not told of yet is simply forgotten; one it was told of is kept, marked, for the next

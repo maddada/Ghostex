@@ -162,6 +162,17 @@ pub(crate) fn launched_ago(project_id: &str, session_id: &str) -> Option<Duratio
     Some(at.elapsed())
 }
 
+/// Whether a Native session that has no channel has no host coming either: its start failed, or its
+/// host is gone and was not launched within `NEVER_STARTED_AFTER` (a slow shell profile may still
+/// run it until then).
+pub(crate) fn host_is_gone(
+    host_running: bool,
+    start_failed: bool,
+    launched_ago: Option<Duration>,
+) -> bool {
+    !host_running && (start_failed || launched_ago.is_none_or(|ago| ago >= NEVER_STARTED_AFTER))
+}
+
 /// The failed start of a Native session whose host never ran, recorded once its launch is
 /// `NEVER_STARTED_AFTER` old. The caller has checked that no `acp-host` runs in its terminal.
 pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpStartupError> {
@@ -655,6 +666,18 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_host_is_gone_only_when_none_is_running_or_on_its_way() {
+        let gone = super::host_is_gone;
+        let just_launched = Some(std::time::Duration::from_secs(5));
+        let long_ago = Some(std::time::Duration::from_secs(120));
+        assert!(gone(false, true, just_launched));
+        assert!(gone(false, false, long_ago));
+        assert!(gone(false, false, None));
+        assert!(!gone(false, false, just_launched));
+        assert!(!gone(true, true, long_ago));
+    }
 
     fn refused(text: &str) -> bool {
         antigravity_update_needed(Some(text)).is_some()

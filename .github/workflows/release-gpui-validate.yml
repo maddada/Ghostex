@@ -42,7 +42,7 @@ name: GPUI release - Windows compile validation
 # Risk R6: the ARM64 leg cross-compiles from windows-2025. If the ARM64 CEF
 # distribution, `rc.exe` discovery, or the Zig aarch64-windows cross build ever
 # stops working on that image, dispatch this workflow twice instead — once with
-# `arm64_target: false`, and once with `runner: windows-11-vs2026-arm`. Do not
+# `arm64_target: false`, and once with `runner: windows-11-arm`. Do not
 # simply drop the ARM64 check: it is the exact failure that motivated this job.
 #
 # The `workflow_call` trigger is retained so this can be wired into a

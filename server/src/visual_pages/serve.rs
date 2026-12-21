@@ -507,6 +507,20 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        if let Some(cr) = record.get("changeRequest") {
+            state["changeRequest"] = cr.clone();
+        }
+        if let Some(w) = record
+            .get("withdrawn")
+            .and_then(serde_json::Value::as_object)
+        {
+            if w.get("by").and_then(serde_json::Value::as_str) == Some("user") {
+                state["withdrawn"] = serde_json::json!({
+                    "by": "user",
+                    "at": w.get("at").cloned().unwrap_or(serde_json::Value::Null),
+                });
+            }
+        }
     }
     // A page that asks nothing and waits to be marked seen ends with the kit's Mark as read
     // footer (publish.rs), answered or not.

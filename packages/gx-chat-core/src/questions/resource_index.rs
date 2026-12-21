@@ -31,6 +31,33 @@ pub struct ThreadRef {
     pub session_id: String,
 }
 
+/// Newer version that replaced an older Live page (`<id>.json` `replacedBy`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacedPageRef {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// Active "Ask for changes…" request on a Live page (`<id>.json` `changeRequest`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageUpdatingInfo {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default)]
+    pub requested_at_ms: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target_title: String,
+    /// `"waking"`, `"sent"`, or `"waiting_computer"`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_name: Option<String>,
+}
+
 /// One resource of a session, as gxserver stores it and the chat reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +126,22 @@ pub struct ResourceEntry {
     /// this optional field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_at_ms: Option<i64>,
+    /// Newer Live page that replaced this page (`replacedBy` on `<id>.json`), so chat cards can
+    /// render an "Open new version" button directly beside the Replaced chip. Optional; older
+    /// phones ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<ReplacedPageRef>,
+    /// True when the user withdrew this page via "Withdraw page" (distinct from agent-replaced
+    /// pages so chat cards read Withdrawn and Recent shows a Withdrawn row). Optional.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn_by_user: bool,
+    /// Epoch ms until which a user-initiated "Withdraw page" can still be undone (10-second
+    /// window). Absent once the Undo window expires. Optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdraw_undo_until_ms: Option<i64>,
+    /// Active "Ask for changes…" state while the agent revises this page. Optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updating: Option<PageUpdatingInfo>,
 }
 
 /// The forms (`kind` `form`) or question pages (`page`) the index (the chat's `resourceIndex`)
@@ -159,9 +202,13 @@ pub struct IndexView {
     requested_pages_lower: HashSet<String>,
     /// Maximum `settled_at_ms` per lowercased `entry.id`.
     max_settled_at_by_id_lower: HashMap<String, i64>,
+    /// Page ids (lowercased) that currently have an active "Ask for changes…" request.
+    updating_page_indices: Vec<usize>,
+    /// Page ids (lowercased) that the user withdrew via "Withdraw page".
+    withdrawn_by_user_indices: Vec<usize>,
     /// Deterministic 128-bit digest of everything transcript projection reads from the index
-    /// (`forms`, `pages`, and `waiting_linked_page_indices`). Unrelated resource index edits keep
-    /// the same digest and avoid re-projecting the entire transcript.
+    /// (`forms`, `pages`, `waiting_linked_page_indices`, and page replace/withdraw/updating state).
+    /// Unrelated resource index edits keep the same digest and avoid re-projecting the transcript.
     projection_digest: u128,
     /// Deterministic 128-bit digest of everything [`crate::questions::forms::project`] reads from
     /// the index (`forms`, `pages`, and `forms_in_transcript`).
@@ -216,6 +263,55 @@ fn parse_thread_ref(value: &Value) -> Option<ThreadRef> {
     })
 }
 
+fn parse_replaced_page_ref(value: &Value) -> Option<ReplacedPageRef> {
+    let obj = value.as_object()?;
+    let id = obj.get("id")?.as_str()?.to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page")
+        .to_string();
+    let url = obj
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(ReplacedPageRef { id, title, url })
+}
+
+fn parse_page_updating_info(value: &Value) -> Option<PageUpdatingInfo> {
+    let obj = value.as_object()?;
+    Some(PageUpdatingInfo {
+        note: obj
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        requested_at_ms: obj
+            .get("requestedAtMs")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        target_title: obj
+            .get("targetTitle")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        target_state: obj
+            .get("targetState")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        computer_name: obj
+            .get("computerName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
 impl IndexView {
     fn new(index: &[Value]) -> Self {
         if index.is_empty() {
@@ -232,6 +328,8 @@ impl IndexView {
         let mut first_page_by_id_lower = HashMap::new();
         let mut requested_pages_lower = HashSet::new();
         let mut max_settled_at_by_id_lower: HashMap<String, i64> = HashMap::new();
+        let mut updating_page_indices = Vec::new();
+        let mut withdrawn_by_user_indices = Vec::new();
 
         for value in index {
             let Some(obj) = value.as_object() else {
@@ -256,6 +354,10 @@ impl IndexView {
             let mut awaits_seen = false;
             let mut requested = false;
             let mut settled_at_ms: Option<i64> = None;
+            let mut replaced_by: Option<ReplacedPageRef> = None;
+            let mut withdrawn_by_user = false;
+            let mut withdraw_undo_until_ms: Option<i64> = None;
+            let mut updating: Option<PageUpdatingInfo> = None;
             let mut parse_ok = true;
 
             for (k, v) in obj {
@@ -361,6 +463,27 @@ impl IndexView {
                             None => parse_ok = false,
                         },
                     },
+                    "replacedBy" => match v {
+                        Value::Null => {}
+                        _ => replaced_by = parse_replaced_page_ref(v),
+                    },
+                    "withdrawnByUser" => {
+                        if let Some(b) = v.as_bool() {
+                            withdrawn_by_user = b;
+                        }
+                    }
+                    "withdrawUndoUntilMs" => match v {
+                        Value::Null => {}
+                        _ => {
+                            if let Some(n) = v.as_i64() {
+                                withdraw_undo_until_ms = Some(n);
+                            }
+                        }
+                    },
+                    "updating" => match v {
+                        Value::Null => {}
+                        _ => updating = parse_page_updating_info(v),
+                    },
                     _ => {}
                 }
             }
@@ -429,6 +552,10 @@ impl IndexView {
                 awaits_seen,
                 requested,
                 settled_at_ms,
+                replaced_by,
+                withdrawn_by_user,
+                withdraw_undo_until_ms,
+                updating,
             };
             let idx = records.len();
             if entry.kind == "page" {
@@ -438,6 +565,12 @@ impl IndexView {
                 }
                 if entry.requested {
                     requested_pages_lower.insert(lower.clone());
+                }
+                if entry.updating.is_some() && entry.status == "waiting" {
+                    updating_page_indices.push(idx);
+                }
+                if entry.withdrawn_by_user {
+                    withdrawn_by_user_indices.push(idx);
                 }
                 if entry.linked_from.is_some() && entry.status == "waiting" {
                     waiting_linked_page_indices.push(idx);
@@ -517,6 +650,30 @@ impl IndexView {
                 hi = fnv1a_step(hi, &[0]);
             }
         }
+        for entry in &records {
+            if entry.kind != "page" {
+                continue;
+            }
+            if let Some(ref rep) = entry.replaced_by {
+                lo = fnv1a_step(lo, b"rep");
+                lo = fnv1a_step(lo, entry.id.as_bytes());
+                lo = fnv1a_step(lo, &[0]);
+                hi = fnv1a_step(hi, rep.id.as_bytes());
+                hi = fnv1a_step(hi, rep.title.as_bytes());
+            }
+            if entry.withdrawn_by_user {
+                lo = fnv1a_step(lo, b"wbu");
+                lo = fnv1a_step(lo, entry.id.as_bytes());
+                hi = fnv1a_step(hi, &entry.withdraw_undo_until_ms.unwrap_or(0).to_le_bytes());
+            }
+            if let Some(ref upd) = entry.updating {
+                lo = fnv1a_step(lo, b"upd");
+                lo = fnv1a_step(lo, entry.id.as_bytes());
+                hi = fnv1a_step(hi, &upd.requested_at_ms.to_le_bytes());
+                hi = fnv1a_step(hi, upd.target_state.as_bytes());
+                hi = fnv1a_step(hi, upd.target_title.as_bytes());
+            }
+        }
         let projection_digest = ((hi as u128) << 64) | (lo as u128);
 
         Self {
@@ -531,6 +688,8 @@ impl IndexView {
             first_page_by_id_lower,
             requested_pages_lower,
             max_settled_at_by_id_lower,
+            updating_page_indices,
+            withdrawn_by_user_indices,
             projection_digest,
             forms_digest,
         }
@@ -597,6 +756,35 @@ impl IndexView {
     /// Maximum `settled_at_ms` recorded for `lower_id` (already ASCII-lowercased).
     pub fn max_settled_at_ms_lower(&self, lower_id: &str) -> Option<i64> {
         self.max_settled_at_by_id_lower.get(lower_id).copied()
+    }
+
+    /// Newer replacement reference recorded on `id` (`replacedBy`), if any.
+    pub fn replaced_by_page(&self, id: &str) -> Option<&ReplacedPageRef> {
+        self.page_by_id_ignore_ascii_case(id)
+            .and_then(|entry| entry.replaced_by.as_ref())
+    }
+
+    /// Whether `id` was withdrawn by the user via "Withdraw page".
+    pub fn is_withdrawn_by_user(&self, id: &str) -> bool {
+        self.page_by_id_ignore_ascii_case(id)
+            .is_some_and(|entry| entry.withdrawn_by_user)
+    }
+
+    /// Active "Ask for changes…" state for `id` (only while the page is still waiting).
+    pub fn updating_page(&self, id: &str) -> Option<&PageUpdatingInfo> {
+        self.page_by_id_ignore_ascii_case(id)
+            .filter(|entry| entry.status == "waiting")
+            .and_then(|entry| entry.updating.as_ref())
+    }
+
+    /// Indices into [`Self::records`] of pages currently in the "Updating" state.
+    pub fn updating_page_indices(&self) -> &[usize] {
+        &self.updating_page_indices
+    }
+
+    /// Indices into [`Self::records`] of pages withdrawn by the user via "Withdraw page".
+    pub fn withdrawn_by_user_indices(&self) -> &[usize] {
+        &self.withdrawn_by_user_indices
     }
 
     /// Digest of everything transcript projection reads from the index.

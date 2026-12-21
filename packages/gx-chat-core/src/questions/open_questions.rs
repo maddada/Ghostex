@@ -299,12 +299,25 @@ pub fn waiting(state: &ChatState) -> Vec<&Asker> {
         .filter(|asker| match asker.kind {
             AskerKind::Form => !settled_forms.contains_key(asker.id.as_str()),
             AskerKind::Page => {
+                let lower = asker.id.to_ascii_lowercase();
                 !settled_pages.contains_key(asker.id.as_str())
+                    && !state.extras.panels.answered_page_ids.contains(&lower)
                     && !state
                         .extras
                         .panels
-                        .answered_page_ids
-                        .contains(&asker.id.to_ascii_lowercase())
+                        .pending_page_withdrawals
+                        .contains_key(&lower)
+                    && !state
+                        .extras
+                        .panels
+                        .pending_page_updates
+                        .contains_key(&lower)
+                    && state
+                        .session
+                        .resource_index
+                        .view()
+                        .updating_page(&asker.id)
+                        .is_none()
             }
         })
         .filter(|asker| !removed.contains(&asker.id))
@@ -556,10 +569,22 @@ pub(crate) fn all_waiting(state: &ChatState) -> Vec<Asker> {
         .filter(|entry| entry.thread.is_none())
         .filter(|entry| matches!(entry.kind.as_str(), "form" | "page"))
         .filter(|entry| {
+            let lower = entry.id.to_ascii_lowercase();
             matches!(
                 indexed_status(entry, &later, &removed, &cards, answered_pages).as_str(),
                 "waiting" | "later"
-            )
+            ) && (entry.kind != "page"
+                || (!state
+                    .extras
+                    .panels
+                    .pending_page_withdrawals
+                    .contains_key(&lower)
+                    && !state
+                        .extras
+                        .panels
+                        .pending_page_updates
+                        .contains_key(&lower)
+                    && entry.updating.is_none()))
         })
         .filter(|entry| !on_the_way.contains(&entry.id))
         .map(asker_from_entry)
@@ -587,7 +612,20 @@ fn indexed_waiting_at<'a>(
         .into_iter()
         .filter(|entry| entry.thread.is_none())
         .filter(|entry| {
+            let lower = entry.id.to_ascii_lowercase();
             indexed_status(entry, &later, &removed, &cards, answered_pages) == "waiting"
+                && (entry.kind != "page"
+                    || (!state
+                        .extras
+                        .panels
+                        .pending_page_withdrawals
+                        .contains_key(&lower)
+                        && !state
+                            .extras
+                            .panels
+                            .pending_page_updates
+                            .contains_key(&lower)
+                        && entry.updating.is_none()))
         })
         .filter(|entry| !on_the_way.contains(&entry.id))
         .collect()
@@ -913,6 +951,9 @@ pub struct ListInputs {
     card_tags: crate::questions::forms::CardTags,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     answered_page_ids: std::collections::BTreeSet<String>,
+    pending_page_withdrawals:
+        std::collections::BTreeMap<String, crate::state::PendingPageWithdrawal>,
+    pending_page_updates: std::collections::BTreeMap<String, crate::state::PendingPageUpdate>,
 }
 
 fn expired_snoozes_at(state: &ChatState, now_ms: i64) -> usize {
@@ -941,6 +982,8 @@ impl ListInputs {
             removed_question_ids: state.session.removed_question_ids.clone(),
             card_tags: crate::questions::forms::CardTags::of(state),
             answered_page_ids: state.extras.panels.answered_page_ids.clone(),
+            pending_page_withdrawals: state.extras.panels.pending_page_withdrawals.clone(),
+            pending_page_updates: state.extras.panels.pending_page_updates.clone(),
         }
     }
 
@@ -961,9 +1004,13 @@ impl ListInputs {
             removed_question_ids,
             card_tags,
             answered_page_ids,
+            pending_page_withdrawals,
+            pending_page_updates,
         } = self;
         card_tags.matches(state)
             && *answered_page_ids == state.extras.panels.answered_page_ids
+            && *pending_page_withdrawals == state.extras.panels.pending_page_withdrawals
+            && *pending_page_updates == state.extras.panels.pending_page_updates
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && content.same_as(&state.questions.content.items)

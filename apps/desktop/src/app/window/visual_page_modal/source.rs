@@ -102,6 +102,8 @@ impl GpuiVisualPageModalWindow {
                 };
                 let questions_left = status["questionsLeft"].as_bool();
                 let answered = status["answered"].as_bool();
+                let can_ask_for_changes = status["canAskForChanges"].as_bool();
+                let can_withdraw = status["canWithdraw"].as_bool();
                 let counts = question_counts(&status);
                 let session = page_session(&status);
                 let starred = status["starred"].as_bool();
@@ -111,17 +113,32 @@ impl GpuiVisualPageModalWindow {
                 }
                 let changed = status["refreshable"] == true && status["changed"] == true;
                 let updated = this.update(cx, |this, cx| {
+                    let mut menu_changed = false;
                     if session.is_some() && this.page_session != session {
                         this.page_session = session;
-                        // The menu's Snooze and Star page rows need the page's session.
-                        this.refresh_more_menu(cx);
+                        menu_changed = true;
                     }
                     if created.is_some() && this.page_created_ms != created {
                         this.page_created_ms = created;
-                        this.refresh_more_menu(cx);
+                        menu_changed = true;
                     }
                     if starred.is_some() && this.page_starred != starred {
                         this.page_starred = starred;
+                        menu_changed = true;
+                    }
+                    if let Some(ask) = can_ask_for_changes
+                        && this.can_ask_for_changes != ask
+                    {
+                        this.can_ask_for_changes = ask;
+                        menu_changed = true;
+                    }
+                    if let Some(withdraw) = can_withdraw
+                        && this.can_withdraw != withdraw
+                    {
+                        this.can_withdraw = withdraw;
+                        menu_changed = true;
+                    }
+                    if menu_changed {
                         this.refresh_more_menu(cx);
                     }
                     if this.source_changed != changed && !this.refreshing {

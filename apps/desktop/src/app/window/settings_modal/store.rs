@@ -1055,6 +1055,13 @@ impl SettingsStore {
         }
         self.search_query = query;
         self.refresh_search();
+        // Only the search listed this page; without it the page is empty.
+        if !self.is_searching()
+            && self.active_tab == SettingsTabId::WindowLayout
+            && !self.window_layout_listed()
+        {
+            self.show_tab(SettingsTabId::Theme, true, cx);
+        }
         self.open_page_of_named_row(cx);
         self.notify_content(cx);
     }
@@ -1403,6 +1410,8 @@ impl SettingsStore {
             let tab = self.page_history[index];
             let hidden = (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
                 || (tab == SettingsTabId::Connectors && !self.connectors_visible())
+                || (tab == SettingsTabId::WindowLayout
+                    && !self.power_user_flags_shown(SettingsTabId::WindowLayout))
                 || !self.built_in_extension_allows_page(tab);
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
@@ -1583,14 +1592,31 @@ impl SettingsStore {
         )
     }
 
-    /// The flags of the pages whose Power User Flags section is hidden.
+    /// The flags of the pages whose Power User Flags section is hidden, without the ones a running
+    /// search finds anyway (`power_user_flags::found_by_search`).
     pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
-        ghostex_settings_catalog::power_user_flags::hidden_keys(
+        let mut hidden = ghostex_settings_catalog::power_user_flags::hidden_keys(
             self.power_user_flags_on(),
             ghostex_settings_catalog::Platform::current(),
             &|key| self.is_modified(key),
             &|key| Some(self.string(key)),
-        )
+        );
+        if self.is_searching() {
+            hidden.retain(|key| !ghostex_settings_catalog::power_user_flags::found_by_search(key));
+        }
+        hidden
+    }
+
+    /// Whether the rail lists Window & Layout: while it shows its Power User Flags, or while a
+    /// search finds one of its rows (rail.rs has the DECISION).
+    pub(crate) fn window_layout_listed(&self) -> bool {
+        self.power_user_flags_shown(SettingsTabId::WindowLayout)
+            || (self.is_searching()
+                && ghostex_settings_catalog::power_user_flags::keys_of(
+                    SettingsTabId::WindowLayout.id(),
+                )
+                .iter()
+                .any(|key| self.general_search.setting_visible("windowLayout", key)))
     }
 
     /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.

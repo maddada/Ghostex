@@ -59,7 +59,7 @@ jobs:
         env:
           GHOSTEX_IOS_CSR_BASE64: ${{ inputs.csr_base64 }}
         run: node tooling/release-mobile/asc-create-signing-certificate.mjs KTKP595G3B "$RUNNER_TEMP/ios-signing-certificate"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-signing-certificate-${{ inputs.request_id }}
           path: ${{ runner.temp }}/ios-signing-certificate/

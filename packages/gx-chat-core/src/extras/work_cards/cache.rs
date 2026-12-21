@@ -283,6 +283,7 @@ pub struct DockInputs {
     later_question_ids: crate::state::Stamped<Vec<String>>,
     later_question_until: BTreeMap<String, i64>,
     removed_question_ids: crate::state::Stamped<Vec<String>>,
+    retired_page_ids: Vec<String>,
     opened_page_ids: Vec<String>,
     read_ping_keys: Vec<String>,
     reminded_question_ids: Vec<String>,
@@ -303,6 +304,8 @@ pub struct DockInputs {
     page_question_counts: BTreeMap<String, (u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     pending_page_submits: BTreeMap<String, crate::state::PendingPageSubmit>,
+    pending_page_withdrawals: BTreeMap<String, crate::state::PendingPageWithdrawal>,
+    pending_page_updates: BTreeMap<String, crate::state::PendingPageUpdate>,
     secret_request_optimistic_closed: BTreeMap<String, String>,
     command_runs: BTreeMap<String, Value>,
     inbox_pings_read: (
@@ -355,6 +358,7 @@ impl DockInputs {
             later_question_ids: state.session.later_question_ids.clone(),
             later_question_until: state.session.later_question_until.clone(),
             removed_question_ids: state.session.removed_question_ids.clone(),
+            retired_page_ids: state.session.retired_page_ids.clone(),
             opened_page_ids: state.session.opened_page_ids.clone(),
             read_ping_keys: state.session.read_ping_keys.clone(),
             reminded_question_ids: state.session.reminded_question_ids.clone(),
@@ -373,6 +377,8 @@ impl DockInputs {
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
             pending_page_submits: p.pending_page_submits.clone(),
+            pending_page_withdrawals: p.pending_page_withdrawals.clone(),
+            pending_page_updates: p.pending_page_updates.clone(),
             secret_request_optimistic_closed: p.secret_request_optimistic_closed.clone(),
             command_runs: p.command_runs.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
@@ -414,6 +420,7 @@ impl DockInputs {
             later_question_ids,
             later_question_until,
             removed_question_ids,
+            retired_page_ids,
             opened_page_ids,
             read_ping_keys,
             reminded_question_ids,
@@ -432,6 +439,8 @@ impl DockInputs {
             page_question_counts,
             answered_page_ids,
             pending_page_submits,
+            pending_page_withdrawals,
+            pending_page_updates,
             secret_request_optimistic_closed,
             command_runs,
             inbox_pings_read,
@@ -514,6 +523,9 @@ impl DockInputs {
             || *being_built_restarted != p.being_built.restarted
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
+            || *retired_page_ids != state.session.retired_page_ids
+            || *pending_page_withdrawals != p.pending_page_withdrawals
+            || *pending_page_updates != p.pending_page_updates
         {
             return DockMatch::Changed;
         }
@@ -648,6 +660,14 @@ fn dock_changes_at(
         if let Some(at) = row["at"].as_i64() {
             note(next_age(at));
             note(at + super::recent_answers::RECENT_KEPT_MS + 1);
+        }
+        if let Some(until) = row["undoUntilMs"].as_i64() {
+            note(until + 1);
+        }
+    }
+    for pending in state.extras.panels.pending_page_withdrawals.values() {
+        if pending.undo_until_ms > now_ms {
+            note(pending.undo_until_ms + 1);
         }
     }
     earliest

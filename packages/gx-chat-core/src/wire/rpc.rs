@@ -37,6 +37,12 @@ pub enum ChatRpcMethod {
     ImportVisualPageAnswers,
     /// A page as its exported file, for the phone's Export (`questions/page_export.rs`).
     ExportVisualPage,
+    /// User-initiated "Withdraw page" (instant local hide, 10s Undo, then passive notify).
+    WithdrawVisualPage,
+    /// Reverses a user-initiated "Withdraw page" within its 10s Undo window.
+    UndoWithdrawVisualPage,
+    /// User-initiated "Ask for changes…" (`<ghostex-page-change>`).
+    RequestVisualPageChanges,
     SendSessionChatMessage,
     InterruptSessionChat,
     AnswerSessionChatPrompt,
@@ -159,6 +165,9 @@ impl ChatRpcMethod {
             Self::ReadVisualPageSource => "readVisualPageSource",
             Self::ImportVisualPageAnswers => "importVisualPageAnswers",
             Self::ExportVisualPage => "exportVisualPage",
+            Self::WithdrawVisualPage => "withdrawVisualPage",
+            Self::UndoWithdrawVisualPage => "undoWithdrawVisualPage",
+            Self::RequestVisualPageChanges => "requestVisualPageChanges",
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
             Self::AnswerSessionChatPrompt => "answerSessionChatPrompt",
@@ -235,6 +244,9 @@ impl ChatRpcMethod {
             "readVisualPageSource" => Self::ReadVisualPageSource,
             "importVisualPageAnswers" => Self::ImportVisualPageAnswers,
             "exportVisualPage" => Self::ExportVisualPage,
+            "withdrawVisualPage" => Self::WithdrawVisualPage,
+            "undoWithdrawVisualPage" => Self::UndoWithdrawVisualPage,
+            "requestVisualPageChanges" => Self::RequestVisualPageChanges,
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,
             "answerSessionChatPrompt" => Self::AnswerSessionChatPrompt,

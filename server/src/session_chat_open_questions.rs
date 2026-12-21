@@ -3389,6 +3389,14 @@ fn refresh_with_session(
     if is_coordinator {
         crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
     }
+    if turn_end.is_some() {
+        crate::visual_pages::clear_stale_change_requests_for_session(
+            state,
+            project_id,
+            session_id,
+            Some(chrono::Utc::now().timestamp_millis()),
+        );
+    }
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
         let _ = read_open(state, db, session, false, Some(&mut read_flags));

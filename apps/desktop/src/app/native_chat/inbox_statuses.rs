@@ -343,6 +343,7 @@ impl NativeChatView {
         let seen_label = Some(text(row, "seenLabel"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
+        let context_seen_label = seen_label.clone();
         let thread = text(row, "thread");
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
@@ -467,6 +468,31 @@ impl NativeChatView {
             })
             .child(end)
         };
+        let mut context_rows = Vec::new();
+        if row["askForChanges"].is_object() {
+            context_rows.push(serde_json::json!({
+                "label": "Ask for changes\u{2026}",
+                "iconPath": "titlebar/edit.svg",
+                "command": {
+                    "type": "replyToSelection",
+                    "question": row["askForChanges"],
+                },
+            }));
+        }
+        if row["withdraw"].is_object() {
+            context_rows.push(serde_json::json!({
+                "label": "Withdraw page",
+                "iconPath": "titlebar/file-minus.svg",
+                "command": row["withdraw"],
+            }));
+        }
+        if !context_rows.is_empty() && row["seen"].is_object() {
+            context_rows.push(serde_json::json!({
+                "label": context_seen_label,
+                "iconPath": "titlebar/check.svg",
+                "command": row["seen"],
+            }));
+        }
         let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
@@ -483,7 +509,16 @@ impl NativeChatView {
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .chat_cursor_pointer()
-            .hover(|style| style.bg(p.foreground.opacity(0.04)));
+            .hover(|style| style.bg(p.foreground.opacity(0.04)))
+            .when(!context_rows.is_empty(), |el| {
+                el.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_dock_row_menu(context_rows.clone(), event.position, window, cx);
+                    }),
+                )
+            });
         if stacked {
             line.flex_col()
                 .gap(px(3.0 * s))

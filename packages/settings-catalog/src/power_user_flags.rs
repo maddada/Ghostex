@@ -3,7 +3,8 @@
 //! desktop's fold row, `settings_modal/fields/advanced.rs`); the rows never move to another page.
 //! The section is hidden unless the saved Experience level is Advanced, or one of that page's
 //! flags whose row this platform shows differs from its default, so nobody loses a setting they
-//! changed. Settings search finds a flag only while its page's section shows. The desktop,
+//! changed. Settings search finds a flag only while its page's section shows, except the
+//! `FOUND_BY_SEARCH` ones. The desktop,
 //! `ghostex settings` and the Help files read these tables; the phone keeps its own Settings >
 //! Advanced page.
 //!
@@ -407,7 +408,19 @@ pub fn page_shown(
         })
 }
 
-/// The flags of every page whose section is hidden: Settings search and the pages leave them out.
+/// Flags Settings search finds even while their page's section is hidden.
+///
+/// CDXC:Settings 2026-12-22 DECISION:
+/// User, on a second Mac left on Regular with nothing changed: "we have toggle to move buttons to the right side on mac os but i don't see it on my mac14 pls fix dont know why". Searching Settings shows Close buttons at every Experience level, with a line saying where its page is listed. It stays a Power User Flag and Window & Layout stays out of the page list on Chill and Regular (Q1459 in the desktop's settings_modal/rail.rs); this narrows the 2026-11-27 rule for this one row only.
+const FOUND_BY_SEARCH: &[&str] = &["closeButtonsOnRight"];
+
+/// Whether Settings search finds flag `key` while its page's section is hidden.
+pub fn found_by_search(key: &str) -> bool {
+    FOUND_BY_SEARCH.contains(&key)
+}
+
+/// The flags of every page whose section is hidden: the pages leave them out, and so does Settings
+/// search except for the [`found_by_search`] ones.
 pub fn hidden_keys(
     advanced: bool,
     platform: Platform,

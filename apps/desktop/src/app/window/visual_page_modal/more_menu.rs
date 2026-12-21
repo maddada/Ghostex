@@ -46,6 +46,8 @@ enum MoreAction {
     Star,
     CopyReference,
     ReferenceInChat,
+    AskForChanges,
+    WithdrawPage,
     Theme(&'static str),
 }
 
@@ -55,9 +57,11 @@ fn actions(
     snooze: bool,
     star: Option<bool>,
     reference: (bool, bool),
+    ask_for_changes: bool,
+    withdraw: bool,
     theme: Option<&str>,
 ) -> Vec<MoreAction> {
-    let mut actions = Vec::with_capacity(8);
+    let mut actions = Vec::with_capacity(10);
     if snooze {
         actions.push(MoreAction::Snooze);
     }
@@ -69,6 +73,12 @@ fn actions(
     }
     if reference.1 {
         actions.push(MoreAction::ReferenceInChat);
+    }
+    if ask_for_changes {
+        actions.push(MoreAction::AskForChanges);
+    }
+    if withdraw {
+        actions.push(MoreAction::WithdrawPage);
     }
     if theme.is_some() {
         actions.extend([MoreAction::Theme("dark"), MoreAction::Theme("light")]);
@@ -137,6 +147,8 @@ impl GpuiVisualPageModalWindow {
             self.can_snooze(),
             self.star_state(),
             self.reference_rows(),
+            self.can_ask_for_changes,
+            self.can_withdraw,
             self.page_theme,
         )
     }
@@ -222,6 +234,8 @@ impl GpuiVisualPageModalWindow {
         let snooze = self.can_snooze();
         let star = self.star_state();
         let reference = self.reference_rows();
+        let ask_for_changes = self.can_ask_for_changes;
+        let withdraw = self.can_withdraw;
         let theme = self.page_theme;
         let lines = self.more_menu_lines();
         let snooze_top = first_row_top(&lines);
@@ -241,7 +255,9 @@ impl GpuiVisualPageModalWindow {
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
                         let Some(action) =
-                            actions(snooze, star, reference, theme).get(index).copied()
+                            actions(snooze, star, reference, ask_for_changes, withdraw, theme)
+                                .get(index)
+                                .copied()
                         else {
                             return;
                         };
@@ -378,9 +394,56 @@ impl GpuiVisualPageModalWindow {
                 }
                 self.page_theme = Some(theme);
             }
+            MoreAction::AskForChanges => {
+                if let Some(surface) = &self.surface {
+                    surface.update(cx, |surface, _| {
+                        surface.execute_app_owned_script(
+                            "window.__ghostexKit&&window.__ghostexKit.openChangeBox&&window.__ghostexKit.openChangeBox();",
+                        )
+                    });
+                }
+            }
+            MoreAction::WithdrawPage => self.withdraw_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}
         }
+    }
+
+    /// Withdraws the page right away (reversible for 10 seconds from the chat's Undo toast or
+    /// Recent row), then closes this window.
+    fn withdraw_page(&mut self, cx: &mut Context<Self>) {
+        let Some(page_id) = self.page_id.clone() else {
+            return;
+        };
+        self.flush_draft(cx);
+        let remote = self.remote.clone();
+        let own_window = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            let answer = gx_rpc(
+                remote,
+                "/api/withdrawVisualPage",
+                json!({ "pageId": page_id }),
+            )
+            .await;
+            match answer {
+                Ok(_) => {
+                    super::fade_out_and_close(this, own_window, cx).await;
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        (this.host)(
+                            VisualPageModalCommand::Notice {
+                                level: "warning",
+                                title: "Could not withdraw page".to_string(),
+                                message: error.message,
+                            },
+                            cx,
+                        );
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     /// Stars the page in the chat of the session that published it, or takes its star off (every

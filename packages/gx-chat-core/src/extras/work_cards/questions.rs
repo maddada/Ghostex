@@ -434,6 +434,25 @@ fn question_rows_of(
                 if !form && !tags.is_empty() {
                     row["reply"]["page"] = json!(asker.id);
                 }
+                if !form {
+                    row["askForChanges"] = json!({
+                        "key": format!("page-changes:{}", asker.id),
+                        "tag": "",
+                        "pageId": asker.id,
+                        "name": reply_name(&title),
+                        "title": title,
+                        "send": {
+                            "type": "requestPageChanges",
+                            "id": asker.id,
+                            "title": title,
+                        },
+                    });
+                    row["withdraw"] = json!({
+                        "type": "withdrawPage",
+                        "id": asker.id,
+                        "title": title,
+                    });
+                }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.
                 let (pointed, copied) = if form {

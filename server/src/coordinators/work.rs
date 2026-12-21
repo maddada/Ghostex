@@ -3598,6 +3598,81 @@ pub fn attach_page_link_to_thread_item(
     write_work_item(db, coordinator, item).is_ok()
 }
 
+/// Moves any `waiting` work item linked to `/visual/<page_id>` back to `moving` (In progress)
+/// when the user asks for changes on that page.
+pub fn resume_item_for_page_update(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return;
+    };
+    let now = now_iso();
+    for mut item in items {
+        if item.finished_at.is_some() || item.dropped_at.is_some() || item.status != "waiting" {
+            continue;
+        }
+        let linked = super::work_requests::normalized_links(&item)
+            .into_iter()
+            .any(|link| {
+                link.trim()
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase()
+                    .ends_with(&suffix)
+            });
+        if !linked {
+            continue;
+        }
+        item.status = "moving".to_string();
+        item.reason.clear();
+        item.waits.retain(|w| !w.every.is_empty());
+        item.record("update", "Updating Live page after user request", &now);
+        item.updated_at = now.clone();
+        let _ = write_work_item(db, coordinator, &item);
+    }
+}
+
+/// Clears question-tag waits on any work item linked to a withdrawn Live page.
+pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return;
+    };
+    let now = now_iso();
+    for mut item in items {
+        if item.finished_at.is_some() || item.dropped_at.is_some() || item.waits.is_empty() {
+            continue;
+        }
+        let linked = super::work_requests::normalized_links(&item)
+            .into_iter()
+            .any(|link| {
+                link.trim()
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase()
+                    .ends_with(&suffix)
+            });
+        if !linked {
+            continue;
+        }
+        let before = item.waits.len();
+        item.waits
+            .retain(|w| !w.every.is_empty() || question_tag(&w.on).is_none());
+        if item.waits.len() != before {
+            if item.status == "waiting" && item.waits.is_empty() {
+                item.status = "moving".to_string();
+                item.reason.clear();
+            }
+            item.record("withdrawn", "Live page withdrawn by user", &now);
+            item.updated_at = now.clone();
+            let _ = write_work_item(db, coordinator, &item);
+        }
+    }
+}
+
 /// Recent non-withdrawn Live pages owned by `key`, newest first, for v2 coordinator `status` and
 /// post-compaction context reset summaries (CDXC:Coordinators 2026-12-09, W151 Q1060).
 pub fn recent_live_pages_summary(

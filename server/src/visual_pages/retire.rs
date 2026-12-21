@@ -589,7 +589,7 @@ fn log_failure(state: &AppState, id: Option<&str>, error: &anyhow::Error) {
 /// The chats that show the page: its publishing session, and every session whose resource index
 /// lists it or whose open questions still count it. Page ids are 32 random hex characters, so a
 /// plain text match finds no other page.
-fn chats_showing(
+pub(super) fn chats_showing(
     db: &rusqlite::Connection,
     id: &str,
     publisher: Option<(String, String)>,
@@ -625,9 +625,17 @@ fn retired_memo() -> &'static Mutex<HashMap<String, bool>> {
     MEMO.get_or_init(Default::default)
 }
 
-fn remember_retired(id: &str) {
+pub(super) fn remember_retired(id: &str) {
     if let Ok(mut memo) = retired_memo().lock() {
         memo.insert(id.to_string(), true);
+    }
+}
+
+/// Clears `id` from the in-memory retirement cache (used when the user undoes "Withdraw page"
+/// within the 10-second Undo window).
+pub(super) fn forget_retired(id: &str) {
+    if let Ok(mut memo) = retired_memo().lock() {
+        memo.insert(id.to_string(), false);
     }
 }
 
@@ -746,7 +754,7 @@ pub(crate) fn read_retired_page_ids(
         .unwrap_or_default()
 }
 
-fn note_retired_in_session(
+pub(super) fn note_retired_in_session(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
@@ -770,8 +778,31 @@ fn note_retired_in_session(
     Ok(())
 }
 
+/// Removes `id` from `sessionChatPagesRetired` when the user undoes "Withdraw page" within 10s.
+pub(super) fn unnote_retired_in_session(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+) -> anyhow::Result<()> {
+    let mut ids = read_retired_page_ids(db, project_id, session_id);
+    let before = ids.len();
+    ids.retain(|known| !known.eq_ignore_ascii_case(id));
+    if ids.len() == before {
+        return Ok(());
+    }
+    db.execute(
+        &format!(
+            r#"UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RETIRED_KEY}', json(?3))
+            WHERE projectId = ?1 AND sessionId = ?2"#
+        ),
+        rusqlite::params![project_id, session_id, serde_json::to_string(&ids)?],
+    )?;
+    Ok(())
+}
+
 /// Sends the session's chat its state frame again, which carries `retiredPageIds`.
-fn emit_frame(state: &AppState, project_id: &str, session_id: &str) {
+pub(super) fn emit_frame(state: &AppState, project_id: &str, session_id: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };

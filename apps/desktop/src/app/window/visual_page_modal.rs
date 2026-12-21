@@ -186,6 +186,10 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
+    /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
+    can_ask_for_changes: bool,
+    /// gxserver says the user can withdraw this page (`source.rs`).
+    can_withdraw: bool,
     /// Whether gxserver last said the page was answered (`answered`, from 2026-11-26 on), so a
     /// hidden page answered on another device closes (`source.rs` `note_answered`).
     page_answered: Option<bool>,
@@ -388,6 +392,8 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             questions_left: false,
+            can_ask_for_changes: false,
+            can_withdraw: false,
             page_answered: None,
             question_counts: None,
             hidden: false,

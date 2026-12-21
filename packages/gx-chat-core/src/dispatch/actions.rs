@@ -241,6 +241,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxStatuses
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::WithdrawPage
+        | ActionKind::UndoWithdrawPage
+        | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat
@@ -472,6 +475,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxStatuses
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::WithdrawPage
+        | ActionKind::UndoWithdrawPage
+        | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
         | ActionKind::ShowInChat

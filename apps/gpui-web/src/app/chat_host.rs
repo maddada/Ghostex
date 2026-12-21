@@ -79,6 +79,12 @@ impl GhostexGpuiApp {
                     if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
                         crate::shared_settings::shared_sidebar_settings_snapshot().object(),
                     ) {
+                        self.dispatch_gpui_app_modal_toast(
+                            "info",
+                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_TITLE,
+                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_DETAIL,
+                            cx,
+                        );
                         return;
                     }
                     let remote_target = match &session.machine {
