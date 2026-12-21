@@ -532,6 +532,9 @@ pub(crate) mod helpers {
     pub(crate) fn titlebar_update_available_color() -> Hsla {
         titlebar_active_text_color()
     }
+    pub(crate) fn titlebar_update_quiet_color() -> Hsla {
+        rgb(0xffffff).opacity(0.55).into()
+    }
     pub(crate) fn titlebar_button_hover_color() -> Hsla {
         rgb(0xffffff).opacity(0.08).into()
     }

@@ -477,6 +477,9 @@ pub(crate) const TITLEBAR_ICON_GIT_PULL_REQUEST: &str = "titlebar/git-pull-reque
 
 pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
 
+/// The Update button once a downloaded Ghostex release waits for a restart.
+pub(crate) const TITLEBAR_ICON_RESTART_UPDATE: &str = "titlebar/rotate-clockwise.svg";
+
 pub(crate) const TITLEBAR_ICON_WORLD: &str = "titlebar/world.svg";
 
 pub(crate) const TITLEBAR_ICON_BOLT: &str = "titlebar/bolt.svg";
