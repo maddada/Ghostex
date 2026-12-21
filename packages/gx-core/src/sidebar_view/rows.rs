@@ -419,6 +419,7 @@ pub(crate) fn session_row(
         effective_tag: effective,
         timing: SessionTiming {
             created_ms: parse_iso_ms(&session.created_at),
+            sidebar_order_at_ms: session.sidebar_order_at.as_deref().and_then(parse_iso_ms),
             created_at: Some(session.created_at.clone()),
             last_interaction_ms: last_interaction_at.as_deref().and_then(parse_iso_ms),
             working_started_ms: session.working_started_at.as_deref().and_then(parse_iso_ms),

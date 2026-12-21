@@ -191,9 +191,16 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .with_checked(input.settings.hide_projects_without_sessions),
         );
         // The Project sidebar's Session order, ticked choices like the Unified one above
-        // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs).
+        // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs). Manual, the default since
+        // 2026-12-22 (sidebar_view/inputs.rs), comes first.
         let order = input.settings.project_session_order;
         for (label, icon, action, value) in [
+            (
+                "Manual",
+                "grip-vertical",
+                PROJECT_SESSION_ORDER_MANUAL_ACTION,
+                crate::sidebar_view::ProjectSessionOrder::Manual,
+            ),
             (
                 "Recent activity",
                 "clock",
@@ -211,12 +218,6 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 "plus",
                 PROJECT_SESSION_ORDER_CREATED_ACTION,
                 crate::sidebar_view::ProjectSessionOrder::Created,
-            ),
-            (
-                "Manual",
-                "grip-vertical",
-                PROJECT_SESSION_ORDER_MANUAL_ACTION,
-                crate::sidebar_view::ProjectSessionOrder::Manual,
             ),
         ] {
             session_choices.push(intent(label, icon, action).with_checked(order == value));
@@ -608,10 +609,10 @@ mod tests {
         assert_eq!(sort[5], "Manual");
         assert_eq!(sort[6], "Last updated");
         assert_eq!(sort[7], "Session order");
-        assert_eq!(sort[8], "Recent activity");
-        assert_eq!(sort[9], "Alphabetical");
-        assert_eq!(sort[10], "Created");
-        assert_eq!(sort[11], "Manual");
+        assert_eq!(sort[8], "Manual");
+        assert_eq!(sort[9], "Recent activity");
+        assert_eq!(sort[10], "Alphabetical");
+        assert_eq!(sort[11], "Created");
         // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
         assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
         assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");

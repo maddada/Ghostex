@@ -625,7 +625,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("unifiedSessionOrder", J::Str("recent")),
     // CDXC:Sidebar 2026-12-10 DECISION in apps/desktop native_sidebar/unified/cards.rs (#1548): off by default.
     ("unifiedOneLineCards", J::Bool(false)),
-    ("projectSessionOrder", J::Str("recent")),
+    // CDXC:Sidebar 2026-12-22 DECISION in gx-core sidebar_view/inputs.rs (`ProjectSessionOrder`): Manual by default.
+    ("projectSessionOrder", J::Str("manual")),
     // Off by default, so people who use tags as they are see no change (gx-core unified_sidebar/status_groups.rs).
     ("groupSessionsByTags", J::Bool(false)),
     // CDXC:Sidebar 2026-10-31 SEE-ALSO: gx-core unified_sidebar/grouping.rs; repository keys in the order the user dragged the project groups into. No Settings row: the drag is how it is set.

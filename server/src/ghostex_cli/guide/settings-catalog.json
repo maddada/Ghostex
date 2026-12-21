@@ -1054,14 +1054,18 @@
     {
       "key": "projectSessionOrder",
       "title": "Session order (Project sidebar)",
-      "subtitle": "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
+      "subtitle": "Manual, the default, keeps the Project sidebar's Working and Sessions sections in the order you drag sessions into: a new session goes to the top when you send its first message, and after that only dragging moves it. Or order them by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Switching to Manual starts from the order the list shows at that moment. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
       "sectionTitle": "Sidebar look",
       "type": "enum",
-      "default": "recent",
+      "default": "manual",
       "options": [
+        {
+          "label": "Manual (drag to rearrange)",
+          "value": "manual"
+        },
         {
           "label": "Recent activity",
           "value": "recent"
@@ -1073,10 +1077,6 @@
         {
           "label": "Created (newest first)",
           "value": "created"
-        },
-        {
-          "label": "Manual (drag to rearrange)",
-          "value": "manual"
         }
       ],
       "agentWritable": true

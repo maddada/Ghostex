@@ -20,7 +20,6 @@ use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey
 use crate::sidebar_view::membership::project_members;
 use crate::sidebar_view::ordering::manual_session_cmp;
 use crate::sidebar_view::projects::build_project_meta;
-use crate::sidebar_view::text::parse_iso_ms;
 use crate::sidebar_view::{ProjectSessionOrder, SidebarInputs};
 
 /// One row of a group's membership, with the two facts a move reads off it.
@@ -243,7 +242,10 @@ fn move_row(core: &Core, project: &ProjectKey, session_id: &str) -> Option<MoveR
             .sidebar_order
             .filter(|order| order.is_finite())
             .map(|order| order.round() as i64),
-        created_ms: parse_iso_ms(&row.created_at).unwrap_or(0),
+        created_ms: crate::sidebar_view::ordering::manual_order_ms(
+            row.sidebar_order_at.as_deref(),
+            &row.created_at,
+        ),
     })
 }
 
