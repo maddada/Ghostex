@@ -8361,8 +8361,8 @@ agents, a connection from either side is enough.
   outgoing connections and Add a computer. The desktop sidebar and New
   Session also show computers reachable over an existing computer link.
   With Agent access on, you can pick a project, start a chat and stop it.
-  Terminal, files and remote screen need a full connection. Choose Connect
-  computer to set one up. Devices also includes
+  For terminal, files and remote screen, add the computer under
+  Settings > Devices > Saved computers. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
@@ -9287,7 +9287,9 @@ the tile's tooltip says "screen available" while it is on). Open screen is also
 in the tile's right-click menu, in its dialog in Settings > Devices, and
 "Open screen: <name>" in Quick Access. In a chat that runs on another computer,
 the monitor button above the chat box, right after the project and branch, opens
-that computer's screen too. The screen opens in its own window. The first time a
+that computer's screen too. In a chat over a computer link, the project and
+computer icon stay visible and the monitor button opens computer setup.
+The screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
 minute). While the computer you view is locked, its window says so above the
