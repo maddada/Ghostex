@@ -273,6 +273,7 @@ pub const PAGES: &[PageFlags] = &[
             "autoSleepFavoriteAgentSessions",
             "hideKeepAwakeTitlebarControl",
             "keepAwakePreventLidSleep",
+            "keepAwakeRemoteDisplay",
             "keepAwakeActivation",
             "keepAwakeDeactivation",
             "keepAwakeActivateOnLaunch",

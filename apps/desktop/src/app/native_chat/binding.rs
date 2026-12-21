@@ -54,12 +54,10 @@ impl GhostexGpuiApp {
             if needs_remote {
                 let machine_id = view.read(cx).config.machine_id.clone();
                 if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
-                    let base_url = format!("http://127.0.0.1:{}", target.local_port);
-                    let token = target.token.clone();
-                    view.update(cx, |view, cx| view.set_remote_target(Some(target), cx));
-                    if !token.is_empty() {
-                        crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &token);
+                    if let Some(base_url) = target.tunnel_origin() {
+                        crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
                     }
+                    view.update(cx, |view, cx| view.set_remote_target(Some(target), cx));
                 }
             }
             return Some(view.clone());

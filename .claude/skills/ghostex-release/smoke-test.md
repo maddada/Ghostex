@@ -23,16 +23,9 @@ saved cswap accounts (see "Claude on a saved cswap account").
 - **An agent runs every step**, including the one that only needs eyes (5.3),
   driving the GUI with the `cua-driver` skill. The user does none of them
   ("no man i won't do 1.4 5.3, you do those too using /cua-driver").
-- **The agent may restart the app itself** ("u can restart fam"). Sessions live
-  in zmx, so they survive an app restart. This overrides AGENTS.md's "never run
-  `cargo xtask start`" for this run only; say so in the report.
-- **Background first, foreground only where needed** (user, 2026-11-17: "go
-  with bg tools first, use foreground for what needs foreground tools").
-  Drive every step with background tools. Only a part that background input
-  can't reach (a field it can't focus, like 5.3's text box) may use
-  foreground input: bring Ghostex to the front, act, then put the frontmost
-  app, the pointer and the open chat back as they were. Say in the report
-  which steps used foreground input.
+- **Keep the run private.** Restart only the test copy. Use background input
+  first. If a field needs foreground input, use it only on a dedicated test
+  desktop. Record which steps needed it. Never take focus from the user.
 - **Stop or warn (Q3736).** Only a crash or a failure of typing stops the
   release. Every other failed step is a warning in the report (see the "On
   failure" column below). A step that is marked Stop stops the release only for
@@ -67,9 +60,9 @@ saved cswap accounts (see "Claude on a saved cswap account").
   "Windows pass" and "8. Linux GUI pass" below), and the phone gets its own
   step (7), on the Android emulator on m7-arch.
 
-### When the brief says "on your own test copy" (12.2.0)
+### Prepare a private test copy
 
-Then nothing runs in the user's Ghostex: a test server (`cargo xtask
+Use an isolated display or dedicated test computer. Start a test server (`cargo xtask
 test-server start --name smoke-<ver>`, as in step 7; `cargo xtask test-server
 remove` at clean-up) and an app bundle built from the release worktree, driven
 only by its own pid and window ids. What 12.2.0's run learned:
@@ -241,11 +234,7 @@ profile's links.
    (`~/.local/share/agent-work/Ghostex/release-<X>/ghostex`, see `git worktree
    list`) while the main checkout's `main` has drifted from `origin/main`
    (11.11.1 run: ahead 73, behind 79). Then the release point is that
-   worktree's HEAD, not the main checkout's. To prove the installed app is
-   that build, find a string literal that only one of the two trees has
-   (`git diff --stat <main-HEAD> <release>`, then grep a removed or added
-   file) and `LC_ALL=C grep -c -a '<string>'
-   /Applications/Ghostex.app/Contents/MacOS/Ghostex`.
+   worktree's HEAD. Verify the build against the binary in your private bundle.
 2. **Typecheck first, then rebuild.** In the release point's tree (the release
    worktree when it builds from there), run `cargo xtask typecheck` before the
    rebuild. It also fails on unformatted app-owned files and stale generated
@@ -259,19 +248,11 @@ profile's links.
    typecheck passed, found by CI, about 50 minutes lost). If either fails,
    don't rebuild: report it to the coordinator, who commits the fix (`cargo
    xtask format` for formatting) and pushes; that commit is the new release
-   point, and the smoke starts again from step 1. Then rebuild and relaunch the app from it, in the
-   background:
-   `cargo xtask rebuild` (committed code only, log under
-   `~/.local/share/agent-work/Ghostex/rebuilds/`). It is a fast dev build
-   (opt-level 0), not the signed release build; say so in the report. Add
-   `--optimized` (check `cargo xtask help` for how `rebuild` passes it) only
-   when the user asks for a build closer to what ships. If it exits 3 (can't
-   sign), run it from a shell started since the last login, or ask the user.
-   The dev build carries no commit stamp and still reports the previous version
-   (the version bump is the prepare commit), so match the release point by the
-   rebuild log's start time against the commit time.
+   point, and the smoke starts again from step 1. Build the private bundle
+   from that commit. Use the launch environment above and source `env.sh`
+   in every shell and verify the CLI and app both use the test home.
 3. **Start the script:** `S=.claude/skills/ghostex-release/scripts/smoke.sh;
-   SMOKE_RELEASE=<release point> $S run` (from the main checkout; leave
+   SMOKE_RELEASE=<release point> $S run` (from the release worktree, leave
    `SMOKE_RELEASE` out when the release point is this checkout's HEAD). It
    picks `$W` (`~/.local/share/agent-work/Ghostex/smoke/<release-short>-run<N>/`,
    the next free N, remembered for the later commands), resolves your project
@@ -297,57 +278,13 @@ profile's links.
    the end.
 5. Name every session you create by hand `smoke-<step>-run<N>` and record it
    with `$S add session <ref>`.
-6. Look at what the cua-driver skill says first (`list_windows({app:"Ghostex"})`
-   gives the `pid` and `window_id`; read narrowly with `get_window_state` and a
-   `query`; act with `run_steps`; check with `verify_state`). Work in the
-   background. Save a screenshot per area into `$W`.
-   - GPUI stops painting a window that isn't on screen (another Space, Stage
-     Manager), and background clicks then do nothing. Put Ghostex on a SpaceO
-     display: make another app frontmost (SpaceO refuses while Ghostex owns the
-     menu bar), `spaceo_session_create` (preset `exclusive`), quit Ghostex with
-     `spaceo_menu ["Ghostex","Quit Ghostex"]`, start it with cua-driver
-     `launch_app({name:"/Applications/Ghostex.app"})` (`spaceo_open_app` fails
-     with "browser did not publish its private DevTools endpoint" and kills the
-     launch), then `spaceo_adopt_app(pid)`. Drive it with `spaceo_*` tools.
-   - Background clicks press buttons and rows but never move keyboard focus
-     into a text input (chat box, Settings fields, the browser address bar, web
-     content). Put focus where you type with `ghostex focus <ref>` (chat box or
-     terminal) or by opening a surface that focuses its own box (Settings
-     search, the Search palette, a page with autofocus). Foreground input
-     doesn't help on a SpaceO display: SpaceO hands activation straight back,
-     and it keeps doing so while any SpaceO session still holds Ghostex, so
-     end the SpaceO session (`spaceo_session_destroy`) before using foreground
-     input on the main display. cua-driver's per-action `delivery_mode:
-     "foreground"` gives focus back to the previous app after every action;
-     use `bring_to_front` first, then foreground actions.
-   - A cua-driver pixel click can leave the real pointer on the SpaceO display;
-     SpaceO then pauses ("cursor is currently on an agent screen"). Move it back
-     with `move_cursor` (scope desktop) and `spaceo_session_resume`.
-   - `read-session-chat --json` is huge; read replies with
-     `ghostex read-session-chat $ref --all --last 3 --format text`.
-   - Popovers and menus (where pill, model list, session menu, page window)
-     are their own windows; `spaceo_screenshot` of such a window returns a
-     scaled copy of the whole display. Read them with `spaceo_read_screen`
-     on that window id and picture them with `spaceo_screenshot full=true`.
-     A SpaceO pixel right-click on a sidebar row does nothing (unconfirmed);
-     cua-driver `right_click` with x,y from a `get_window_state` screenshot
-     opens the session menu.
-   - If SpaceO reports `input: PAUSED (operator has Control)`, a person took
-     the session: stop driving it. If Ghostex then shows a new pid, tell a
-     quit from a crash with `log show --predicate 'process == "Ghostex"'`
-     around that time ("Handling Quit AppleEvent" and launchd's
-     `termination reported by launchd (0, 0, 0)` mean a clean quit) plus the
-     crash baseline, and finish the remaining GUI steps on the main display
-     with background accessibility presses, checking `HIDIdleTime` first.
-   - **Without SpaceO** (11.11.0 run: not installed, `ghostex spaceo status`
-     says so): drive the main display with background cua-driver only; it
-     covers every step except the Search palette half of 5.2 (see there).
-     cua-driver's foreground and desktop-scope input (`delivery_mode:
-     "foreground"`, `scope: "desktop"`) does not reach Ghostex at all: with
-     Ghostex frontmost, desktop keys and Escape left the open palette
-     untouched and foreground pixel clicks pressed nothing. Don't spend time
-     on it. If the user is active (`HIDIdleTime` resets while you are idle),
-     stay in the background.
+6. Read the `cua-driver` skill. Match the private app's PID to the process
+   you launched and use `list_windows({pid})` to identify its windows. Check
+   the window ID again after opening a dialog or restarting the copy.
+   Read with `get_window_state` and a narrow `query`, act with `run_steps`
+   and check with `verify_state`. Save a screenshot of each step in `$W`.
+   If the operator takes control or the target is ambiguous, stop input.
+   Verify chat text with `read-session-chat` when the window lacks a text node.
    - **What reaches Ghostex from cua-driver, and why (2026-11-19 study).**
      GPUI publishes accessibility through AccessKit
      (`.dependencies/zed/crates/gpui/src/_accessibility.rs`): an element is
@@ -530,9 +467,8 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    that folder) and sent `echo smoke-ok-4.1` with `send-text` and
    `send-enter`.
 2. `ghostex focus $ref` (keyboard focus to the pane), then type a second
-   command with real keys: `echo smoke-keys-4.1` (`spaceo_type` with submit, or
-   cua-driver `type_text` and `press_key` Return), so real keys are tested, not
-   only the CLI. Without SpaceO, `type_text` with only pid/window is refused
+   command with real keys, `echo smoke-keys-4.1`, using cua-driver
+   `type_text` and `press_key` Return. If pid/window alone is refused
    (`no_focused_text_input`); pass the token of the `AXTextArea "Terminal"`
    row (`get_window_state` query `Terminal`). Press Return with `press_key`
    on pid and window_id, not on that token (refused: "the addressed element
@@ -559,13 +495,13 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    stays blank after it is a **Warn**.
 2. Type `ghostex terminal` and press Return. A background click can't focus the
    address bar, but DuckDuckGo focuses its own search box, so the keys land
-   there; say which box you typed in. Without SpaceO the box isn't focused
-   by itself: `type_text` with x,y on DuckDuckGo's box (no element_token)
+   there. Say which box you typed in. If the box lacks focus,
+   `type_text` with x,y on DuckDuckGo's box (no element_token)
    pixel-focuses it in the background and types; check with `zoom`.
 3. **Pass:** every letter shows in the box (screenshot) and a results page loads
    with links (read its title or text). **Stop** if keys don't land; **Warn** if
    the page doesn't load (network). The native window title stays "Ghostex",
-   so `spaceo_wait_for window_title_contains` never fires; read the results
+   so read the results
    from a screenshot (the tab title and address bar change).
    When the network fails (an error page, or a screenshot that can't show
    whether results came), read the page through DevTools instead of guessing:
@@ -583,10 +519,7 @@ Use `type_text` through cua-driver, then read the value back with
 `get_window_state` (`query`) or `verify_state`. If the field's value can't be
 read from the accessibility tree, compare a zoomed screenshot (`zoom`).
 
-**5.1 A Settings field.** Open Settings (`spaceo_menu ["Ghostex","Settings…"]`;
-if Ghostex takes activation and SpaceO pauses, `spaceo_session_resume` and open
-it again; on the 11.10.0 run it opened as window `[focused]` with no pause, so
-check `spaceo_list_windows` first). Without SpaceO: `invoke_menu
+**5.1 A Settings field.** Open Settings with `invoke_menu
 ["Ghostex","Settings…"]`; Settings is its own window (about 1188 by 876,
 `list_windows({pid})`), with a 24 by 24 companion window whose `Close`
 button closes it (Escape only clears the search). There is no General name box. The field that takes background
@@ -594,16 +527,15 @@ focus is Settings' own search box (others, like Accounts > Name, need a real
 click). Type `smoke-field-5.1`; when typing by token is refused ("focus
 unconfirmed", 13.8.0), `type_text` with x,y of the field works, here and in the
 terminal.
-**Pass:** the same text reads back (`spaceo_find` TextField shows its value).
+**Pass:** the same text reads back in the TextField.
 Press Escape and check the old value is back.
 
 **5.2 A search box.** Type `term` into the sidebar search and `font` into
 Settings' search. **Pass:** each shows every letter and the list narrows. Clear
 both. The sidebar has no filter box of its own: its search is the Search
-palette, the sidebar's `Search (⌘P)` button (`spaceo_find "search"`), which
-opens on its Sessions tab with the box focused (a TextField labelled
-`Search sessions...`); Escape closes it. Without SpaceO (Ghostex not
-the active app, 11.11.0 run) this half can't be driven: pressing the button
+palette, opened with the sidebar's `Search (⌘P)` button. Its Sessions tab
+focuses `Search sessions...`. Escape closes it. When the app is inactive,
+the palette may close immediately. On the 11.11.0 run, pressing the button
 by accessibility opens the palette and it closes again at once; Cmd+P
 (`hotkey` on the main window) keeps it open, but cua-driver refuses to type
 into it (`window_not_key`: macOS still reports the main window as key), and
@@ -613,13 +545,12 @@ as stray text (clear them and check `read-session-chat-queue` `.draft`).
 although the field offers SetValue and a SetValue fires the same change
 event typing does (gpui-component `handle_accessibility_set_value`; the web
 build's mirror lists `Focus SetValue` on its text boxes); the cause wasn't
-found. **What works (13.8.0 run, cua-driver 0.76.8):** make sure the laptop is
-idle, then `bring_to_front` the app, `hotkey` cmd+p on the main window,
+found. **What works (13.8.0 run, cua-driver 0.76.8):** on a dedicated test
+desktop, `bring_to_front` the test copy, `hotkey` cmd+p on its main window,
 `list_windows({pid})` for the palette's id (about 692 by 510; listing never
 closed it), then `press_key` one letter at a time with `delivery_mode:
-"foreground"` and `window_id` = the PALETTE's id, and only then a full-display
-picture (`get_desktop_state`; move the window to the main display first, since it
-doesn't capture a virtual one). The box shows the letters and the list narrows;
+"foreground"` and `window_id` set to the palette's id. Capture the private
+display. The box shows the letters and the list narrows.
 `press_key escape` to the palette's id closes it. Foreground mode fronts the
 window you name before every key, so naming the main window closes the palette
 and the letters land in the terminal or chat. `get_window_state`, `type_text`
@@ -640,9 +571,8 @@ and `set_value` on the palette all close it or are refused (the 11.11.1
    window's web view (clicks, keys, Tab and the a/b shortcuts all do nothing),
    and neither does a DevTools click (`ghostex browser mcp`
    `ghostex_click`): it focuses the field in the page, not the native view.
-   This step needs foreground input on the main display (see the rules):
-   end any SpaceO session, `bring_to_front` the page window, click into the
-   box, type, click a choice, then give focus back. On the 11.9.0 run even
+   On a dedicated test desktop, focus the private page window, click into the
+   box, type and click a choice. On the 11.9.0 run even
    that delivered nothing to Ghostex (cua-driver's foreground clicks and
    keys didn't reach the chat box either, so the tool route, not the page,
    was at fault). OS-level input from the agent's own shell is no way out
@@ -742,7 +672,7 @@ change or the next message gets no answer.
 "Set model" line into the transcript; check the picker label and the reply
 model the check prints.
 
-The picker is a button `Model: <name>` (`spaceo_find "Model:"`); its list is a
+The picker is a button `Model: <name>`. Its list is a
 separate window with the models as MenuItems. Read that window with a query
 naming the models (`Fable|Opus|Sonnet|Haiku`, `GPT`): a query of
 `AXMenuItem` also returns the whole menu bar. Picking a model also changes the
@@ -957,8 +887,8 @@ Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 repo's.*
 
 Tried once for real on 2026-11-20 on M7-Desktop against the installed 11.12.0.
-SpaceO is macOS only, so the GUI parts run on a **throwaway portable copy** of
-the app on the main display, driven with background cua-driver (0.34) only. The
+Run the GUI parts on a **throwaway portable copy** on a dedicated test
+desktop, driven with background cua-driver (0.34) only. The
 user's own Ghostex window and sessions are never clicked, focused or typed into.
 Scripts: `.claude\skills\ghostex-release\scripts\windows\win-*.ps1` in the
 Ghostex checkout on that machine (run them from there or by full path; the
@@ -1114,9 +1044,8 @@ account"), and then checks none of those sessions still runs. It prints
 what it removed (keep the list for the report) and exits 1 if anything was
 left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
-`$W/window-frame-before.txt`, and end the SpaceO session if you used one
-(`spaceo_session_destroy` with `keep_apps`; a hover tooltip left on its
-display blocks that until Ghostex next restarts). List what you removed in
+`$W/window-frame-before.txt`, close the test copy and remove only the
+test server and display you created. List what you removed in
 the report (AGENTS.md: "Clean up what you create to test").
 
 ## The report

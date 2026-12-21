@@ -318,6 +318,9 @@ impl GhostexGpuiApp {
 
     /// Opens a connected computer's screen in its own window (window/remote_screen/).
     pub(crate) fn remote_screen_open(&mut self, machine_id: String, cx: &mut gpui::Context<Self>) {
+        if self.offer_link_access(&machine_id, cx) {
+            return;
+        }
         if let Err(error) = self.open_remote_screen_window(Some(machine_id), None, cx) {
             self.dispatch_gpui_workspace_action_toast("warning", "Screen did not open", &error, cx);
         }

@@ -595,10 +595,10 @@ fn address_now(action: &PendingAction, cx: &mut App) -> Result<String, String> {
     if action.kind.is_gxserver_call() {
         return Ok(action.url.clone());
     }
-    let mut url = url::Url::parse(&action.url).map_err(|_| not_connected(machine_id))?;
-    url.set_port(Some(target.local_port))
-        .map_err(|_| not_connected(machine_id))?;
-    Ok(url.to_string())
+    let url = url::Url::parse(&action.url).map_err(|_| not_connected(machine_id))?;
+    target
+        .page_address(url)
+        .ok_or_else(|| not_connected(machine_id))
 }
 
 /// Sends a gxserver call action (`url` is its route, `body` its params) to its computer's gxserver

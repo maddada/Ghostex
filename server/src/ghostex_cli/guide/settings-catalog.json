@@ -4355,6 +4355,20 @@
       "availability": "Only on macOS."
     },
     {
+      "key": "keepAwakeRemoteDisplay",
+      "title": "Keep Remote screen available with the lid closed",
+      "subtitle": "With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
       "key": "keepAwakeActivation",
       "title": "Turn on automatically",
       "subtitle": "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected.",
@@ -13584,7 +13598,7 @@
     {
       "key": "spaceo",
       "title": "SpaceO",
-      "subtitle": "On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row.",
+      "subtitle": "SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later.",
       "tab": "computerUse",
       "tabTitle": "Computer Use",
       "section": "computerUse",

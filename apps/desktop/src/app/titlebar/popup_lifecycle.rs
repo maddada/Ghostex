@@ -49,6 +49,16 @@ impl GhostexGpuiApp {
             return;
         }
 
+        if let GpuiTitlebarPopupKind::AccountUsage(id) = kind
+            && self.titlebar_accounts.iter().any(|row| {
+                row["titlebarKey"] == id.as_str()
+                    && row["provider"] == "claude"
+                    && row["hub"] != true
+            })
+        {
+            self.refresh_opened_claude_usage(cx);
+        }
+
         if self.titlebar_extension_popup.is_some() {
             self.close_titlebar_extension_popup(window, cx);
         }

@@ -81,6 +81,24 @@ async fn route_http_unboxed(
         .await;
     }
 
+    use crate::visual_pages::computer;
+    if path.starts_with(computer::PREFIX) {
+        return computer::relay(&state, method, &parts.uri, body).await;
+    }
+
+    let (path, linked_port) = if let Some(rest) = path.strip_prefix(computer::PEER) {
+        let Some((visual, port)) = computer::peer_page(&state, &method, rest, &parts.headers)
+        else {
+            return RoutedResponse {
+                endpoint_path: None,
+                response: StatusCode::FORBIDDEN.into_response(),
+            };
+        };
+        (visual.to_owned(), Some(port))
+    } else {
+        (path, None)
+    };
+
     // Before the page itself: `/visual/<id>/scroll` is the page's own scroll position.
     if matches!(method, Method::GET | Method::POST) && crate::visual_pages::is_scroll_route(&path) {
         return crate::visual_pages::page_scroll(state.clone(), method, path, body).await;
@@ -147,6 +165,7 @@ async fn route_http_unboxed(
             path,
             query,
             host,
+            linked_port,
         )
         .await;
     }
@@ -255,21 +274,38 @@ async fn route_http_unboxed(
         CDXC:VoiceMode 2026-11-10 WHY:
         The user's Android voice call from the Sessions list, on his PC, could not see or reach his Mac ("only this computer's sessions are readable"): the voice agent's tools act with the phone's own device token (`voice_agent/loopback.rs`), and this gate let only the token file, session tokens and the owner's session through, so every relayed read answered 401 and the failure hid the Mac from that call for 15 seconds. A paired phone is the owner's device and may do everything (CDXC:Security 2026-11-10 DECISION, option B), so its token passes as that device; the relay judges it like the owner's session (`thread_scope.rs`).
         */
+        // Never accept a desktop door session as general relay authentication.
+        let board = crate::connected_computers::parse_relay_path(&path)
+            .is_some_and(|(_, route)| route == crate::connected_computers::BOARD_ENDPOINT);
         let relay_caller = if is_authorized_headers(&parts.headers, &state.auth_token) {
             Some(Principal::LocalAgent)
         } else {
             bearer_token(&parts.headers).and_then(|token| {
-                state.security.session_tokens.resolve(token).or_else(|| {
-                    state
-                        .device_api_tokens
-                        .entry_for(token)
-                        .map(|entry| Principal::Device {
-                            device_id: entry.device_id.unwrap_or_else(|| {
-                                let hash = hash_device_api_token(token);
-                                format!("token:{}", &hash[..hash.len().min(12)])
-                            }),
-                        })
-                })
+                state
+                    .security
+                    .session_tokens
+                    .resolve(token)
+                    .or_else(|| {
+                        board
+                            .then(|| {
+                                state
+                                    .security
+                                    .session_tokens
+                                    .resolve_door(token, crate::security::now_ms())
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        state
+                            .device_api_tokens
+                            .entry_for(token)
+                            .map(|entry| Principal::Device {
+                                device_id: entry.device_id.unwrap_or_else(|| {
+                                    let hash = hash_device_api_token(token);
+                                    format!("token:{}", &hash[..hash.len().min(12)])
+                                }),
+                            })
+                    })
             })
         };
         let Some(relay_caller) = relay_caller else {
@@ -278,7 +314,11 @@ async fn route_http_unboxed(
                 StatusCode::UNAUTHORIZED,
                 rpc_error(
                     "unauthorized",
-                    "Only this computer's own agents can reach its connected computers.",
+                    if board {
+                        "Your sign-in expired. Reopen the card and try again."
+                    } else {
+                        "Only this computer's own agents can reach its connected computers."
+                    },
                     Some(request_id),
                 ),
             );
@@ -440,6 +480,19 @@ async fn route_http_unboxed(
                 request_id,
             );
         }
+        Some(PeerAuthorization::Allowed { server_id, .. })
+            if endpoint.path == crate::connected_computers::BOARD_ENDPOINT =>
+        {
+            if !crate::connected_computers::marked_board_request(&endpoint.path, &parts.headers)
+                || !crate::connected_computers::owner_issued(server_id)
+            {
+                return crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Only you can change this card from a linked computer.".into(),
+                    request_id,
+                );
+            }
+        }
         Some(PeerAuthorization::Allowed { .. })
             if !crate::connected_computers::is_peer_allowed(&endpoint.path) =>
         {
@@ -600,6 +653,18 @@ async fn route_http_unboxed(
     } else {
         json!({})
     };
+    // A peer can only reach this endpoint with the sending relay's owner
+    // mark above. Recheck the actual parsed operation here before any handler.
+    if endpoint.path == crate::connected_computers::BOARD_ENDPOINT
+        && matches!(caller, Principal::Peer { .. })
+        && !crate::connected_computers::board_action(&body_json)
+    {
+        return crate::connected_computers::peer_refusal(
+            "forbidden",
+            "This action needs a full connection to the other computer.".into(),
+            request_id,
+        );
+    }
     let mut body_json = body_json;
     // CDXC:Coordinators 2026-12-13 FIX: a connected computer can relay ordinary workers.
     // Require the sending relay's own user mark for management, never a body flag.

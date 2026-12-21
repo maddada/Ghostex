@@ -636,7 +636,12 @@ fn standing_rule_confirm_refusal(
     endpoint_path: &str,
     params: &Map<String, Value>,
 ) -> Option<&'static str> {
-    if endpoint_path != "/api/coordinatorBoard" || caller.is_users_own_caller() {
+    // Board requests from peers have already passed the owner mark and op checks
+    // in route_http/dispatch.rs. No other peer endpoint gets this permission.
+    if endpoint_path != crate::connected_computers::BOARD_ENDPOINT
+        || caller.is_users_own_caller()
+        || matches!(caller, Principal::Peer { .. })
+    {
         return None;
     }
     let op = text(params, "op").unwrap_or_default();

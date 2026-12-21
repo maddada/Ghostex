@@ -104,6 +104,7 @@ impl GhostexGpuiApp {
                     name: gpui_remote_machine_name_from_settings(&machine_id)
                         .unwrap_or_else(|| machine_id.clone()),
                     remote: true,
+                    session_only: false,
                     offline,
                     setup_problem,
                     last_seen_ms,
@@ -121,6 +122,7 @@ impl GhostexGpuiApp {
                 id.into(),
                 SessionComputer {
                     name: name.into(),
+                    session_only: true,
                     remote: true,
                     machine_id: Some(id.into()),
                     server_id: crate::app::gx_store::linked::server(id).map(str::to_owned),

@@ -277,6 +277,7 @@ How to use this file:
 - **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Indefinitely, 120 = 2 hours, 300 = 5 hours. Only on macOS.
 - **Hide Keep Awake from the sidebar menu** `hideKeepAwakeTitlebarControl` (boolean, default false) [power user flag]: Hide the Keep Awake entry from the sidebar menu. Only on macOS.
 - **Prevent lid-close sleep** `keepAwakePreventLidSleep` (boolean, default false) [power user flag]: Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Only on macOS.
+- **Keep Remote screen available with the lid closed** `keepAwakeRemoteDisplay` (boolean, default true) [power user flag]: With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking. Only on macOS.
 - **Turn on automatically** `keepAwakeActivation` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: When Keep Awake turns itself on: when Ghostex launches or when an external display is connected. Only on macOS.
 - **Turn off automatically** `keepAwakeDeactivation` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: When Keep Awake turns itself off: in Low Power Mode, when this user session is no longer active, or below a battery level. Only on macOS.
 - **Activate on launch** `keepAwakeActivateOnLaunch` (boolean, default false) [power user flag]: Start preventing sleep when Ghostex launches. Only on macOS.
@@ -720,7 +721,7 @@ How to use this file:
 
 - **Fast Computer Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
 - **Fast Computer Use Permissions** `cuaPermissions` (Settings UI row without a settings key; use `ghostex settings open`): Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.
-- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row. Only on macOS.
+- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later. Only on macOS.
 - **SpaceO Permissions** `spaceoPermissions` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 

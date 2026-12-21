@@ -35,6 +35,9 @@ pub struct SessionComputer {
     pub name: String,
     /// The session runs on another computer, not this one's own gxserver.
     pub remote: bool,
+    /// A computer link can read chats and projects but not the full session details.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub session_only: bool,
     /// The app can't reach it now.
     pub offline: bool,
     /// The link to it failed for a reason that is not the network (a refused sign-in, a pairing

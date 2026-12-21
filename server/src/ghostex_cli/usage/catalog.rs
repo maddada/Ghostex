@@ -830,11 +830,11 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "spaceo --help",
-            "SpaceO: drive Mac apps on hidden virtual displays (macOS only)",
+            "SpaceO status and recovery (macOS only)",
         ),
         format_help_command(
             "spaceo guide",
-            "How to drive a Mac app or a Chromium page on SpaceO's hidden display, out of the user's way (macOS only)",
+            "Private preview safety",
         ),
         format_help_command(
             "spaceo status [--json]",

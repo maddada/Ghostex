@@ -87,6 +87,10 @@ struct Found {
 /// The stored page as a viewer that asked for split pictures gets it, and its pictures kept for
 /// their requests; the page as stored when it has none to split.
 pub(super) fn split_page(page: Vec<u8>, id: &str) -> Vec<u8> {
+    split_page_at(page, id, "")
+}
+
+pub(super) fn split_page_at(page: Vec<u8>, id: &str, prefix: &str) -> Vec<u8> {
     let Ok(html) = std::str::from_utf8(&page) else {
         return page;
     };
@@ -119,6 +123,7 @@ pub(super) fn split_page(page: Vec<u8>, id: &str) -> Vec<u8> {
             cursor = at;
         }
         out.push_str(&html[cursor..item.start]);
+        out.push_str(prefix);
         out.push_str(&asset_path(id, &hash));
         cursor = item.payload.end;
     }

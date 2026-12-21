@@ -281,7 +281,14 @@ fn door_token_for(
     path: &str,
     params: &Value,
 ) -> Option<Result<String, String>> {
-    if !is_door_call(path, params) {
+    // The desktop sends a real owner session only to its own relay. A full
+    // connection already talks directly to the other computer's board.
+    let linked_board = matches!(transport, Transport::Local)
+        && path
+            .strip_prefix("/api/computers/")
+            .and_then(|p| p.strip_suffix("/relay/api/coordinatorBoard"))
+            .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'));
+    if !linked_board && !is_door_call(path, params) {
         return None;
     }
     // Part of LEGACY-SHARED-KEY-SESSION: the old key's door session, for its one Approve there.
@@ -290,8 +297,9 @@ fn door_token_for(
     }
     // Showing a pairing code is the user's own window (Connect a device, Settings > Devices), and
     // having a computer connect to another is the user's own click (Link these computers).
-    let own_click =
-        path == "/api/remotePairingCode" || path == crate::app::link_computers::OWNER_CONNECT_BACK;
+    let own_click = linked_board
+        || path == "/api/remotePairingCode"
+        || path == crate::app::link_computers::OWNER_CONNECT_BACK;
     if own_click {
         ask_again_after_lapse(transport);
     }

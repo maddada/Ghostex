@@ -6650,8 +6650,10 @@ sites open in your browser. One box at the top does two things: type and the par
 that match show under it (arrow keys and Enter, or a click, open one); press Enter on the first
 row, **Ask Ghostex AI**, and the question goes to Ghostex AI, whose chat opens in a popup window
 beside the docs. It answers from the docs and can open the part that answers it in the Docs
-window. The docs need the internet the first time; after that the window searches the copy
-from your last visit and the page shows when you are back online. Docs and Settings share a
+window. The first download needs internet. After that, read and search pages offline.
+Ghostex checks for updates in the background when you use an older copy.
+Run `ghostex guide` to find the local Markdown and `ghostex docs export` to print
+the whole guide. It may describe a newer version of Ghostex. Docs and Settings share a
 window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
 app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
 the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`
@@ -7605,7 +7607,7 @@ you turn them back on.
   it; a chat Ghostex AI or another GBot starts there asks for your approval
   first, since the box gets your agent logins and the GBot's instructions and
   memory, and runs and bills while it works. Use the screen and apps
-  lets it drive apps on that computer with SpaceO or cua-driver; it shows only
+  lets it drive apps on that computer in the background. It shows only
   when that computer is a Mac (elsewhere the tab says it needs a Mac). Off,
   its chats start without those tools (a Codex GBot at Full permissions can still run
   their command-line tools from a shell). Its folder, memory and routine runs
@@ -8372,8 +8374,8 @@ agents, a connection from either side is enough.
   outgoing connections and Add a computer. The desktop sidebar and New
   Session also show computers reachable over an existing computer link.
   With Agent access on, you can pick a project, start a chat and stop it.
-  Terminal, files and remote screen need a full connection. Choose Connect
-  computer to set one up. Devices also includes
+  For terminal, files and remote screen, add the computer under
+  Settings > Devices > Saved computers. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
@@ -9298,7 +9300,9 @@ the tile's tooltip says "screen available" while it is on). Open screen is also
 in the tile's right-click menu, in its dialog in Settings > Devices, and
 "Open screen: <name>" in Quick Access. In a chat that runs on another computer,
 the monitor button above the chat box, right after the project and branch, opens
-that computer's screen too. The screen opens in its own window. The first time a
+that computer's screen too. In a chat over a computer link, the project and
+computer icon stay visible and the monitor button opens computer setup.
+The screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
 minute). While the computer you view is locked, its window says so above the
@@ -9345,7 +9349,14 @@ opens the next list automatically. If a switch looks on after an update but
 the guide still asks, select the old GhostexScreen entry, click minus and
 drag in the new icon. Leave the viewer open while you do this. It resumes
 automatically. Reopen the guide in Ghostex under Settings > Devices >
-Remote screen > Set up permissions. On Linux, the computer needs a signed-in
+Remote screen > Set up permissions.
+A Mac can list a sleeping display that it cannot share. Open the lid, wake the
+display and open Remote screen again. Leave recording permission alone if it
+is already on. For an external screen with the lid closed, connect power,
+an external keyboard and mouse and make sure the screen is active. If the
+screen helper itself fails, retry and use Copy fix steps if it fails again.
+
+On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
 portal, and someone there allows the screen sharing dialog the first time;
 Hyprland, Sway and X11 ask nothing. Copy fix steps copies the steps
@@ -11003,7 +11014,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   for the commands, `ghostex help guide` for Ghostex Help, `ghostex visual guide
   visuals|forms|pages` for Ghostex visuals, forms and Live pages, `ghostex
   secret guide`, `ghostex agents guide`, `ghostex board guide`, `ghostex
-  browser --help` and `ghostex spaceo guide`. Ghostex's other skills (Ghostex
+  browser --help`. Ghostex's other skills (Ghostex
   CLI, Ghostex Help, Ghostex Visuals, Ghostex Agents, Project Board Beads,
   Ghostex Computer Use, Ghostex Browser Use, Ghostex SpaceO, the coordinator
   and GBot playbooks and the rest) are retired: copies Ghostex installed
@@ -11063,41 +11074,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   versions.
   On an Apple Silicon Mac with macOS 14 or later, the Computer use on a hidden
   screen section holds SpaceO and its permissions.
-  SpaceO gives agents their own hidden screen: apps open on a
-  virtual display, so agents click, type and take screenshots there while you
-  keep your own screen, pointer and focus. Install SpaceO runs its official
-  installer and keeps SpaceO running in the background; it installs no skill
-  and does not add SpaceO to your agents' MCP settings. Its row
-  gets the same update, reinstall and uninstall buttons: Settings checks
-  SpaceO's latest GitHub release the way it checks Fast Computer Use's, the update button turns blue when a newer version is out (hover it
-  for the versions; click the check mark to check again), and an update
-  runs SpaceO's official installer, then restarts SpaceO once the agents
-  using it finish. Its Accessibility and Screen Recording permissions carry
-  over an update; if one is still missing afterwards, the update says so.
-  Uninstalling ends agents' SpaceO sessions and keeps the permissions. On a Mac, both tools get an Accessibility row and a
-  Screen Recording row that always show Granted, Not granted or Needs restart
-  and update on their own while Settings is open. Grant makes the tool itself
-  ask macOS for the permission, so it is listed in System Settings (SpaceO as
-  "spaceo", Fast Computer Use as "Cua Driver"), and opens that
-  Privacy & Security pane; turn the switch on there and the row turns to
-  Granted. For SpaceO, a small Ghostex tag sits on the right edge of System
-  Settings (its left edge when the right has no room), pointing into its app
-  list: drag its spaceo tile into the list, which adds SpaceO and switches it
-  on. The tag shows Waiting for the drop until macOS has the permission, then
-  opens the other permission's pane (Screen Recording first, then
-  Accessibility). If SpaceO started before a permission, it restarts by
-  itself once no agent is using it (the tag says Restarts when SpaceO is free
-  while one is), then shows SpaceO is ready and closes; the rows' Needs
-  restart has a Restart SpaceO button that waits the same way. Fast Computer
-  Use has no tag: if it isn't listed, click + and add
+  If Fast Computer Use isn't listed in macOS permissions, click + and add
   /Applications/CuaDriver.app. During a Grant it restarts by itself once macOS
   has both permissions, and its Needs restart row has a Restart Cua Driver
   button, which ends what agents are doing with it right then. If it is
   already on but the row stays Not granted, the entry is out of date: select
-  it, remove it with the minus button, and click Grant again. Close the tag
-  any time with its x. SpaceO is macOS only: on Windows and Linux its rows
-  are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
-  drive a Mac app on its hidden display.
+  it, remove it with the minus button, and click Grant again.
 - Settings > Browser Use (right after Integrations) is about how agents use
   websites (`ghostex settings open --tab browserUse`). Its Your own Chrome
   section shows whether OpenCode Browse (below) is set up on this computer:
@@ -11109,7 +11091,6 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   points to Settings > Browser, which holds the Chromium runtime (CEF); agents
   control Ghostex's browser panes with `ghostex browser` (`ghostex browser
   --help`).
-  Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
   Firefox through `browse firefox`): they open background tabs of their own,
@@ -12140,6 +12121,15 @@ yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwak
 On macOS, Keep Awake in the sidebar's menu keeps the computer and its screen on for a chosen
 time, and Don't Keep Awake there also lets go of the two switches above until Ghostex restarts,
 you change one of them, or you start Keep Awake again.
+For Remote screen with the lid closed, enable Prevent lid-close sleep in
+Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid.
+Approve the helper installation on the Mac if prompted. With Remote screen
+enabled, Keep Remote screen available with the lid closed (on by default,
+`keepAwakeRemoteDisplay`) asks macOS to wake and hold the display during
+that period. This uses battery and can delay automatic locking. Turn it off
+to release the display request, or end Keep Awake to release both requests.
+Always keep this computer awake alone does not prevent lid sleep. macOS can
+still suspend a closed Mac or remove the built-in screen from capture.
 With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
 while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
 battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).

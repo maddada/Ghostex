@@ -224,10 +224,7 @@ impl GhostexGpuiApp {
             } => (url, remote),
             _ => return,
         };
-        let port = remote
-            .as_ref()
-            .map_or_else(gpui_local_gxserver_api_port, |remote| remote.local_port);
-        if crate::app::visual_page_thumbnails::served_page_id(&url, port).as_deref()
+        if crate::app::visual_page_thumbnails::served_page_id(&url, remote.as_ref()).as_deref()
             != Some(page_id.to_ascii_lowercase().as_str())
         {
             return;
@@ -261,10 +258,7 @@ impl GhostexGpuiApp {
         remote: Option<GpuiRemoteGxserverRequestTarget>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let port = remote
-            .as_ref()
-            .map_or_else(gpui_local_gxserver_api_port, |remote| remote.local_port);
-        let Some(page_id) = served_page_id(url, port) else {
+        let Some(page_id) = served_page_id(url, remote.as_ref()) else {
             return;
         };
         if crate::app::screenshot_mode::screenshot_mode_on() {
